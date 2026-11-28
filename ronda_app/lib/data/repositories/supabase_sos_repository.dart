@@ -1,0 +1,549 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/data/remote/dto_mappers.dart';
+import 'package:ronda_app/data/remote/supabase_client_provider.dart';
+import 'package:ronda_app/data/services/sync_worker.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/sos_event.dart';
+import 'package:ronda_app/domain/repositories/sos_repository.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Remote data source abstraction for SOS events, FCM Edge Function dispatch, and device tokens.
+abstract interface class SosRemoteDataSource {
+  String? get currentUserId;
+
+  Future<Map<String, dynamic>> insertSosRow(Map<String, dynamic> payload);
+
+  Future<void> invokeDispatchSosAlert({
+    required String sosId,
+    bool isEscalation = false,
+  });
+
+  Stream<List<Map<String, dynamic>>> watchSosRows({
+    required String siteId,
+    required bool activeOnly,
+    int limit = 50,
+  });
+
+  Future<Map<String, dynamic>?> fetchSosRowById(String sosId);
+
+  Future<Map<String, dynamic>> updateSosRow({
+    required String sosId,
+    required Map<String, dynamic> updates,
+  });
+
+  Future<void> uploadSosResolutionPhoto({
+    required String storagePath,
+    required Uint8List bytes,
+  });
+
+  Future<List<Map<String, dynamic>>> fetchProfilesByIds(List<String> userIds);
+
+  Future<void> upsertDeviceTokenRow(Map<String, dynamic> payload);
+
+  Future<void> deleteDeviceTokenRow({
+    required String userId,
+    required String fcmToken,
+  });
+}
+
+class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
+  const _SupabaseSosRemoteDataSource(this._client);
+
+  final SupabaseClient _client;
+
+  @override
+  String? get currentUserId => _client.auth.currentUser?.id;
+
+  @override
+  Future<Map<String, dynamic>> insertSosRow(Map<String, dynamic> payload) {
+    return _client.from('sos_events').insert(payload).select().single();
+  }
+
+  @override
+  Future<void> invokeDispatchSosAlert({
+    required String sosId,
+    bool isEscalation = false,
+  }) async {
+    await _client.functions.invoke(
+      'dispatch-sos-alert',
+      body: <String, dynamic>{
+        'sos_id': sosId,
+        'is_escalation': isEscalation,
+      },
+    );
+  }
+
+  @override
+  Stream<List<Map<String, dynamic>>> watchSosRows({
+    required String siteId,
+    required bool activeOnly,
+    int limit = 50,
+  }) {
+    late final StreamController<List<Map<String, dynamic>>> controller;
+    RealtimeChannel? channel;
+
+    Future<void> emitLatest() async {
+      try {
+        var query = _client.from('sos_events').select().eq('site_id', siteId);
+        if (activeOnly) {
+          query = query.inFilter('status', const [
+            'open',
+            'acknowledged',
+            'on_scene',
+          ]);
+        }
+        final rows = await query
+            .order('triggered_at', ascending: false)
+            .limit(limit);
+        if (!controller.isClosed) {
+          controller.add(List<Map<String, dynamic>>.from(rows));
+        }
+      } catch (error, stackTrace) {
+        if (!controller.isClosed) {
+          controller.addError(mapSupabaseError(error, stackTrace), stackTrace);
+        }
+      }
+    }
+
+    controller = StreamController<List<Map<String, dynamic>>>(
+      onListen: () {
+        emitLatest();
+        final suffix = activeOnly ? 'active' : 'history';
+        channel = _client
+            .channel('sos_events:$siteId:$suffix')
+            .onPostgresChanges(
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'sos_events',
+              filter: PostgresChangeFilter(
+                type: PostgresChangeFilterType.eq,
+                column: 'site_id',
+                value: siteId,
+              ),
+              callback: (_) => emitLatest(),
+            )
+            .subscribe();
+      },
+      onCancel: () async {
+        final active = channel;
+        if (active != null) {
+          await _client.removeChannel(active);
+        }
+      },
+    );
+
+    return controller.stream;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> fetchSosRowById(String sosId) {
+    return _client.from('sos_events').select().eq('id', sosId).maybeSingle();
+  }
+
+  @override
+  Future<Map<String, dynamic>> updateSosRow({
+    required String sosId,
+    required Map<String, dynamic> updates,
+  }) {
+    return _client
+        .from('sos_events')
+        .update(updates)
+        .eq('id', sosId)
+        .select()
+        .single();
+  }
+
+  @override
+  Future<void> uploadSosResolutionPhoto({
+    required String storagePath,
+    required Uint8List bytes,
+  }) async {
+    await _client.storage
+        .from(SupabaseCheckinRemoteUploader.patrolEvidenceBucket)
+        .uploadBinary(
+          storagePath,
+          bytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: true,
+          ),
+        );
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchProfilesByIds(
+    List<String> userIds,
+  ) async {
+    if (userIds.isEmpty) {
+      return const <Map<String, dynamic>>[];
+    }
+    final rows = await _client
+        .from('profiles')
+        .select('id, full_name')
+        .inFilter('id', userIds);
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  @override
+  Future<void> upsertDeviceTokenRow(Map<String, dynamic> payload) async {
+    await _client
+        .from('device_tokens')
+        .upsert(payload, onConflict: 'fcm_token');
+  }
+
+  @override
+  Future<void> deleteDeviceTokenRow({
+    required String userId,
+    required String fcmToken,
+  }) async {
+    await _client
+        .from('device_tokens')
+        .delete()
+        .eq('user_id', userId)
+        .eq('fcm_token', fcmToken);
+  }
+}
+
+/// Supabase-backed implementation of [SosRepository] with 30-second anti-spam debounce,
+/// Edge Function FCM alarm trigger, live response mutations, and device token sync.
+class SupabaseSosRepository implements SosRepository {
+  SupabaseSosRepository({
+    required SupabaseClient client,
+    LocalPhotoReader? photoReader,
+    DateTime Function()? clock,
+  }) : this.withDataSource(
+          remoteDataSource: _SupabaseSosRemoteDataSource(client),
+          photoReader: photoReader,
+          clock: clock,
+        );
+
+  SupabaseSosRepository.withDataSource({
+    required SosRemoteDataSource remoteDataSource,
+    LocalPhotoReader? photoReader,
+    DateTime Function()? clock,
+  })  : _remote = remoteDataSource,
+        _photoReader = photoReader ?? _defaultReadPhoto,
+        _clock = clock ?? _defaultUtcClock;
+
+  static const Duration sosCooldown = Duration(seconds: 30);
+
+  final SosRemoteDataSource _remote;
+  final LocalPhotoReader _photoReader;
+  final DateTime Function() _clock;
+  final Map<String, DateTime> _lastTriggeredAtByKey = <String, DateTime>{};
+
+  static DateTime _defaultUtcClock() => DateTime.now().toUtc();
+
+  static Future<Uint8List> _defaultReadPhoto(String path) async {
+    final file = File(path);
+    if (!await file.exists()) {
+      throw const StorageFailure(
+        message: 'Foto bukti penyelesaian SOS tidak ditemukan di perangkat.',
+        code: 'SOS_PHOTO_MISSING',
+      );
+    }
+    return file.readAsBytes();
+  }
+
+  @override
+  Future<SosEvent> triggerSos({
+    required String siteId,
+    SosCategory category = SosCategory.darurat,
+    required double latitude,
+    required double longitude,
+    String addressNote = '',
+    String note = '',
+  }) async {
+    final reporterId = _requireUserId();
+    _validateCoordinates(latitude: latitude, longitude: longitude);
+
+    final now = _clock().toUtc();
+    final debounceKey = '$siteId:$reporterId';
+    final previousTrigger = _lastTriggeredAtByKey[debounceKey];
+    if (previousTrigger != null && now.difference(previousTrigger) < sosCooldown) {
+      throw const ConflictFailure(
+        message:
+            'Sinyal SOS aktif sudah terkirim. Tunggu 30 detik sebelum mengirim ulang.',
+        code: 'SOS_COOLDOWN_ACTIVE',
+      );
+    }
+
+    try {
+      final row = await _remote.insertSosRow(<String, dynamic>{
+        'site_id': siteId,
+        'reporter_id': reporterId,
+        'category': category.value,
+        'latitude': latitude,
+        'longitude': longitude,
+        'address_note': addressNote.trim(),
+        'note': note.trim(),
+        'status': SosStatus.open.value,
+      });
+
+      final created = DtoMappers.sosEventFromMap(row);
+      _lastTriggeredAtByKey[debounceKey] = now;
+
+      // Best-effort immediate FCM dispatch; DB row and Realtime are already committed.
+      try {
+        await _remote.invokeDispatchSosAlert(sosId: created.id);
+      } catch (_) {
+        // Non-fatal: Realtime notifies open apps and escalate-stale-sos covers SLA retries.
+      }
+
+      return created;
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Stream<List<SosEvent>> watchActiveSos(String siteId) {
+    return _watchEnriched(siteId: siteId, activeOnly: true, limit: 25);
+  }
+
+  @override
+  Stream<List<SosEvent>> watchSosHistory(
+    String siteId, {
+    int limit = 50,
+  }) {
+    return _watchEnriched(siteId: siteId, activeOnly: false, limit: limit);
+  }
+
+  Stream<List<SosEvent>> _watchEnriched({
+    required String siteId,
+    required bool activeOnly,
+    required int limit,
+  }) {
+    return _remote
+        .watchSosRows(siteId: siteId, activeOnly: activeOnly, limit: limit)
+        .asyncMap((rows) async {
+      try {
+        final userIds = <String>{};
+        for (final row in rows) {
+          final reporter = row['reporter_id'] as String?;
+          final responder = row['responder_id'] as String?;
+          if (reporter != null && reporter.isNotEmpty) {
+            userIds.add(reporter);
+          }
+          if (responder != null && responder.isNotEmpty) {
+            userIds.add(responder);
+          }
+        }
+        final names = await _fetchProfileNames(userIds.toList());
+        return rows.map((row) {
+          final enriched = Map<String, dynamic>.from(row)
+            ..['reporter_name'] = names[row['reporter_id']]
+            ..['responder_name'] = names[row['responder_id']];
+          return DtoMappers.sosEventFromMap(enriched);
+        }).toList(growable: false);
+      } catch (error, stackTrace) {
+        throw mapSupabaseError(error, stackTrace);
+      }
+    });
+  }
+
+  @override
+  Future<SosEvent> acknowledgeSos(String sosId) async {
+    final responderId = _requireUserId();
+    try {
+      final row = await _remote.updateSosRow(
+        sosId: sosId,
+        updates: <String, dynamic>{
+          'status': SosStatus.acknowledged.value,
+          'responder_id': responderId,
+          'acknowledged_at': _clock().toUtc().toIso8601String(),
+        },
+      );
+      return DtoMappers.sosEventFromMap(row);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<SosEvent> markOnScene(String sosId) async {
+    final responderId = _requireUserId();
+    try {
+      final row = await _remote.updateSosRow(
+        sosId: sosId,
+        updates: <String, dynamic>{
+          'status': SosStatus.onScene.value,
+          'responder_id': responderId,
+          'on_scene_at': _clock().toUtc().toIso8601String(),
+        },
+      );
+      return DtoMappers.sosEventFromMap(row);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<SosEvent> resolveSos({
+    required String sosId,
+    required String resolutionNote,
+    String? localPhotoPath,
+  }) async {
+    final responderId = _requireUserId();
+    final trimmedNote = resolutionNote.trim();
+    if (trimmedNote.length < 3) {
+      throw const ValidationFailure(
+        message: 'Catatan penyelesaian SOS minimal 3 karakter.',
+        code: 'SOS_RESOLUTION_NOTE_TOO_SHORT',
+      );
+    }
+
+    try {
+      String? remotePhotoPath;
+      if (localPhotoPath != null && localPhotoPath.trim().isNotEmpty) {
+        final existing = await _remote.fetchSosRowById(sosId);
+        if (existing == null) {
+          throw const NotFoundFailure(
+            message: 'Data kejadian SOS tidak ditemukan.',
+            code: 'SOS_NOT_FOUND',
+          );
+        }
+        final siteId = existing['site_id'] as String;
+        final bytes = await _photoReader(localPhotoPath);
+        remotePhotoPath = '$siteId/sos/$responderId/${sosId}_resolved.jpg';
+        await _remote.uploadSosResolutionPhoto(
+          storagePath: remotePhotoPath,
+          bytes: bytes,
+        );
+      }
+
+      final row = await _remote.updateSosRow(
+        sosId: sosId,
+        updates: <String, dynamic>{
+          'status': SosStatus.resolved.value,
+          'responder_id': responderId,
+          'resolved_at': _clock().toUtc().toIso8601String(),
+          'resolution_note': trimmedNote,
+          'resolution_photo_path': ?remotePhotoPath,
+        },
+      );
+      return DtoMappers.sosEventFromMap(row);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<SosEvent> cancelFalseAlarm({
+    required String sosId,
+    required String cancelReason,
+  }) async {
+    final userId = _requireUserId();
+    final trimmedReason = cancelReason.trim();
+    if (trimmedReason.length < 3) {
+      throw const ValidationFailure(
+        message: 'Alasan pembatalan SOS minimal 3 karakter.',
+        code: 'SOS_CANCEL_REASON_TOO_SHORT',
+      );
+    }
+
+    try {
+      final row = await _remote.updateSosRow(
+        sosId: sosId,
+        updates: <String, dynamic>{
+          'status': SosStatus.cancelledFalseAlarm.value,
+          'cancel_reason': trimmedReason,
+          'resolved_at': _clock().toUtc().toIso8601String(),
+        },
+      );
+      final updated = DtoMappers.sosEventFromMap(row);
+      _lastTriggeredAtByKey.remove('${updated.siteId}:$userId');
+      return updated;
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<void> registerDeviceFcmToken({
+    required String fcmToken,
+    required DevicePlatform platform,
+  }) async {
+    final userId = _requireUserId();
+    final trimmedToken = fcmToken.trim();
+    if (trimmedToken.isEmpty) {
+      throw const ValidationFailure(
+        message: 'Token FCM perangkat tidak valid.',
+        code: 'FCM_TOKEN_EMPTY',
+      );
+    }
+
+    try {
+      await _remote.upsertDeviceTokenRow(<String, dynamic>{
+        'user_id': userId,
+        'fcm_token': trimmedToken,
+        'platform': platform.value,
+        'updated_at': _clock().toUtc().toIso8601String(),
+      });
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<void> removeDeviceFcmToken(String fcmToken) async {
+    final userId = _remote.currentUserId;
+    final trimmedToken = fcmToken.trim();
+    if (userId == null || trimmedToken.isEmpty) {
+      return;
+    }
+
+    try {
+      await _remote.deleteDeviceTokenRow(
+        userId: userId,
+        fcmToken: trimmedToken,
+      );
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  Future<Map<String, String>> _fetchProfileNames(List<String> userIds) async {
+    if (userIds.isEmpty) {
+      return const <String, String>{};
+    }
+    final rows = await _remote.fetchProfilesByIds(userIds);
+    return <String, String>{
+      for (final row in rows)
+        if (row['id'] is String && row['full_name'] is String)
+          row['id'] as String: row['full_name'] as String,
+    };
+  }
+
+  String _requireUserId() {
+    final userId = _remote.currentUserId;
+    if (userId == null || userId.isEmpty) {
+      throw const AuthFailure(
+        message: 'Silakan masuk terlebih dahulu untuk mengakses fitur SOS.',
+        code: 'AUTH_REQUIRED',
+      );
+    }
+    return userId;
+  }
+
+  static void _validateCoordinates({
+    required double latitude,
+    required double longitude,
+  }) {
+    if (!latitude.isFinite ||
+        latitude < -90 ||
+        latitude > 90 ||
+        !longitude.isFinite ||
+        longitude < -180 ||
+        longitude > 180) {
+      throw const ValidationFailure(
+        message: 'Koordinat lokasi SOS tidak valid.',
+        code: 'SOS_INVALID_COORDS',
+      );
+    }
+  }
+}

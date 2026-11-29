@@ -1,0 +1,472 @@
+{
+  "boards": [
+    {
+      "id": "B1",
+      "title": "Backlog",
+      "status": "active",
+      "order": 0
+    },
+    {
+      "id": "PF",
+      "title": "P1: Foundation",
+      "status": "active",
+      "order": 1
+    },
+    {
+      "id": "PAM",
+      "title": "P2: Auth & Multi-Tenant",
+      "status": "planned",
+      "order": 2
+    },
+    {
+      "id": "PMF",
+      "title": "P3: Map & Forensic Check-In",
+      "status": "planned",
+      "order": 3
+    },
+    {
+      "id": "PSH",
+      "title": "P4: Schedule & Handover",
+      "status": "planned",
+      "order": 4
+    },
+    {
+      "id": "PSR",
+      "title": "P5: SOS & Reports",
+      "status": "planned",
+      "order": 5
+    },
+    {
+      "id": "PCQ",
+      "title": "P6: Compliance & QA",
+      "status": "planned",
+      "order": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "PF-T01",
+      "boardId": "PF",
+      "title": "P1-T01: Scaffold Clean Flutter App & Approved Dependencies",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [],
+      "prNumber": 15,
+      "description": "Role: Back End. Initialize a fresh Flutter project inside ronda_app/ (flutter create --org id.rondadigital --project-name ronda_app --platforms=android,ios .). Preserve existing ronda_app/PRD.md, ronda_app/DESIGN.md, and ronda_app/ARCHITECTURE.md untouched, and never touch legacy Tugas-* folders or docs/plan.md. Configure pubspec.yaml strictly using the Approved Dependency Manifest in ronda_app/ARCHITECTURE.md Section 3 (zero banned bloat packages). Add .gitignore excluding .env*, google-services.json, GoogleService-Info.plist, keystores, and untracked agent runtime files. Create .env.example (SUPABASE_URL, SUPABASE_ANON_KEY), Env reader using String.fromEnvironment, and typed AppFailure sealed error classes. Configure Android camera, fine location, and notification permissions. Keep changes strictly within listed Files (if flutter test requires a smoke unit test file, message Lead first to update Files). Branch: feat/p1-t01-flutter-scaffold. PR title: [P1-T01] Scaffold clean Flutter app and approved dependencies.",
+      "files": [
+        "ronda_app/pubspec.yaml",
+        "ronda_app/pubspec.lock",
+        "ronda_app/analysis_options.yaml",
+        "ronda_app/.gitignore",
+        "ronda_app/.env.example",
+        "ronda_app/android/**",
+        "ronda_app/ios/**",
+        "ronda_app/lib/main.dart",
+        "ronda_app/lib/core/config/env.dart",
+        "ronda_app/lib/core/errors/app_failure.dart",
+        "ronda_app/test/unit/core_config_test.dart"
+      ],
+      "doneWhen": "flutter pub get, flutter analyze (0 errors/warnings), and flutter test succeed cleanly inside ronda_app/, zero secrets or banned packages are committed, and all changes stay strictly within listed Files.",
+      "note": "Scaffolded ronda_app/ with 23 approved dependencies, Android/iOS permissions, Env, AppFailure, and unit tests. flutter pub get, flutter analyze (0 issues), and flutter test (10/10) passed."
+    },
+    {
+      "id": "PF-T02",
+      "boardId": "PF",
+      "title": "P1-T02: Multi-Tenant Supabase SQL Migrations, RLS, Storage & RPCs",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [
+        "PF-T01"
+      ],
+      "prNumber": 16,
+      "description": "Role: Back End (runs in parallel with P1-T03 after P1-T01 merges on main). Write idempotent PostgreSQL migrations implementing all 14 tables, indexes, constraints, SECURITY DEFINER RLS helpers, strict site_id isolation (including Empty House privacy hiding resident pins from other residents), private patrol-evidence storage bucket RLS, supabase_realtime publication, and authoritative RPCs (create_site_with_admin, join_site_by_code, get_checkpoint_qr_payload, submit_patrol_checkin with Automated Integrity Engine, review_patrol_checkin with immutable checkin_audit_logs, and accept_shift_swap). Document step-by-step migration apply instructions in ronda_app/supabase/README.md (no secrets). Notify Lead when ready to trigger ask_user for applying migrations to the user's Supabase project. Never touch Tugas-* or docs/plan.md. Branch: feat/p1-t02-supabase-migrations. PR title: [P1-T02] Multi-tenant Supabase SQL migrations, RLS, storage and RPCs.",
+      "files": [
+        "ronda_app/supabase/migrations/0001_core_multi_tenant.sql",
+        "ronda_app/supabase/migrations/0002_rls_helpers.sql",
+        "ronda_app/supabase/migrations/0003_patrol_checkins_audit.sql",
+        "ronda_app/supabase/migrations/0004_schedule_swap_handover.sql",
+        "ronda_app/supabase/migrations/0005_sos_reports_empty_house.sql",
+        "ronda_app/supabase/migrations/0006_storage_and_realtime.sql",
+        "ronda_app/supabase/README.md"
+      ],
+      "doneWhen": "All 6 migration files are syntax-clean, idempotent, cover every table/RPC/RLS rule in ronda_app/ARCHITECTURE.md, and supabase/README.md documents deployment cleanly.",
+      "note": "Added all 6 idempotent Supabase SQL migrations (14 tables, RLS, private patrol-evidence storage, Realtime publication, and all authoritative RPCs) plus supabase/README.md. Ready for review and for Lead to trigger ask_user to apply migrations 0001..0006 to the user's Supabase project once merged."
+    },
+    {
+      "id": "PF-T03",
+      "boardId": "PF",
+      "title": "P1-T03: Civic Operational Theme System, Fonts & Shared UI Primitives",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PF-T01"
+      ],
+      "prNumber": 17,
+      "description": "Role: Front End (runs in parallel with P1-T02 after P1-T01 merges on main). Bundle offline Plus Jakarta Sans (Regular 400, Medium 500, Bold 700) and JetBrains Mono (Regular 400) font files in ronda_app/assets/fonts/ and configure ONLY the fonts section of ronda_app/pubspec.yaml (do not add any unapproved dependencies). Implement exact Light Mode and Dark Mode ColorScheme and CivicTokens ThemeExtension matching every hex token in ronda_app/DESIGN.md. Build reusable non-color-only StatusBadge (icon + Indonesian label + verified/flagged/rejected/offline tint), actionable StateViews (Loading/Empty/Error), and ForensicStrip (monospaced coordinate/timestamp/hash display). Enforce zero em dashes, zero decorative emojis, and WCAG AA contrast. Add widget tests verifying Light and Dark rendering without overflow. Never touch Tugas-* or docs/plan.md. Branch: feat/p1-t03-theme-and-shared-ui. PR title: [P1-T03] Civic Operational theme system, fonts and shared UI primitives.",
+      "files": [
+        "ronda_app/pubspec.yaml",
+        "ronda_app/assets/fonts/**",
+        "ronda_app/lib/app.dart",
+        "ronda_app/lib/core/theme/app_colors.dart",
+        "ronda_app/lib/core/theme/app_theme.dart",
+        "ronda_app/lib/core/theme/civic_tokens.dart",
+        "ronda_app/lib/presentation/shared/status_badge.dart",
+        "ronda_app/lib/presentation/shared/state_views.dart",
+        "ronda_app/lib/presentation/shared/forensic_strip.dart",
+        "ronda_app/test/widget/theme_and_shared_test.dart"
+      ],
+      "doneWhen": "All hex tokens match ronda_app/DESIGN.md, flutter analyze and flutter test test/widget/theme_and_shared_test.dart pass with 0 warnings.",
+      "note": "PR #17 opened for PF-T03. Civic Operational Light/Dark theme tokens, offline Plus Jakarta Sans and JetBrains Mono fonts, StatusBadge, StateViews, ForensicStrip, RondaApp shell, and widget tests are complete. flutter analyze (0 issues) and flutter test (26/26) passed."
+    },
+    {
+      "id": "PAM-T01",
+      "boardId": "PAM",
+      "title": "P2-T01: Domain Models, Integrity Rules Engine & Repository Interfaces",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [
+        "PF-T01"
+      ],
+      "prNumber": 18,
+      "description": "Role: Back End. Implement immutable domain entities for all 14 tables, AutoVerificationEngine (mirroring server rules for offline/pre-submit evaluation: geofence borderline vs extreme, low GPS accuracy, isMocked, shift window, clock skew), QrCodec (RD1|<site_id>|<checkpoint_id>|<version>|<hmac>), HaversineCalculator, ShiftCollisionRules, and all 7 abstract repository interfaces listed in ronda_app/ARCHITECTURE.md Section 8. Write comprehensive unit tests covering every edge case. Never touch Tugas-* or docs/plan.md. Branch: feat/p2-t01-domain-contracts. PR title: [P2-T01] Domain models, integrity rules engine and repository interfaces.",
+      "files": [
+        "ronda_app/lib/domain/models/**",
+        "ronda_app/lib/domain/repositories/**",
+        "ronda_app/lib/domain/services/haversine_calculator.dart",
+        "ronda_app/lib/domain/services/qr_codec.dart",
+        "ronda_app/lib/domain/services/auto_verification_engine.dart",
+        "ronda_app/lib/domain/services/shift_collision_rules.dart",
+        "ronda_app/test/unit/domain/**"
+      ],
+      "doneWhen": "All 7 repository contracts compile cleanly, unit tests pass 100% covering all automated verification rules and edge cases, and flutter analyze passes.",
+      "note": "Implemented all 14 table domain models, enums, HaversineCalculator, QrCodec, AutoVerificationEngine, ShiftCollisionRules, all 7 abstract repository contracts, and 28 new domain unit tests. flutter analyze (0 issues) and flutter test (38/38) passed."
+    },
+    {
+      "id": "PAM-T02",
+      "boardId": "PAM",
+      "title": "P2-T02: Supabase Auth, Multi-Tenant Site & Checkpoint Repositories",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [
+        "PF-T02",
+        "PAM-T01"
+      ],
+      "prNumber": 19,
+      "description": "Role: Back End. Implement AuthSiteRepository (Email/Password auth, profile creation, create_site_with_admin, join_site_by_code, member approval/role management, site switching) and CheckpointRepository (Realtime stream, CRUD checkpoints, QR token_version regeneration, admin QR payload retrieval). Map all Supabase exceptions cleanly into AppFailure. Never touch Tugas-* or docs/plan.md. Branch: feat/p2-t02-auth-site-checkpoint-repos. PR title: [P2-T02] Supabase auth, multi-tenant site and checkpoint repositories.",
+      "files": [
+        "ronda_app/lib/data/remote/supabase_client_provider.dart",
+        "ronda_app/lib/data/remote/dto_mappers.dart",
+        "ronda_app/lib/data/repositories/supabase_auth_site_repository.dart",
+        "ronda_app/lib/data/repositories/supabase_checkpoint_repository.dart",
+        "ronda_app/test/unit/data/auth_site_repository_test.dart"
+      ],
+      "doneWhen": "Repositories satisfy domain contracts with typed error handling, unit tests pass, and flutter analyze exits 0.",
+      "note": "Implemented supabase_client_provider, dto_mappers, SupabaseAuthSiteRepository, SupabaseCheckpointRepository (with explicit non-secret column projection), and unit tests. flutter analyze (0 issues) and flutter test (65/65) passed."
+    },
+    {
+      "id": "PAM-T03",
+      "boardId": "PAM",
+      "title": "P2-T03: Routing, Auth/Onboarding Flows, Role Shells & Site Settings UI",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PF-T03",
+        "PAM-T01"
+      ],
+      "prNumber": 21,
+      "description": "Role: Front End (starts as soon as P1-T03 and P2-T01 merge). Implement go_router with auth, active-site, and role guards plus SOS deep-link route placeholder. Build Login/Register screens, Site Selector & Onboarding (Buat Wilayah Baru with map center picker, Gabung Pakai Kode Undangan), 4-tab role-scoped NavigationBar shells (admin, officer, resident) with responsive NavigationRail on >= 600 dp, Theme toggle (System/Light/Dark), and Admin Site Settings & Member Approval screen. Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, Light/Dark WCAG AA, Loading/Empty/Error states, zero em dashes or decorative emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p2-t03-routing-auth-shells. PR title: [P2-T03] Routing, auth/onboarding flows, role shells and site settings UI.",
+      "files": [
+        "ronda_app/lib/main.dart",
+        "ronda_app/lib/app.dart",
+        "ronda_app/lib/core/router/app_router.dart",
+        "ronda_app/lib/providers/auth_site_providers.dart",
+        "ronda_app/lib/providers/theme_provider.dart",
+        "ronda_app/lib/presentation/shared/role_shell.dart",
+        "ronda_app/lib/presentation/auth/**",
+        "ronda_app/lib/presentation/admin/site_members_settings_screen.dart",
+        "ronda_app/test/widget/auth_onboarding_test.dart"
+      ],
+      "doneWhen": "Unauthenticated, no-site, pending-approval, and all 3 active role shells route cleanly with working Light/Dark modes and passing widget tests.",
+      "note": "PR #21 opened for PAM-T03. Implemented go_router auth/active-site/RBAC/SOS guards, Login/Register/Onboarding/CreateSite (flutter_map center picker)/JoinSite/PendingApproval screens, responsive 4-tab role shells (NavigationBar + NavigationRail), Admin Site Settings & Member Approval screen, and widge"
+    },
+    {
+      "id": "PMF-T01",
+      "boardId": "PMF",
+      "title": "P3-T01: Forensic Capture Services, SQLite Offline Queue & Check-In Repository",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [
+        "PF-T02",
+        "PAM-T01",
+        "PAM-T02"
+      ],
+      "prNumber": 20,
+      "description": "Role: Back End. Build LocationService (high-accuracy GPS + isMocked detection), ForensicPhotoService (compress JPEG <= 1600px/q78 + compute SHA-256 hash + capture forensic metadata), sqflite persistent OfflineDatabase (offline_checkin_queue, offline_report_queue, offline_handover_queue), SyncWorker (connectivity listener + idempotent upload to patrol-evidence + submit_patrol_checkin RPC + exponential retry), and CheckinRepository (including Admin audit filter queries, signed evidence URL caching, review_patrol_checkin RPC, and checkin_audit_logs fetch). Never touch Tugas-* or docs/plan.md. Branch: feat/p3-t01-forensic-offline-checkin. PR title: [P3-T01] Forensic capture services, SQLite offline queue and check-in repository.",
+      "files": [
+        "ronda_app/lib/data/services/location_service.dart",
+        "ronda_app/lib/data/services/forensic_photo_service.dart",
+        "ronda_app/lib/data/local/offline_database.dart",
+        "ronda_app/lib/data/local/offline_queue_dao.dart",
+        "ronda_app/lib/data/services/sync_worker.dart",
+        "ronda_app/lib/data/repositories/offline_checkin_repository.dart",
+        "ronda_app/test/unit/data/offline_checkin_queue_test.dart"
+      ],
+      "doneWhen": "Offline queue persistence, idempotent sync, SHA-256 hashing, and manual review RPC calls are verified by unit tests with flutter analyze clean.",
+      "note": "Implemented LocationService, ForensicPhotoService (<=1600px/q78 + SHA-256), OfflineDatabase, SqfliteOfflineQueueDao, SyncWorker (FIFO + exponential backoff), OfflineCheckinRepository (signed URL cache + manual review RPC), and unit tests. flutter analyze (0 issues) and flutter test (75/75) passed."
+    },
+    {
+      "id": "PMF-T02",
+      "boardId": "PMF",
+      "title": "P3-T02: Interactive Patrol Map, Admin Checkpoint CRUD & Printable QR Poster",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PAM-T03",
+        "PAM-T02"
+      ],
+      "prNumber": 24,
+      "description": "Role: Front End. Build the interactive flutter_map screen displaying site checkpoints (icon + status color + geofence circle), live GPS dot + recenter control, Checkpoint Detail bottom sheet with live distance & shift status, Admin tap-on-map Checkpoint Create/Edit sheet, QR token regeneration confirmation, and Printable QR Poster screen (renders site name, checkpoint code, location, and qr_flutter QR code, exportable as PNG/PDF via share_plus). Also wire authSiteRepositoryProvider in auth_site_providers.dart to SupabaseAuthSiteRepository (using supabaseClientProvider) and mount PatrolMapScreen inside RoleShell for Officer, Admin, and Resident tabs. Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, Light/Dark WCAG AA, zero em dashes/emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p3-t02-patrol-map-qr-poster. PR title: [P3-T02] Interactive patrol map, admin checkpoint CRUD and printable QR poster.",
+      "files": [
+        "ronda_app/lib/providers/auth_site_providers.dart",
+        "ronda_app/lib/providers/map_checkpoint_providers.dart",
+        "ronda_app/lib/presentation/shared/role_shell.dart",
+        "ronda_app/lib/presentation/map/**",
+        "ronda_app/test/widget/patrol_map_test.dart"
+      ],
+      "doneWhen": "Officers, Admins, and Residents see role-appropriate map views with working checkpoint sheets, Admin can CRUD checkpoints & export QR posters, and tests/analyze pass.",
+      "note": "PR #24 opened for PMF-T02. Wired SupabaseAuthSiteRepository and SupabaseCheckpointRepository, built interactive PatrolMapScreen (role-aware markers, geofence circles, live GPS + recenter, Haversine distance detail sheet), Admin tap-on-map checkpoint CRUD, and Printable QR Poster screen with PDF/PNG "
+    },
+    {
+      "id": "PMF-T03",
+      "boardId": "PMF",
+      "title": "P3-T03: Officer Dual-Step Forensic Check-In Flow & Offline Sync Indicator",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PMF-T01",
+        "PMF-T02"
+      ],
+      "prNumber": 25,
+      "description": "Role: Front End. Implement the 3-step patrol check-in flow: (1) mobile_scanner QR viewfinder with torch toggle, (2) mandatory live camera capture (ImageSource.camera, no gallery picker) with live GPS accuracy & distance strip, (3) Forensic Confirmation Sheet showing photo thumbnail, monospaced metadata strip, automated pre-check verdict badge, optional note, and submit CTA (automatic online upload or offline SQLite queue via OfflineCheckinRepository). Add persistent pending-sync pill in Officer map header opening OfflineQueueSheet with manual retry button, and wire Scan QR & Ambil Foto launch buttons in patrol_map_screen.dart and checkpoint_detail_sheet.dart. Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, Light/Dark WCAG AA, zero em dashes/emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p3-t03-forensic-checkin-ui. PR title: [P3-T03] Officer dual-step forensic check-in flow and offline sync indicator.",
+      "files": [
+        "ronda_app/lib/providers/checkin_providers.dart",
+        "ronda_app/lib/presentation/checkin/qr_scan_screen.dart",
+        "ronda_app/lib/presentation/checkin/forensic_camera_screen.dart",
+        "ronda_app/lib/presentation/checkin/checkin_confirm_sheet.dart",
+        "ronda_app/lib/presentation/checkin/offline_queue_sheet.dart",
+        "ronda_app/lib/presentation/map/patrol_map_screen.dart",
+        "ronda_app/lib/presentation/map/checkpoint_detail_sheet.dart",
+        "ronda_app/test/widget/forensic_checkin_flow_test.dart"
+      ],
+      "doneWhen": "Officer cannot bypass live photo capture, forensic metadata renders cleanly in Light/Dark mode, offline fallback shows pending count, and widget tests/analyze pass.",
+      "note": "PR #25 opened for PMF-T03. Implemented 3-step Officer forensic check-in flow (QrScanScreen with torch toggle, mandatory live-camera ForensicCameraScreen with GPS/distance/online strip, CheckinConfirmSheet with photo preview, AutoVerificationEngine pre-check badge, and ForensicStrip), OfflineQueueShe"
+    },
+    {
+      "id": "PMF-T04",
+      "boardId": "PMF",
+      "title": "P3-T04: Admin Manual Audit Queue & Evidence Inspection Override UI",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PMF-T01",
+        "PAM-T03"
+      ],
+      "prNumber": 26,
+      "description": "Role: Front End. Build the Admin Rekap & Audit Check-In screen with filter chips (Perlu Tinjauan, Ditolak Otomatis, Terverifikasi, Semua) and date/officer filters. Build AdminAuditDetailScreen with zoomable evidence photo (InteractiveViewer + readable scrim), flutter_map mini-map comparing checkpoint radius vs officer GPS accuracy circle, complete forensic metadata table, automated flag_reasons list, immutable checkin_audit_logs timeline, and sticky Tolak Manual / Setujui Manual (Override) buttons requiring a mandatory audit note (min 5 chars). Wire Admin Monitor & Audit tab in role_shell.dart (clean segmented switch between Antrean Audit Check-In and Peta Pos Patroli) and wire Admin Lihat Bukti & Audit action in checkpoint_detail_sheet.dart. Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, responsive 2-column layout on >= 600 dp, Light/Dark WCAG AA, zero em dashes/emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p3-t04-admin-manual-audit-ui. PR title: [P3-T04] Admin manual audit queue and evidence inspection override UI.",
+      "files": [
+        "ronda_app/lib/providers/audit_providers.dart",
+        "ronda_app/lib/presentation/checkin/admin_audit_list_screen.dart",
+        "ronda_app/lib/presentation/checkin/admin_audit_detail_screen.dart",
+        "ronda_app/lib/presentation/checkin/manual_review_dialog.dart",
+        "ronda_app/lib/presentation/shared/role_shell.dart",
+        "ronda_app/lib/presentation/map/checkpoint_detail_sheet.dart",
+        "ronda_app/test/widget/admin_audit_test.dart"
+      ],
+      "doneWhen": "Admin can inspect full photo + spatial + forensic metadata and override false positives/negatives with audit trail reflection; responsive 2-column layout works on >= 600 dp; tests and flutter analyze pass.",
+      "note": "Opened PR #26 for PMF-T04 (Admin Manual Audit Queue, Evidence Inspection Detail Screen with 2-column >= 600 dp layout, Manual Review Dialog, RoleShell Monitor & Audit toggle, CheckpointDetailSheet audit shortcut, and widget tests). flutter analyze 0 issues, flutter test 106/106 passed."
+    },
+    {
+      "id": "PSH-T01",
+      "boardId": "PSH",
+      "title": "P4-T01: Schedule, Auto-Scheduler, Shift Swap & Handover Repository",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [
+        "PF-T02",
+        "PAM-T01",
+        "PMF-T01"
+      ],
+      "prNumber": 22,
+      "description": "Role: Back End. Implement AutoSchedulerService (configurable active/rest cycle, fair officer rotation, zero same-officer overlap) and ScheduleRepository (shift templates CRUD, Realtime roster stream, manual shift assign, peer swap creation + accept_shift_swap RPC, 3-hour pre-shift expiration handling, and offline-capable shift_handovers / Buku Mutasi CRUD + acknowledge). Never touch Tugas-* or docs/plan.md. Branch: feat/p4-t01-schedule-swap-handover-repo. PR title: [P4-T01] Schedule, auto-scheduler, shift swap and handover repository.",
+      "files": [
+        "ronda_app/lib/data/repositories/supabase_schedule_repository.dart",
+        "ronda_app/lib/domain/services/auto_scheduler_service.dart",
+        "ronda_app/test/unit/data/schedule_repository_test.dart"
+      ],
+      "doneWhen": "Unit tests verify fair rotation, collision rejection, swap expiration, and handover acknowledgement; flutter analyze exits 0.",
+      "note": "Implemented AutoSchedulerService (fair rotation, rest cycle, zero overlaps), SupabaseScheduleRepository (templates, schedules, swaps + accept_shift_swap RPC, offline-capable Buku Mutasi handovers + acknowledge), and unit tests. flutter analyze (0 issues) and flutter test (82/82) passed."
+    },
+    {
+      "id": "PSH-T02",
+      "boardId": "PSH",
+      "title": "P4-T02: Interactive Calendar UI, Swap Inbox & Buku Mutasi Tab",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PAM-T03",
+        "PSH-T01"
+      ],
+      "prNumber": 27,
+      "description": "Role: Front End. Build interactive schedule UI using table_calendar (monthly/weekly roster view for all 3 roles), Admin Auto-Scheduler & Manual Assignment sheets, Officer Peer Shift Swap request sheet & Incoming/Outgoing Swap cards, and the Buku Mutasi (Serah Terima Shift) view with unread handover banner, photo-capable handover composer, and Konfirmasi Terima Shift CTA. Mount the Schedule & Buku Mutasi UI inside RoleShell for Admin (Jadwal tab), Officer (Jadwal & Mutasi tab), and Resident (Peta & Jadwal tab via clean SegmentedButton switching Peta Pos / Jadwal Jaga). Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, Light/Dark WCAG AA, Loading/Empty/Error states, zero em dashes/emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p4-t02-schedule-handover-ui. PR title: [P4-T02] Interactive calendar UI, swap inbox and Buku Mutasi tab.",
+      "files": [
+        "ronda_app/lib/providers/schedule_providers.dart",
+        "ronda_app/lib/presentation/schedule/**",
+        "ronda_app/lib/presentation/shared/role_shell.dart",
+        "ronda_app/test/widget/schedule_and_handover_test.dart"
+      ],
+      "doneWhen": "Calendar uses table_calendar (no custom calendar reinvented), swap and handover flows work in Light/Dark mode with Empty/Loading/Error states, and widget tests/analyze pass.",
+      "note": "Opened PR #27 for PSH-T02 (table_calendar duty roster, Admin Auto-Scheduler & Manual Shift sheets, Officer Peer Shift Swap request/inbox, Buku Mutasi with unread banner & photo composer, RoleShell integration for Admin/Officer/Resident, and widget tests). flutter analyze 0 issues, flutter test 109/1"
+    },
+    {
+      "id": "PSR-T01",
+      "boardId": "PSR",
+      "title": "P5-T01: FCM SOS Edge Functions, SOS Repository & Reports/Empty House Repository",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [
+        "PF-T02",
+        "PAM-T01",
+        "PMF-T01"
+      ],
+      "prNumber": 23,
+      "description": "Role: Back End. Author Deno Edge Functions for FCM HTTP v1 high-priority SOS dispatch (rondadigital_sos_alarm channel) and SLA auto-escalation. Implement SosRepository (trigger with 30s anti-spam debounce, Realtime active SOS stream, acknowledge/on-scene/resolve/cancel-false-alarm mutations, device_tokens upsert) and ReportRepository (offline-capable non-SOS incident reports + status updates + privacy-scoped empty_house_watches). Notify Lead to trigger ask_user for Firebase project setup (google-services.json, FIREBASE_SERVICE_ACCOUNT_JSON secret) when deploying Edge Functions. Never touch Tugas-* or docs/plan.md. Branch: feat/p5-t01-sos-fcm-and-reports-repo. PR title: [P5-T01] FCM SOS Edge Functions, SOS repository and reports/empty house repository.",
+      "files": [
+        "ronda_app/supabase/functions/dispatch-sos-alert/index.ts",
+        "ronda_app/supabase/functions/escalate-stale-sos/index.ts",
+        "ronda_app/lib/data/repositories/supabase_sos_repository.dart",
+        "ronda_app/lib/data/repositories/supabase_report_repository.dart",
+        "ronda_app/test/unit/data/sos_and_report_repository_test.dart"
+      ],
+      "doneWhen": "Edge Functions pass Deno syntax checks, Dart repositories & unit tests pass, and flutter analyze exits 0.",
+      "note": "Authored dispatch-sos-alert and escalate-stale-sos Edge Functions (TS syntax verified), SupabaseSosRepository (30s debounce + FCM dispatch + response lifecycle), SupabaseReportRepository (offline-capable incident reports + privacy-scoped empty house watches), and unit tests. flutter analyze (0 issue"
+    },
+    {
+      "id": "PSR-T02",
+      "boardId": "PSR",
+      "title": "P5-T02: FCM Alarm Setup, 3-Second Hold SOS UI & Live Response Tracker",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PAM-T03",
+        "PMF-T02",
+        "PSR-T01"
+      ],
+      "prNumber": 29,
+      "description": "Role: Front End. Configure firebase_messaging + flutter_local_notifications high-importance Android alarm channel (rondadigital_sos_alarm) and deep-link navigation to SosDetailTrackerScreen in app_router.dart. Bundle a compact SOS alarm audio file (<= 80 KB) in assets/audio/ (and Android res/raw/sos_alarm.wav or .ogg if used by notification channel; only update assets: section in pubspec.yaml if needed, zero new packages). Build the tactile 3-second hold-to-activate SOS button (deterministic ring progress + haptic feedback + quick optional category; short taps < 3s must never trigger SOS), Active SOS Banner pinned across Admin/Officer shells, Live Response Tracker (Menuju Lokasi, Di Lokasi, Selesai, Batal False Alarm), Resident Beranda & SOS tab (real patrol reassurance + SOS trigger), Officer SOS & Profil tab, and active SOS markers on PatrolMapScreen/PatrolMapCanvas. Keep Firebase init safe in headless widget tests (no crash when Firebase is not initialized). Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, Light/Dark WCAG AA, zero em dashes/emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p5-t02-sos-fcm-ui. PR title: [P5-T02] FCM alarm setup, 3-second hold SOS UI and live response tracker.",
+      "files": [
+        "ronda_app/pubspec.yaml",
+        "ronda_app/assets/audio/**",
+        "ronda_app/android/app/src/main/res/raw/**",
+        "ronda_app/lib/core/router/app_router.dart",
+        "ronda_app/lib/data/services/push_notification_service.dart",
+        "ronda_app/lib/providers/sos_providers.dart",
+        "ronda_app/lib/presentation/sos/**",
+        "ronda_app/lib/presentation/map/patrol_map_screen.dart",
+        "ronda_app/lib/presentation/map/patrol_map_canvas.dart",
+        "ronda_app/lib/presentation/shared/role_shell.dart",
+        "ronda_app/test/widget/sos_flow_test.dart"
+      ],
+      "doneWhen": "Short taps (< 3s) never trigger SOS, active SOS states render clearly in Light/Dark mode, FCM deep-link route opens tracker cleanly, and widget tests/analyze pass.",
+      "note": "Opened PR #29 for PSR-T02 (FCM rondadigital_sos_alarm setup, 28.8 KB sos_alarm.wav asset, tactile 3-second hold SOS button, ActiveSosBanner, live SosDetailTrackerScreen on /sos/:sosId, Resident Beranda & SOS, Officer SOS & Profil, map SOS markers, and widget tests). flutter analyze 0 issues, flutter"
+    },
+    {
+      "id": "PSR-T03",
+      "boardId": "PSR",
+      "title": "P5-T03: Non-SOS Incident Reporting & Lapor Rumah Kosong (Mudik) UI",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PAM-T03",
+        "PSR-T01"
+      ],
+      "prNumber": 30,
+      "description": "Role: Front End. Build Non-SOS Incident & Facility Reporting list (filterable by status/category), Report Creation form (category, description, photo capture/gallery, map pin adjustment, offline fallback), Admin/Officer status triage sheet (Diproses, Selesai, Ditolak), and Resident Lapor Rumah Kosong / Mudik screen (create/cancel/mark returned own watches, plus Staff-only view of active watches). Wire Reports & Empty House hub into RoleShell for Admin (Laporan tab), Officer (Laporan tab), and Resident (Lapor tab), AND render active Empty House priority pins on PatrolMapScreen/PatrolMapCanvas STRICTLY for Admin and Officer roles (never visible to Residents). Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, Light/Dark WCAG AA, Loading/Empty/Error states, zero em dashes/emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p5-t03-reports-empty-house-ui. PR title: [P5-T03] Non-SOS incident reporting and Lapor Rumah Kosong UI.",
+      "files": [
+        "ronda_app/lib/providers/report_providers.dart",
+        "ronda_app/lib/presentation/reports/**",
+        "ronda_app/lib/presentation/shared/role_shell.dart",
+        "ronda_app/lib/presentation/map/patrol_map_screen.dart",
+        "ronda_app/lib/presentation/map/patrol_map_canvas.dart",
+        "ronda_app/test/widget/reports_and_empty_house_test.dart"
+      ],
+      "doneWhen": "Residents see only their own Empty House requests while Staff see active site watches; incident reports triage cleanly with Loading/Empty/Error states; tests and flutter analyze pass.",
+      "note": "Opened PR #30 for PSR-T03 (Non-SOS Incident Reporting & Triage, privacy-scoped Lapor Rumah Kosong UI, RoleShell wiring for Admin/Officer/Resident, Staff-only Empty House priority pins on PatrolMapCanvas/PatrolMapScreen, and widget tests). flutter analyze 0 issues, flutter test 125/125 passed."
+    },
+    {
+      "id": "PCQ-T01",
+      "boardId": "PCQ",
+      "title": "P6-T01: Compliance Metrics & Monthly CSV/PDF Export Service",
+      "ownerId": "jim",
+      "status": "done",
+      "needs": [
+        "PMF-T01",
+        "PSH-T01",
+        "PSR-T01"
+      ],
+      "prNumber": 28,
+      "description": "Role: Back End. Implement ComplianceRepository aggregating real shift completion rate, on-time vs late vs manual-overridden check-ins, open/resolved reports, and median SOS response time from Supabase. Build pure-Dart CSV generator and lightweight pdf monthly summary report generator shareable via share_plus. Zero fabricated/hardcoded numbers. Never touch Tugas-* or docs/plan.md. Branch: feat/p6-t01-compliance-export-service. PR title: [P6-T01] Compliance metrics and monthly CSV/PDF export service.",
+      "files": [
+        "ronda_app/lib/core/utils/csv_exporter.dart",
+        "ronda_app/lib/data/services/pdf_report_generator.dart",
+        "ronda_app/lib/data/repositories/supabase_compliance_repository.dart",
+        "ronda_app/test/unit/data/compliance_export_test.dart"
+      ],
+      "doneWhen": "Unit tests verify accurate metric calculation (zero hardcoded/fake numbers) and valid CSV/PDF byte generation; flutter analyze exits 0.",
+      "note": "Implemented SupabaseComplianceRepository, RFC 4180 CsvExporter, lightweight PdfReportGenerator + SharePlusExportSharer, and unit tests. flutter analyze (0 issues) and flutter test (118/118) passed."
+    },
+    {
+      "id": "PCQ-T02",
+      "boardId": "PCQ",
+      "title": "P6-T02: Admin Compliance Dashboard & Export Sheet UI",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PMF-T04",
+        "PCQ-T01"
+      ],
+      "prNumber": 31,
+      "description": "Role: Front End. Wire Admin Monitor/Compliance view strictly to real ComplianceRepository data (SupabaseComplianceRepository via supabaseClientProvider when configured, safe fallback in tests; displaying honest empty states when a new site has no shifts yet), direct jump link to pending Manual Audit queue, and Monthly Export Sheet (month picker + Export CSV / Export PDF via SharePlusExportSharer / share_plus). Mount ComplianceDashboardScreen cleanly inside RoleShell Admin Monitor & Audit tab (e.g., 3-segment switcher: Audit, Peta Pos, Kepatuhan) with the jump button switching directly to the Audit segment. Follow ronda_app/DESIGN.md tokens and Section 8 delivery gate (max ~350 lines per screen file, Light/Dark WCAG AA, narrow 360 dp layout, zero fabricated stats, zero em dashes/emojis). Never touch Tugas-* or docs/plan.md. Branch: feat/p6-t02-compliance-dashboard-ui. PR title: [P6-T02] Admin compliance dashboard and export sheet UI.",
+      "files": [
+        "ronda_app/lib/providers/compliance_providers.dart",
+        "ronda_app/lib/presentation/admin/compliance_dashboard_screen.dart",
+        "ronda_app/lib/presentation/admin/export_report_sheet.dart",
+        "ronda_app/lib/presentation/shared/role_shell.dart",
+        "ronda_app/test/widget/compliance_dashboard_test.dart"
+      ],
+      "doneWhen": "Zero fabricated stats, Light/Dark & narrow-phone layouts hold up cleanly, export triggers share sheet, and widget tests/analyze pass.",
+      "note": "Opened PR #31 for PCQ-T02 (Admin Compliance Dashboard strictly wired to real ComplianceRepository metrics with honest empty state, Monthly CSV/PDF Export Sheet via SharePlusExportSharer, 3-segment Admin Monitor & Audit switcher in RoleShell with direct Audit jump, and widget tests). flutter analyze "
+    },
+    {
+      "id": "PCQ-T03",
+      "boardId": "PCQ",
+      "title": "P6-T03: Full QA Pass, Antislop Delivery Gate, APK Size Check & Handover Docs",
+      "ownerId": "dwight",
+      "status": "done",
+      "needs": [
+        "PSR-T02",
+        "PSR-T03",
+        "PCQ-T02"
+      ],
+      "prNumber": 32,
+      "description": "Role: Final QA & Release Gate (assigned to Dwight). Pull latest main and execute the full release verification gate inside ronda_app/:\n1. Run `flutter analyze` (must exit 0 with 0 errors and 0 warnings).\n2. Run full `flutter test` across all unit + widget tests (must pass 100%).\n3. Run `flutter build apk --release --split-per-abi --tree-shake-icons` and verify `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` exists and is <= 25 MB (record exact MB size in ronda_app/README.md and PR summary; do NOT commit build/ or APK binaries).\n4. Run a full Antislop & DESIGN.md Section 8 Delivery Gate scan across ronda_app/lib/** and ronda_app/README.md: zero em dashes (U+2014), zero decorative emojis, zero hardcoded secrets, zero fake stats/placeholder names, zero dead controls, Light/Dark contrast & 360dp/tablet responsiveness, and fix any verified QA defects found in ronda_app/lib/** (and add/update tests if needed).\n5. Write a clear, concise setup and operational guide in ronda_app/README.md covering: architecture overview, local setup (--dart-define-from-file=.env.local), Supabase SQL migrations 0001..0006 & Edge Functions deployment, Firebase FCM config placement (gitignored google-services.json / GoogleService-Info.plist), test/analyze commands, release build command, and measured arm64-v8a APK size.\nNever touch legacy Tugas-* folders or docs/plan.md. Branch: chore/p6-t03-qa-release-gate. PR title: [P6-T03] Full QA pass, antislop delivery gate, APK size check and handover docs.",
+      "files": [
+        "ronda_app/README.md",
+        "ronda_app/lib/**",
+        "ronda_app/test/**",
+        "ronda_app/android/app/build.gradle.kts"
+      ],
+      "doneWhen": "All unit & widget tests pass, flutter analyze has 0 issues, APK size is documented and <= 25 MB, Antislop Delivery Gate passes cleanly, and ronda_app/README.md is complete.",
+      "note": "Opened PR #32 for PCQ-T03 (Full QA pass, Antislop Delivery Gate 0 hits, Lead-approved build.gradle.kts compileSdk 37 + R8 shrinking + compressed JNI packaging bringing app-arm64-v8a-release.apk to 14.17 MB <= 25 MB, and complete handover docs in ronda_app/README.md). flutter analyze 0 issues, flutte"
+    }
+  ]
+}

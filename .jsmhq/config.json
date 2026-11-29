@@ -1,0 +1,93 @@
+{
+  "project": {
+    "id": "skor-app",
+    "name": "Ronda Digital",
+    "repo": "nicholasbenaya/mobile-programming-task",
+    "hqPort": 7420,
+    "path": ""
+  },
+  "team": [
+    {
+      "id": "michael",
+      "name": "Michael",
+      "role": "Lead",
+      "isLead": true,
+      "cli": "antigravity",
+      "model": "",
+      "mode": "local",
+      "color": "#ff77a8",
+      "skills": [],
+      "roleMd": "You are Michael, the lead. You plan and assign work. You never write app code.",
+      "sandbox": {
+        "resources": {
+          "cpus": null,
+          "memoryGb": null
+        },
+        "allow": [],
+        "deny": []
+      },
+      "workspacePath": null,
+      "mcp": []
+    },
+    {
+      "id": "dwight",
+      "name": "Dwight",
+      "role": "Front End",
+      "isLead": false,
+      "cli": "antigravity",
+      "model": "",
+      "mode": "local",
+      "color": "#29adff",
+      "skills": [],
+      "roleMd": "You are Dwight, a front end on the team. You build the tasks assigned to you.",
+      "sandbox": {
+        "resources": {
+          "cpus": null,
+          "memoryGb": null
+        },
+        "allow": [],
+        "deny": []
+      },
+      "workspacePath": null,
+      "mcp": []
+    },
+    {
+      "id": "jim",
+      "name": "Jim",
+      "role": "Back End",
+      "isLead": false,
+      "cli": "antigravity",
+      "model": "",
+      "mode": "local",
+      "color": "#ffd23a",
+      "skills": [],
+      "roleMd": "You are Jim, a back end on the team. You build the tasks assigned to you.",
+      "sandbox": {
+        "resources": {
+          "cpus": null,
+          "memoryGb": null
+        },
+        "allow": [],
+        "deny": []
+      },
+      "workspacePath": null,
+      "mcp": []
+    }
+  ],
+  "workflow": {
+    "review": {
+      "enabled": true,
+      "tool": "coderabbit",
+      "command": ""
+    },
+    "merge": {
+      "by": "lead"
+    },
+    "deploy": {
+      "enabled": false,
+      "tool": "instacloud",
+      "command": "",
+      "perAgentEnvironments": false
+    }
+  }
+}

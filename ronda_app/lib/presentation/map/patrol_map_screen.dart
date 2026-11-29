@@ -10,6 +10,7 @@ import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
 import 'package:ronda_app/presentation/checkin/qr_scan_screen.dart';
@@ -23,6 +24,8 @@ import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
 /// Role-aware interactive patrol map coordinator with Officer check-in launch and offline sync pill.
@@ -272,6 +275,15 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
         ref.watch(pendingOfflineCountProvider(_site.id)).asData?.value ?? 0;
     final activeSosEvents =
         ref.watch(activeSosEventsProvider(_site.id)).asData?.value ?? const [];
+    final activeEmptyHouses = _role.isStaff
+        ? (ref
+                  .watch(emptyHouseWatchesProvider(_site.id))
+                  .asData
+                  ?.value
+                  .where((w) => w.status == EmptyHouseStatus.active)
+                  .toList(growable: false) ??
+              const <EmptyHouseWatch>[])
+        : const <EmptyHouseWatch>[];
 
     return checkpointsAsync.when(
       loading: () => const LoadingStateView(
@@ -303,6 +315,8 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
               userLocation: userLocation,
               activeSosEvents: activeSosEvents,
               onTapSos: (sos) => context.go(AppRoutes.sosDetail(sos.id)),
+              activeEmptyHouses: activeEmptyHouses,
+              onTapEmptyHouse: (watch) => _showEmptyHouseSheet(watch),
               onTapMap: (point) {
                 if (_role == SiteRole.admin && _isAdminPlacing) {
                   _openEditorSheet(
@@ -402,6 +416,49 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
               ),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  void _showEmptyHouseSheet(EmptyHouseWatch watch) {
+    if (!_role.isStaff) return;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        final textTheme = Theme.of(sheetContext).textTheme;
+        return Padding(
+          padding: const EdgeInsets.all(CivicTokens.spaceLg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Pantauan Rumah Kosong', style: textTheme.titleLarge),
+              const SizedBox(height: CivicTokens.spaceXs),
+              Text(watch.houseLabel, style: textTheme.titleMedium),
+              const SizedBox(height: CivicTokens.spaceSm),
+              Text(
+                'Periode: ${formatIndonesianDate(watch.startDate)} - ${formatIndonesianDate(watch.endDate)}',
+                style: textTheme.bodyMedium,
+              ),
+              Text(
+                'Kontak Darurat: ${watch.emergencyContact}',
+                style: textTheme.bodyMedium,
+              ),
+              if (watch.notes.trim().isNotEmpty) ...[
+                const SizedBox(height: CivicTokens.spaceXs),
+                Text('Catatan: ${watch.notes}', style: textTheme.bodyMedium),
+              ],
+              const SizedBox(height: CivicTokens.spaceLg),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(),
+                  child: const Text('Tutup'),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );

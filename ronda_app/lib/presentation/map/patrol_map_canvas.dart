@@ -5,6 +5,7 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/presentation/map/patrol_map_widgets.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
@@ -28,6 +29,8 @@ class PatrolMapCanvas extends StatelessWidget {
     this.userLocation,
     this.activeSosEvents = const <SosEvent>[],
     this.onTapSos,
+    this.activeEmptyHouses = const <EmptyHouseWatch>[],
+    this.onTapEmptyHouse,
   });
 
   final String siteId;
@@ -45,6 +48,8 @@ class PatrolMapCanvas extends StatelessWidget {
   final LocationReading? userLocation;
   final List<SosEvent> activeSosEvents;
   final ValueChanged<SosEvent>? onTapSos;
+  final List<EmptyHouseWatch> activeEmptyHouses;
+  final ValueChanged<EmptyHouseWatch>? onTapEmptyHouse;
 
   Color _circleColor(CivicTokens tokens, CheckpointVisualStatus status) {
     return switch (status) {
@@ -140,6 +145,37 @@ class PatrolMapCanvas extends StatelessWidget {
                         onTap: () => onTapCheckpoint(cp),
                       ),
                     ),
+                  // Privacy guard: Empty House pins are strictly visible to Admin & Officer only.
+                  if (role.isStaff)
+                    for (final watch in activeEmptyHouses)
+                      Marker(
+                        point: LatLng(watch.latitude, watch.longitude),
+                        width: 44,
+                        height: 44,
+                        child: Tooltip(
+                          message: 'Rumah Kosong: ${watch.houseLabel}',
+                          child: GestureDetector(
+                            onTap: onTapEmptyHouse == null
+                                ? null
+                                : () => onTapEmptyHouse!(watch),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: tokens.statusFlagged,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: tokens.surface,
+                                  width: 2,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.home_work_outlined,
+                                color: tokens.onBrandPrimary,
+                                size: 22,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   for (final sos in activeSosEvents)
                     Marker(
                       point: LatLng(sos.latitude, sos.longitude),

@@ -11,6 +11,7 @@ import 'package:ronda_app/presentation/admin/site_members_settings_screen.dart';
 import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
+import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
 import 'package:ronda_app/presentation/schedule/schedule_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
@@ -96,16 +97,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           selectedIcon: Icons.calendar_month,
           body: ScheduleHubScreen(activeMembership: active),
         ),
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Laporan',
           icon: Icons.assignment_outlined,
           selectedIcon: Icons.assignment,
-          body: EmptyStateView(
-            title: 'Laporan & Rumah Kosong',
-            description:
-                'Kotak masuk laporan non-SOS warga serta daftar pantauan lapor mudik akan ditampilkan di tab ini.',
-            icon: Icons.assignment_outlined,
-          ),
+          body: ReportsHubScreen(activeMembership: active),
         ),
         _ShellTabSpec(
           label: 'Wilayah & Anggota',
@@ -127,16 +123,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           selectedIcon: Icons.calendar_month,
           body: ScheduleHubScreen(activeMembership: active),
         ),
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Laporan',
           icon: Icons.assignment_outlined,
           selectedIcon: Icons.assignment,
-          body: EmptyStateView(
-            title: 'Laporan Lapangan',
-            description:
-                'Daftar laporan kejadian non-SOS wilayah beserta tindak lanjut petugas akan muncul di sini.',
-            icon: Icons.assignment_outlined,
-          ),
+          body: ReportsHubScreen(activeMembership: active),
         ),
         _ShellTabSpec(
           label: 'SOS & Profil',
@@ -165,16 +156,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
             secondChild: ScheduleHubScreen(activeMembership: active),
           ),
         ),
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Lapor',
           icon: Icons.report_problem_outlined,
           selectedIcon: Icons.report_problem,
-          body: EmptyStateView(
-            title: 'Laporan Warga & Lapor Mudik',
-            description:
-                'Kirim laporan fasilitas, kejadian non-SOS, atau pantauan rumah kosong sementara dari tab ini.',
-            icon: Icons.report_problem_outlined,
-          ),
+          body: ReportsHubScreen(activeMembership: active),
         ),
         _ShellTabSpec(
           label: 'Profil',

@@ -714,6 +714,44 @@ class MockBackend {
     _shiftSwaps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
 
+  /// Pulihkan mutasi roster jika status persetujuan sudah tersinkron lebih
+  /// dahulu daripada jadwalnya (misalnya setelah update cloud parsial).
+  bool reconcileAcceptedShiftSwaps(String rtId) {
+    var changed = false;
+    for (final request in _shiftSwaps.where((swap) =>
+        swap.rtId == rtId &&
+        swap.status == ShiftSwapStatus.acceptedByTarget)) {
+      final source = _schedules
+          .where((schedule) => schedule.id == request.scheduleId)
+          .firstOrNull;
+      if (source == null) continue;
+
+      final targetDate = request.targetDate ?? source.tanggalRonda;
+      final counterpart = _schedules.where((schedule) =>
+          schedule.id != source.id &&
+          schedule.rtId == rtId &&
+          schedule.tanggalRonda.year == targetDate.year &&
+          schedule.tanggalRonda.month == targetDate.month &&
+          schedule.tanggalRonda.day == targetDate.day &&
+          schedule.shiftName == request.targetShift &&
+          (schedule.userId == request.targetUserId ||
+              schedule.userId == request.requesterId)).firstOrNull;
+
+      if (source.userId == request.requesterId) {
+        source.userId = request.targetUserId;
+        source.petugasName = request.targetUserName;
+        changed = true;
+      }
+      if (counterpart != null &&
+          counterpart.userId == request.targetUserId) {
+        counterpart.userId = request.requesterId;
+        counterpart.petugasName = request.requesterName;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   void syncNotifications(List<RondaNotification> items) {
     if (items.isEmpty) return;
     final map = {for (final n in _notifications) n.id: n};

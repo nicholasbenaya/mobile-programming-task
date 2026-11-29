@@ -262,7 +262,7 @@ class _RondaLoginScreenState extends State<RondaLoginScreen> {
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
-                              children: ronda.availableUsers.map((user) {
+                              children: ronda.demoUsers.map((user) {
                                 final isKetua = user.role == UserRole.adminRt;
                                 final isPetugas =
                                     user.role == UserRole.petugasRonda;

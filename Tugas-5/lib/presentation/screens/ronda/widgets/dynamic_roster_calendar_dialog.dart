@@ -29,11 +29,15 @@ class DynamicRosterCalendarDialog extends StatefulWidget {
     required CalendarDialogMode mode,
     DateTime? initialDate,
   }) {
+    final ronda = context.read<RondaProvider>();
     return showDialog<void>(
       context: context,
-      builder: (_) => DynamicRosterCalendarDialog(
-        mode: mode,
-        initialDate: initialDate,
+      builder: (_) => ChangeNotifierProvider.value(
+        value: ronda,
+        child: DynamicRosterCalendarDialog(
+          mode: mode,
+          initialDate: initialDate,
+        ),
       ),
     );
   }

@@ -1,0 +1,309 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ronda_app/core/config/env.dart';
+import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/data/local/offline_database.dart';
+import 'package:ronda_app/data/local/offline_queue_dao.dart';
+import 'package:ronda_app/data/remote/supabase_client_provider.dart';
+import 'package:ronda_app/data/repositories/supabase_report_repository.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/repositories/report_repository.dart';
+import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/checkin_providers.dart';
+
+/// Safe fallback repository when Supabase env is absent (headless widget tests).
+class UnconfiguredReportRepository implements ReportRepository {
+  const UnconfiguredReportRepository();
+
+  static const ConfigurationFailure _notConfiguredFailure =
+      ConfigurationFailure(
+        message: 'Layanan laporan dan lapor mudik belum terhubung ke Supabase.',
+        code: 'REPORT_BACKEND_NOT_WIRED',
+      );
+
+  @override
+  Stream<List<IncidentReport>> watchIncidentReports({
+    required String siteId,
+    IncidentReportFilter filter = const IncidentReportFilter(),
+  }) => Stream.value(const <IncidentReport>[]);
+
+  @override
+  Future<IncidentReport> submitIncidentReport({
+    required String siteId,
+    required IncidentCategory category,
+    required String title,
+    required String description,
+    required String localPhotoPath,
+    required double latitude,
+    required double longitude,
+    String? clientEventId,
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<IncidentReport> updateReportStatus({
+    required String reportId,
+    required IncidentStatus status,
+    String? resolutionNote,
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Stream<List<EmptyHouseWatch>> watchEmptyHouseWatches(String siteId) =>
+      Stream.value(const <EmptyHouseWatch>[]);
+
+  @override
+  Future<EmptyHouseWatch> createEmptyHouseWatch({
+    required String siteId,
+    required String houseLabel,
+    required double latitude,
+    required double longitude,
+    required DateTime startDate,
+    required DateTime endDate,
+    required String emergencyContact,
+    String notes = '',
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<EmptyHouseWatch> markResidentReturned(String watchId) =>
+      Future.error(_notConfiguredFailure);
+
+  @override
+  Future<EmptyHouseWatch> cancelEmptyHouseWatch(String watchId) =>
+      Future.error(_notConfiguredFailure);
+}
+
+final reportRepositoryProvider = Provider<ReportRepository>((ref) {
+  if (!Env.isSupabaseConfigured) {
+    return const UnconfiguredReportRepository();
+  }
+  try {
+    final client = ref.watch(supabaseClientProvider);
+    final db = OfflineDatabase();
+    final dao = SqfliteOfflineQueueDao(db);
+    final monitor = ref.watch(connectivityMonitorProvider);
+    ref.onDispose(() async {
+      await dao.dispose();
+      await db.close();
+    });
+    return SupabaseReportRepository(
+      client: client,
+      queueStore: dao,
+      connectivityMonitor: monitor,
+    );
+  } on ConfigurationFailure {
+    return const UnconfiguredReportRepository();
+  }
+});
+
+/// Immutable value-equality query key for [incidentReportsProvider].
+class ReportQueryKey {
+  const ReportQueryKey({
+    required this.siteId,
+    this.status,
+    this.category,
+  });
+
+  final String siteId;
+  final IncidentStatus? status;
+  final IncidentCategory? category;
+
+  IncidentReportFilter toFilter() =>
+      IncidentReportFilter(status: status, category: category);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReportQueryKey &&
+          other.siteId == siteId &&
+          other.status == status &&
+          other.category == category;
+
+  @override
+  int get hashCode => Object.hash(siteId, status, category);
+}
+
+final incidentReportsProvider =
+    StreamProvider.family<List<IncidentReport>, ReportQueryKey>(
+      (ref, key) => ref
+          .watch(reportRepositoryProvider)
+          .watchIncidentReports(siteId: key.siteId, filter: key.toFilter()),
+    );
+
+final emptyHouseWatchesProvider =
+    StreamProvider.family<List<EmptyHouseWatch>, String>(
+      (ref, siteId) =>
+          ref.watch(reportRepositoryProvider).watchEmptyHouseWatches(siteId),
+    );
+
+class ReportActionController extends Notifier<AsyncValue<void>> {
+  @override
+  AsyncValue<void> build() => const AsyncData(null);
+
+  Future<T> _run<T>(Future<T> Function() action) async {
+    state = const AsyncLoading();
+    try {
+      final result = await action();
+      state = const AsyncData(null);
+      return result;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      rethrow;
+    }
+  }
+
+  Future<IncidentReport> submitIncidentReport({
+    required String siteId,
+    required IncidentCategory category,
+    required String title,
+    required String description,
+    required String localPhotoPath,
+    required double latitude,
+    required double longitude,
+  }) => _run(() async {
+    final result = await ref
+        .read(reportRepositoryProvider)
+        .submitIncidentReport(
+          siteId: siteId,
+          category: category,
+          title: title,
+          description: description,
+          localPhotoPath: localPhotoPath,
+          latitude: latitude,
+          longitude: longitude,
+        );
+    ref.invalidate(incidentReportsProvider);
+    return result;
+  });
+
+  Future<IncidentReport> updateReportStatus({
+    required String reportId,
+    required IncidentStatus status,
+    String? resolutionNote,
+  }) => _run(() async {
+    final result = await ref
+        .read(reportRepositoryProvider)
+        .updateReportStatus(
+          reportId: reportId,
+          status: status,
+          resolutionNote: resolutionNote,
+        );
+    ref.invalidate(incidentReportsProvider);
+    return result;
+  });
+
+  Future<EmptyHouseWatch> createEmptyHouseWatch({
+    required String siteId,
+    required String houseLabel,
+    required double latitude,
+    required double longitude,
+    required DateTime startDate,
+    required DateTime endDate,
+    required String emergencyContact,
+    String notes = '',
+  }) => _run(() async {
+    final result = await ref
+        .read(reportRepositoryProvider)
+        .createEmptyHouseWatch(
+          siteId: siteId,
+          houseLabel: houseLabel,
+          latitude: latitude,
+          longitude: longitude,
+          startDate: startDate,
+          endDate: endDate,
+          emergencyContact: emergencyContact,
+          notes: notes,
+        );
+    ref.invalidate(emptyHouseWatchesProvider(siteId));
+    return result;
+  });
+
+  Future<EmptyHouseWatch> markResidentReturned({
+    required String siteId,
+    required String watchId,
+  }) => _run(() async {
+    final result = await ref
+        .read(reportRepositoryProvider)
+        .markResidentReturned(watchId);
+    ref.invalidate(emptyHouseWatchesProvider(siteId));
+    return result;
+  });
+
+  Future<EmptyHouseWatch> cancelEmptyHouseWatch({
+    required String siteId,
+    required String watchId,
+  }) => _run(() async {
+    final result = await ref
+        .read(reportRepositoryProvider)
+        .cancelEmptyHouseWatch(watchId);
+    ref.invalidate(emptyHouseWatchesProvider(siteId));
+    return result;
+  });
+}
+
+final reportActionControllerProvider =
+    NotifierProvider<ReportActionController, AsyncValue<void>>(
+      ReportActionController.new,
+    );
+
+extension IncidentCategoryMeta on IncidentCategory {
+  String get labelId => switch (this) {
+    IncidentCategory.orangMencurigakan => 'Orang Mencurigakan',
+    IncidentCategory.kerusakanFasilitas => 'Kerusakan Fasilitas',
+    IncidentCategory.lampuMati => 'Lampu Jalan Mati',
+    IncidentCategory.vandalisme => 'Vandalisme',
+    IncidentCategory.kebersihan => 'Kebersihan Lingkungan',
+    IncidentCategory.lainnya => 'Lainnya',
+  };
+
+  IconData get icon => switch (this) {
+    IncidentCategory.orangMencurigakan => Icons.person_search_outlined,
+    IncidentCategory.kerusakanFasilitas => Icons.handyman_outlined,
+    IncidentCategory.lampuMati => Icons.lightbulb_outline,
+    IncidentCategory.vandalisme => Icons.report_outlined,
+    IncidentCategory.kebersihan => Icons.cleaning_services_outlined,
+    IncidentCategory.lainnya => Icons.assignment_outlined,
+  };
+}
+
+extension IncidentStatusMeta on IncidentStatus {
+  String get labelId => switch (this) {
+    IncidentStatus.open => 'Baru',
+    IncidentStatus.inProgress => 'Diproses',
+    IncidentStatus.resolved => 'Selesai',
+    IncidentStatus.rejected => 'Ditolak',
+  };
+
+  IconData get icon => switch (this) {
+    IncidentStatus.open => Icons.fiber_new_outlined,
+    IncidentStatus.inProgress => Icons.pending_actions_outlined,
+    IncidentStatus.resolved => Icons.check_circle_outline,
+    IncidentStatus.rejected => Icons.cancel_outlined,
+  };
+
+  StatusTone get tone => switch (this) {
+    IncidentStatus.open => StatusTone.flagged,
+    IncidentStatus.inProgress => StatusTone.flagged,
+    IncidentStatus.resolved => StatusTone.verified,
+    IncidentStatus.rejected => StatusTone.rejected,
+  };
+}
+
+extension EmptyHouseStatusMeta on EmptyHouseStatus {
+  String get labelId => switch (this) {
+    EmptyHouseStatus.active => 'Pantauan Aktif',
+    EmptyHouseStatus.returned => 'Sudah Kembali',
+    EmptyHouseStatus.cancelled => 'Dibatalkan',
+  };
+
+  IconData get icon => switch (this) {
+    EmptyHouseStatus.active => Icons.home_work_outlined,
+    EmptyHouseStatus.returned => Icons.check_circle_outline,
+    EmptyHouseStatus.cancelled => Icons.cancel_outlined,
+  };
+
+  StatusTone get tone => switch (this) {
+    EmptyHouseStatus.active => StatusTone.flagged,
+    EmptyHouseStatus.returned => StatusTone.verified,
+    EmptyHouseStatus.cancelled => StatusTone.offline,
+  };
+}

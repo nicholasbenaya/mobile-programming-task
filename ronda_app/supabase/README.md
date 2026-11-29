@@ -88,8 +88,29 @@ flutter run --dart-define-from-file=.env.local
 
 When running inside JSM HQ, add `SUPABASE_URL` and `SUPABASE_ANON_KEY` under **Settings -> Sandbox -> App variables**.
 
-## 5. Upcoming Phase 5 Edge Functions & FCM Secrets
+## 5. Edge Functions & FCM Secrets
 
-Phase 5 (`P5-T01`) adds `functions/dispatch-sos-alert/` and `functions/escalate-stale-sos/`. Those functions will require setting the following Supabase Edge Function secrets (never placed in Flutter client code):
+`functions/dispatch-sos-alert/` and `functions/escalate-stale-sos/` require setting the following Supabase Edge Function secrets (never placed in Flutter client code):
 - `FIREBASE_PROJECT_ID`
 - `FIREBASE_SERVICE_ACCOUNT_JSON`
+
+## 6. Demo / Testing Seed (Dev & QA Only)
+
+To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0006` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
+
+1. Open `ronda_app/supabase/seed/demo_seed.sql` and run it in **SQL Editor**.
+   - Safe to re-run multiple times.
+   - Creates 1 demo site (`Wilayah Uji Coba RT 01 (Demo)`, invite code `DEMO2026`), 3 checkpoints (`POS-01`, `POS-02`, `POS-03`), 2 shift templates (`Shift Sore`, `Shift Malam`), today + tomorrow `Shift Malam` schedules for the demo officer, and 1 unread Buku Mutasi handover note.
+   - Intentionally does **not** seed fake patrol check-ins, fake photos, or fake compliance metrics.
+
+### Testing-Only Logins (RFC 2606 `.test`)
+
+| Role | Email | Password | Display Name |
+| :--- | :--- | :--- | :--- |
+| `admin` | `admin.demo@rondadigital.test` | `RondaDemo123!` | Admin Demo |
+| `officer` | `petugas.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo |
+| `resident` | `warga.demo@rondadigital.test` | `RondaDemo123!` | Warga Demo |
+
+### Removing Demo Data Before Production
+
+Run `ronda_app/supabase/seed/demo_cleanup.sql` in Supabase Dashboard (**SQL Editor**). It is idempotent and deletes only the `DEMO2026` demo site (cascading its scoped records) and the 3 `@rondadigital.test` demo accounts/profiles. If you uploaded test evidence photos during QA, clear the demo site folder inside the private `patrol-evidence` Storage bucket from the Supabase Dashboard.

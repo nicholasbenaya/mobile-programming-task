@@ -9,6 +9,7 @@ import 'package:ronda_app/presentation/admin/site_members_settings_screen.dart';
 import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
+import 'package:ronda_app/presentation/schedule/schedule_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
@@ -54,18 +55,20 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           label: 'Monitor & Audit',
           icon: Icons.shield_outlined,
           selectedIcon: Icons.shield,
-          body: _AdminMonitorAuditTab(activeMembership: active),
+          body: _SegmentedSplitTab(
+            firstLabel: 'Antrean Audit',
+            firstIcon: Icons.fact_check_outlined,
+            firstChild: AdminAuditListScreen(siteId: active.site.id),
+            secondLabel: 'Peta Pos',
+            secondIcon: Icons.map_outlined,
+            secondChild: PatrolMapScreen(activeMembership: active),
+          ),
         ),
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Jadwal',
           icon: Icons.calendar_month_outlined,
           selectedIcon: Icons.calendar_month,
-          body: EmptyStateView(
-            title: 'Jadwal & Buku Mutasi',
-            description:
-                'Kalender shift petugas, pembuat jadwal otomatis, dan catatan serah terima akan muncul di sini.',
-            icon: Icons.calendar_month_outlined,
-          ),
+          body: ScheduleHubScreen(activeMembership: active),
         ),
         const _ShellTabSpec(
           label: 'Laporan',
@@ -92,16 +95,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           selectedIcon: Icons.map,
           body: PatrolMapScreen(activeMembership: active),
         ),
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Jadwal & Mutasi',
           icon: Icons.calendar_month_outlined,
           selectedIcon: Icons.calendar_month,
-          body: EmptyStateView(
-            title: 'Jadwal & Buku Mutasi',
-            description:
-                'Jadwal shift Anda, pengajuan tukar shift antar petugas, dan buku mutasi serah terima tersedia di sini.',
-            icon: Icons.swap_horiz_rounded,
-          ),
+          body: ScheduleHubScreen(activeMembership: active),
         ),
         const _ShellTabSpec(
           label: 'Laporan',
@@ -137,7 +135,14 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           label: 'Peta & Jadwal',
           icon: Icons.map_outlined,
           selectedIcon: Icons.map,
-          body: PatrolMapScreen(activeMembership: active),
+          body: _SegmentedSplitTab(
+            firstLabel: 'Peta Pos',
+            firstIcon: Icons.map_outlined,
+            firstChild: PatrolMapScreen(activeMembership: active),
+            secondLabel: 'Jadwal Jaga',
+            secondIcon: Icons.calendar_month_outlined,
+            secondChild: ScheduleHubScreen(activeMembership: active),
+          ),
         ),
         const _ShellTabSpec(
           label: 'Lapor',
@@ -278,19 +283,31 @@ class _RoleShellState extends ConsumerState<RoleShell> {
   }
 }
 
-enum _AdminMonitorView { auditQueue, patrolMap }
+enum _SplitView { first, second }
 
-class _AdminMonitorAuditTab extends StatefulWidget {
-  const _AdminMonitorAuditTab({required this.activeMembership});
+class _SegmentedSplitTab extends StatefulWidget {
+  const _SegmentedSplitTab({
+    required this.firstLabel,
+    required this.firstIcon,
+    required this.firstChild,
+    required this.secondLabel,
+    required this.secondIcon,
+    required this.secondChild,
+  });
 
-  final SiteMembershipWithSite activeMembership;
+  final String firstLabel;
+  final IconData firstIcon;
+  final Widget firstChild;
+  final String secondLabel;
+  final IconData secondIcon;
+  final Widget secondChild;
 
   @override
-  State<_AdminMonitorAuditTab> createState() => _AdminMonitorAuditTabState();
+  State<_SegmentedSplitTab> createState() => _SegmentedSplitTabState();
 }
 
-class _AdminMonitorAuditTabState extends State<_AdminMonitorAuditTab> {
-  _AdminMonitorView _view = _AdminMonitorView.auditQueue;
+class _SegmentedSplitTabState extends State<_SegmentedSplitTab> {
+  _SplitView _view = _SplitView.first;
 
   @override
   Widget build(BuildContext context) {
@@ -308,30 +325,30 @@ class _AdminMonitorAuditTabState extends State<_AdminMonitorAuditTab> {
               horizontal: CivicTokens.spaceLg,
               vertical: CivicTokens.spaceSm,
             ),
-            child: SegmentedButton<_AdminMonitorView>(
+            child: SegmentedButton<_SplitView>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment<_AdminMonitorView>(
-                  value: _AdminMonitorView.auditQueue,
-                  icon: Icon(Icons.fact_check_outlined, size: 18),
-                  label: Text('Antrean Audit'),
+              segments: [
+                ButtonSegment<_SplitView>(
+                  value: _SplitView.first,
+                  icon: Icon(widget.firstIcon, size: 18),
+                  label: Text(widget.firstLabel),
                 ),
-                ButtonSegment<_AdminMonitorView>(
-                  value: _AdminMonitorView.patrolMap,
-                  icon: Icon(Icons.map_outlined, size: 18),
-                  label: Text('Peta Pos'),
+                ButtonSegment<_SplitView>(
+                  value: _SplitView.second,
+                  icon: Icon(widget.secondIcon, size: 18),
+                  label: Text(widget.secondLabel),
                 ),
               ],
-              selected: <_AdminMonitorView>{_view},
+              selected: <_SplitView>{_view},
               onSelectionChanged: (selection) =>
                   setState(() => _view = selection.first),
             ),
           ),
         ),
         Expanded(
-          child: _view == _AdminMonitorView.auditQueue
-              ? AdminAuditListScreen(siteId: widget.activeMembership.site.id)
-              : PatrolMapScreen(activeMembership: widget.activeMembership),
+          child: _view == _SplitView.first
+              ? widget.firstChild
+              : widget.secondChild,
         ),
       ],
     );

@@ -1,24 +1,23 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:intl/date_symbol_data_local.dart';
 
 import 'app.dart';
-import 'data/services/supabase_service.dart';
+import 'presentation/widgets/app_error_screen.dart';
 
 void main() {
-  runZonedGuarded(() async {
+  runZonedGuarded(() {
     WidgetsFlutterBinding.ensureInitialized();
-    await initializeDateFormatting('id_ID');
-
-    // Inisialisasi koneksi cloud Supabase (jika secrets telah dikonfigurasi)
-    try {
-      await SupabaseService.initialize();
-    } catch (e) {
-      debugPrint('Supabase init warning: $e');
-    }
-
+    ErrorWidget.builder = (details) => AppErrorScreen(
+          title: 'Tampilan mengalami kendala',
+          message:
+              'Bagian aplikasi ini gagal ditampilkan. Coba muat ulang aplikasi.',
+          details: details.exceptionAsString(),
+          onRetry: AppRecovery.retry,
+          inline: true,
+        );
     runApp(const RondaDigitalApp());
   }, (error, stack) {
     debugPrint('Unhandled error: $error\n$stack');
+    AppRecovery.report(error, stack);
   });
 }

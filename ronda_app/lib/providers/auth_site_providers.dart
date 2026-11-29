@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ronda_app/core/config/env.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/data/remote/supabase_client_provider.dart';
+import 'package:ronda_app/data/repositories/supabase_auth_site_repository.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
 import 'package:ronda_app/domain/models/site.dart';
@@ -107,12 +112,21 @@ class UnconfiguredAuthSiteRepository implements AuthSiteRepository {
       Future.error(_notConfiguredFailure);
 }
 
-final authSiteRepositoryProvider = Provider<AuthSiteRepository>(
-  (ref) => const UnconfiguredAuthSiteRepository(),
-);
+final authSiteRepositoryProvider = Provider<AuthSiteRepository>((ref) {
+  if (!Env.isSupabaseConfigured) {
+    return const UnconfiguredAuthSiteRepository();
+  }
+  try {
+    return SupabaseAuthSiteRepository(ref.watch(supabaseClientProvider));
+  } on ConfigurationFailure {
+    return const UnconfiguredAuthSiteRepository();
+  }
+});
 
-/// Controls whether FlutterMap fetches live OSM tiles (override false in offline tests).
-final mapNetworkTilesEnabledProvider = Provider<bool>((ref) => true);
+/// Controls whether FlutterMap fetches live OSM tiles (disabled automatically in `flutter test`).
+final mapNetworkTilesEnabledProvider = Provider<bool>(
+  (ref) => !Platform.environment.containsKey('FLUTTER_TEST'),
+);
 
 final authSessionProvider = StreamProvider<AuthSessionUser?>((ref) async* {
   final repository = ref.watch(authSiteRepositoryProvider);

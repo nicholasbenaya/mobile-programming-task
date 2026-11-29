@@ -1,0 +1,354 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/data/services/location_service.dart';
+import 'package:ronda_app/domain/models/checkpoint.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/map/checkpoint_detail_sheet.dart';
+import 'package:ronda_app/presentation/map/checkpoint_editor_sheet.dart';
+import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
+import 'package:ronda_app/presentation/map/patrol_map_widgets.dart';
+import 'package:ronda_app/presentation/map/qr_poster_screen.dart';
+import 'package:ronda_app/presentation/shared/state_views.dart';
+import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+
+/// Role-aware interactive patrol map coordinator for Admin, Officer, and Resident views.
+class PatrolMapScreen extends ConsumerStatefulWidget {
+  const PatrolMapScreen({
+    super.key,
+    required this.activeMembership,
+    this.onStartOfficerCheckin,
+  });
+
+  final SiteMembershipWithSite activeMembership;
+  final ValueChanged<Checkpoint>? onStartOfficerCheckin;
+
+  @override
+  ConsumerState<PatrolMapScreen> createState() => _PatrolMapScreenState();
+}
+
+class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
+  final MapController _mapController = MapController();
+  bool _isAdminPlacing = false;
+
+  Site get _site => widget.activeMembership.site;
+  SiteRole get _role => widget.activeMembership.membership.role;
+  LatLng get _siteCenter => LatLng(_site.centerLat, _site.centerLng);
+
+  void _showSnack(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
+
+  void _recenterMap(LocationReading? reading) {
+    final target = reading != null
+        ? LatLng(reading.latitude, reading.longitude)
+        : _siteCenter;
+    _mapController.move(target, 16.5);
+  }
+
+  Future<void> _openEditorSheet({
+    required LatLng point,
+    required int nextSortOrder,
+    Checkpoint? existing,
+  }) async {
+    final saved = await showModalBottomSheet<Checkpoint>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => CheckpointEditorSheet(
+        siteId: _site.id,
+        initialLatitude: point.latitude,
+        initialLongitude: point.longitude,
+        defaultRadiusMeters: _site.defaultGeofenceMeters,
+        nextSortOrder: nextSortOrder,
+        existing: existing,
+      ),
+    );
+    if (!mounted || saved == null) {
+      return;
+    }
+    setState(() => _isAdminPlacing = false);
+    _showSnack(
+      existing != null
+          ? 'Pos ${saved.code} diperbarui.'
+          : 'Pos ${saved.code} berhasil ditambahkan.',
+    );
+  }
+
+  Future<void> _confirmDeactivate(Checkpoint checkpoint) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Nonaktifkan ${checkpoint.code}?'),
+        content: Text(
+          'Pos ${checkpoint.name} tidak lagi tampil pada rute patroli aktif petugas.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Nonaktifkan'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) {
+      return;
+    }
+
+    try {
+      await ref
+          .read(checkpointActionControllerProvider.notifier)
+          .deactivateCheckpoint(checkpoint.id);
+      _showSnack('Pos ${checkpoint.code} dinonaktifkan.');
+    } catch (error) {
+      _showSnack(AppFailure.fromException(error).message);
+    }
+  }
+
+  Future<void> _openCheckpointDetail({
+    required Checkpoint checkpoint,
+    required CheckpointPatrolSummary? summary,
+    required LocationReading? userLocation,
+    required int nextSortOrder,
+  }) async {
+    final status = resolveCheckpointVisualStatus(
+      checkpoint: checkpoint,
+      summary: summary,
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => CheckpointDetailSheet(
+        checkpoint: checkpoint,
+        role: _role,
+        visualStatus: status,
+        summary: summary,
+        userLocation: userLocation,
+        onFocusMap: () {
+          Navigator.of(sheetContext).pop();
+          _mapController.move(
+            LatLng(checkpoint.latitude, checkpoint.longitude),
+            17,
+          );
+        },
+        onStartCheckin: () {
+          Navigator.of(sheetContext).pop();
+          final handler = widget.onStartOfficerCheckin;
+          if (handler != null) {
+            handler(checkpoint);
+          } else {
+            _showSnack(
+              'Pos ${checkpoint.code} dipilih. Pemindai QR dan kamera check-in aktif pada modul Check-In.',
+            );
+          }
+        },
+        onOpenQrPoster: () {
+          Navigator.of(sheetContext).pop();
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  QrPosterScreen(site: _site, checkpoint: checkpoint),
+            ),
+          );
+        },
+        onEditCheckpoint: () {
+          Navigator.of(sheetContext).pop();
+          _openEditorSheet(
+            point: LatLng(checkpoint.latitude, checkpoint.longitude),
+            nextSortOrder: nextSortOrder,
+            existing: checkpoint,
+          );
+        },
+        onDeactivateCheckpoint: () {
+          Navigator.of(sheetContext).pop();
+          _confirmDeactivate(checkpoint);
+        },
+      ),
+    );
+  }
+
+  AsyncValueLikeLocation _resolveLocationPill(
+    AsyncValue<LocationReading?> locationAsync,
+  ) {
+    return locationAsync.when(
+      loading: () => const AsyncValueLikeLocation(
+        label: 'Mencari sinyal GPS...',
+        icon: Icons.gps_not_fixed_outlined,
+        tone: StatusTone.offline,
+      ),
+      error: (_, _) => const AsyncValueLikeLocation(
+        label: 'GPS belum aktif (ketuk ulang)',
+        icon: Icons.gps_off_outlined,
+        tone: StatusTone.flagged,
+      ),
+      data: (reading) {
+        if (reading == null) {
+          return const AsyncValueLikeLocation(
+            label: 'GPS tidak tersedia',
+            icon: Icons.gps_off_outlined,
+            tone: StatusTone.offline,
+          );
+        }
+        if (reading.isMocked) {
+          return const AsyncValueLikeLocation(
+            label: 'Fake GPS terdeteksi',
+            icon: Icons.gpp_bad_outlined,
+            tone: StatusTone.rejected,
+          );
+        }
+        return AsyncValueLikeLocation(
+          label: 'GPS ${reading.accuracyMeters.toStringAsFixed(0)} m',
+          icon: Icons.gps_fixed_outlined,
+          tone: reading.accuracyMeters <= 35
+              ? StatusTone.verified
+              : StatusTone.flagged,
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final enableTiles = ref.watch(mapNetworkTilesEnabledProvider);
+    final query = (siteId: _site.id, activeOnly: _role != SiteRole.admin);
+    final checkpointsAsync = ref.watch(siteCheckpointsProvider(query));
+    final summaryAsync = ref.watch(sitePatrolSummaryProvider(_site.id));
+    final locationAsync = ref.watch(liveLocationProvider);
+    final userLocation = locationAsync.asData?.value;
+    final summaryById =
+        summaryAsync.asData?.value ?? const <String, CheckpointPatrolSummary>{};
+
+    return checkpointsAsync.when(
+      loading: () => const LoadingStateView(
+        message: 'Memuat peta dan pos patroli wilayah...',
+      ),
+      error: (error, _) => ErrorStateView.fromFailure(
+        AppFailure.fromException(error),
+        title: 'Gagal memuat pos patroli',
+        onRetry: () => ref.invalidate(siteCheckpointsProvider(query)),
+      ),
+      data: (checkpoints) {
+        final activeCheckpoints = checkpoints
+            .where((cp) => cp.isActive)
+            .toList(growable: false);
+        final verifiedCount = activeCheckpoints
+            .where((cp) => (summaryById[cp.id]?.verifiedCount ?? 0) > 0)
+            .length;
+
+        final mapCanvas = PatrolMapCanvas(
+          siteId: _site.id,
+          role: _role,
+          mapController: _mapController,
+          initialCenter: _siteCenter,
+          enableTiles: enableTiles,
+          checkpoints: checkpoints,
+          summaryById: summaryById,
+          isAdminPlacing: _isAdminPlacing,
+          userLocation: userLocation,
+          onTapMap: (point) {
+            if (_role == SiteRole.admin && _isAdminPlacing) {
+              _openEditorSheet(point: point, nextSortOrder: checkpoints.length);
+            }
+          },
+          onTapCheckpoint: (cp) => _openCheckpointDetail(
+            checkpoint: cp,
+            summary: summaryById[cp.id],
+            userLocation: userLocation,
+            nextSortOrder: checkpoints.length,
+          ),
+          onRecenter: () => _recenterMap(userLocation),
+          onAdminAddAction: () {
+            if (_isAdminPlacing) {
+              _openEditorSheet(
+                point: _siteCenter,
+                nextSortOrder: checkpoints.length,
+              );
+            } else {
+              setState(() => _isAdminPlacing = true);
+            }
+          },
+        );
+
+        final listPanel = CheckpointListPanel(
+          checkpoints: checkpoints,
+          summaryById: summaryById,
+          role: _role,
+          userLocation: userLocation,
+          onSelectCheckpoint: (cp) => _openCheckpointDetail(
+            checkpoint: cp,
+            summary: summaryById[cp.id],
+            userLocation: userLocation,
+            nextSortOrder: checkpoints.length,
+          ),
+          onAddCheckpoint: _role == SiteRole.admin
+              ? () => _openEditorSheet(
+                  point: _siteCenter,
+                  nextSortOrder: checkpoints.length,
+                )
+              : null,
+        );
+
+        return Column(
+          children: [
+            MapTopStatusBar(
+              activeCount: activeCheckpoints.length,
+              verifiedCount: verifiedCount,
+              locationAsync: _resolveLocationPill(locationAsync),
+              onRetryLocation: () => ref.invalidate(liveLocationProvider),
+              isAdminPlacing: _isAdminPlacing,
+              onCancelAdminPlacing: () =>
+                  setState(() => _isAdminPlacing = false),
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth >= 840) {
+                    return Row(
+                      children: [
+                        Expanded(flex: 3, child: mapCanvas),
+                        VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: tokens.borderHairline,
+                        ),
+                        Expanded(flex: 2, child: listPanel),
+                      ],
+                    );
+                  }
+                  return Column(
+                    children: [
+                      Expanded(flex: 3, child: mapCanvas),
+                      Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: tokens.borderHairline,
+                      ),
+                      Expanded(flex: 2, child: listPanel),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

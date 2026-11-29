@@ -7,6 +7,7 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/presentation/admin/site_members_settings_screen.dart';
 import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
+import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
@@ -52,14 +53,7 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           label: 'Monitor & Audit',
           icon: Icons.shield_outlined,
           selectedIcon: Icons.shield,
-          body: EmptyStateView(
-            title: 'Monitor & Audit Patroli',
-            description:
-                'Antrean audit check-in, peta pos patroli, dan ringkasan kepatuhan wilayah akan aktif setelah modul peta dan check-in terhubung.',
-            icon: Icons.fact_check_outlined,
-            actionLabel: 'Buka Pengaturan Wilayah',
-            onAction: () => setState(() => _selectedIndex = 3),
-          ),
+          body: PatrolMapScreen(activeMembership: active),
         ),
         const _ShellTabSpec(
           label: 'Jadwal',
@@ -91,16 +85,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
         ),
       ],
       SiteRole.officer => <_ShellTabSpec>[
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Patroli',
           icon: Icons.map_outlined,
           selectedIcon: Icons.map,
-          body: EmptyStateView(
-            title: 'Peta Patroli Aktif',
-            description:
-                'Peta pos patroli, radius geofence, dan pemindai QR check-in akan tampil di beranda petugas ini.',
-            icon: Icons.map_outlined,
-          ),
+          body: PatrolMapScreen(activeMembership: active),
         ),
         const _ShellTabSpec(
           label: 'Jadwal & Mutasi',
@@ -143,16 +132,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
             icon: Icons.health_and_safety_outlined,
           ),
         ),
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Peta & Jadwal',
           icon: Icons.map_outlined,
           selectedIcon: Icons.map,
-          body: EmptyStateView(
-            title: 'Transparansi Peta & Jadwal',
-            description:
-                'Progres patroli pos lingkungan dan daftar petugas jaga aktif dapat dipantau di halaman ini.',
-            icon: Icons.map_outlined,
-          ),
+          body: PatrolMapScreen(activeMembership: active),
         ),
         const _ShellTabSpec(
           label: 'Lapor',

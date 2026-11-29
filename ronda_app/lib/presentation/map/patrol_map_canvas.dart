@@ -1,0 +1,192 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/data/services/location_service.dart';
+import 'package:ronda_app/domain/models/checkpoint.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/presentation/map/patrol_map_widgets.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+
+/// Interactive OpenStreetMap canvas displaying checkpoint circles/markers, live GPS dot, and FABs.
+class PatrolMapCanvas extends StatelessWidget {
+  const PatrolMapCanvas({
+    super.key,
+    required this.siteId,
+    required this.role,
+    required this.mapController,
+    required this.initialCenter,
+    required this.enableTiles,
+    required this.checkpoints,
+    required this.summaryById,
+    required this.isAdminPlacing,
+    required this.onTapMap,
+    required this.onTapCheckpoint,
+    required this.onRecenter,
+    required this.onAdminAddAction,
+    this.userLocation,
+  });
+
+  final String siteId;
+  final SiteRole role;
+  final MapController mapController;
+  final LatLng initialCenter;
+  final bool enableTiles;
+  final List<Checkpoint> checkpoints;
+  final Map<String, CheckpointPatrolSummary> summaryById;
+  final bool isAdminPlacing;
+  final ValueChanged<LatLng> onTapMap;
+  final ValueChanged<Checkpoint> onTapCheckpoint;
+  final VoidCallback onRecenter;
+  final VoidCallback onAdminAddAction;
+  final LocationReading? userLocation;
+
+  Color _circleColor(CivicTokens tokens, CheckpointVisualStatus status) {
+    return switch (status) {
+      CheckpointVisualStatus.verified => tokens.statusVerified,
+      CheckpointVisualStatus.activeWindow => tokens.accentFill,
+      CheckpointVisualStatus.missed => tokens.statusEmergency,
+      CheckpointVisualStatus.upcoming => tokens.brandPrimary,
+      CheckpointVisualStatus.inactive => tokens.borderInteractive,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+
+    return Stack(
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(color: tokens.surfaceSubtle),
+          child: FlutterMap(
+            mapController: mapController,
+            options: MapOptions(
+              initialCenter: initialCenter,
+              initialZoom: 16,
+              onTap: (_, point) => onTapMap(point),
+            ),
+            children: [
+              if (enableTiles)
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'id.rondadigital.ronda_app',
+                ),
+              CircleLayer(
+                circles: [
+                  for (final cp in checkpoints)
+                    if (cp.isActive)
+                      CircleMarker(
+                        point: LatLng(cp.latitude, cp.longitude),
+                        radius: cp.radiusMeters.toDouble(),
+                        useRadiusInMeter: true,
+                        color: _circleColor(
+                          tokens,
+                          resolveCheckpointVisualStatus(
+                            checkpoint: cp,
+                            summary: summaryById[cp.id],
+                          ),
+                        ).withValues(alpha: 0.16),
+                        borderColor: _circleColor(
+                          tokens,
+                          resolveCheckpointVisualStatus(
+                            checkpoint: cp,
+                            summary: summaryById[cp.id],
+                          ),
+                        ),
+                        borderStrokeWidth: 1.5,
+                      ),
+                  if (userLocation != null)
+                    CircleMarker(
+                      point: LatLng(
+                        userLocation!.latitude,
+                        userLocation!.longitude,
+                      ),
+                      radius: userLocation!.accuracyMeters.clamp(5, 100),
+                      useRadiusInMeter: true,
+                      color: tokens.brandPrimary.withValues(alpha: 0.14),
+                      borderColor: tokens.brandPrimary,
+                      borderStrokeWidth: 1,
+                    ),
+                ],
+              ),
+              MarkerLayer(
+                markers: [
+                  for (final cp in checkpoints)
+                    Marker(
+                      point: LatLng(cp.latitude, cp.longitude),
+                      width: 72,
+                      height: 48,
+                      child: CheckpointMapMarker(
+                        checkpoint: cp,
+                        status: resolveCheckpointVisualStatus(
+                          checkpoint: cp,
+                          summary: summaryById[cp.id],
+                        ),
+                        onTap: () => onTapCheckpoint(cp),
+                      ),
+                    ),
+                  if (userLocation != null)
+                    Marker(
+                      point: LatLng(
+                        userLocation!.latitude,
+                        userLocation!.longitude,
+                      ),
+                      width: 22,
+                      height: 22,
+                      child: Semantics(
+                        label: 'Lokasi GPS Anda saat ini',
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: tokens.brandPrimary,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: tokens.surface,
+                              width: 3,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Positioned(
+          right: CivicTokens.spaceLg,
+          bottom: CivicTokens.spaceLg,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FloatingActionButton.small(
+                heroTag: 'recenter_${siteId}_${role.value}',
+                tooltip: 'Pusatkan peta ke lokasi',
+                shape: const CircleBorder(),
+                backgroundColor: tokens.surfaceElevated,
+                foregroundColor: tokens.inkPrimary,
+                onPressed: onRecenter,
+                child: const Icon(Icons.my_location_rounded),
+              ),
+              if (role == SiteRole.admin) ...[
+                const SizedBox(height: CivicTokens.spaceSm),
+                FilledButton.icon(
+                  onPressed: onAdminAddAction,
+                  icon: Icon(
+                    isAdminPlacing
+                        ? Icons.add_location_alt_rounded
+                        : Icons.add_location_alt_outlined,
+                  ),
+                  label: Text(
+                    isAdminPlacing ? 'Pakai Pusat Peta' : 'Tambah Pos Patroli',
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -4,8 +4,10 @@ import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
+import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
 /// Bottom sheet displaying checkpoint status, live Haversine distance, and role-scoped actions.
@@ -20,6 +22,7 @@ class CheckpointDetailSheet extends StatelessWidget {
     this.onFocusMap,
     this.onStartCheckin,
     this.onOpenQrPoster,
+    this.onOpenAudit,
     this.onEditCheckpoint,
     this.onDeactivateCheckpoint,
   });
@@ -32,6 +35,7 @@ class CheckpointDetailSheet extends StatelessWidget {
   final VoidCallback? onFocusMap;
   final VoidCallback? onStartCheckin;
   final VoidCallback? onOpenQrPoster;
+  final VoidCallback? onOpenAudit;
   final VoidCallback? onEditCheckpoint;
   final VoidCallback? onDeactivateCheckpoint;
 
@@ -153,6 +157,28 @@ class CheckpointDetailSheet extends StatelessWidget {
                 onPressed: onOpenQrPoster,
                 icon: const Icon(Icons.qr_code_2_outlined),
                 label: const Text('Cetak / Ekspor Poster QR'),
+              ),
+              const SizedBox(height: CivicTokens.spaceSm),
+              OutlinedButton.icon(
+                onPressed: onOpenAudit ??
+                    () {
+                      final navigator = Navigator.of(context);
+                      navigator.pop();
+                      navigator.push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AdminAuditListScreen(
+                            siteId: checkpoint.siteId,
+                            initialPreset: AuditFilterPreset.all,
+                            initialCheckpointId: checkpoint.id,
+                            initialCheckpointLabel:
+                                '${checkpoint.code} · ${checkpoint.name}',
+                            showAppBar: true,
+                          ),
+                        ),
+                      );
+                    },
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Lihat Bukti & Audit'),
               ),
               const SizedBox(height: CivicTokens.spaceSm),
               Row(

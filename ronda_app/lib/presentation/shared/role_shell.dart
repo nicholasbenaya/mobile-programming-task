@@ -7,6 +7,7 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/presentation/admin/site_members_settings_screen.dart';
 import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
+import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
@@ -53,7 +54,7 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           label: 'Monitor & Audit',
           icon: Icons.shield_outlined,
           selectedIcon: Icons.shield,
-          body: PatrolMapScreen(activeMembership: active),
+          body: _AdminMonitorAuditTab(activeMembership: active),
         ),
         const _ShellTabSpec(
           label: 'Jadwal',
@@ -273,6 +274,66 @@ class _RoleShellState extends ConsumerState<RoleShell> {
                 ),
         );
       },
+    );
+  }
+}
+
+enum _AdminMonitorView { auditQueue, patrolMap }
+
+class _AdminMonitorAuditTab extends StatefulWidget {
+  const _AdminMonitorAuditTab({required this.activeMembership});
+
+  final SiteMembershipWithSite activeMembership;
+
+  @override
+  State<_AdminMonitorAuditTab> createState() => _AdminMonitorAuditTabState();
+}
+
+class _AdminMonitorAuditTabState extends State<_AdminMonitorAuditTab> {
+  _AdminMonitorView _view = _AdminMonitorView.auditQueue;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.surface,
+            border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: CivicTokens.spaceLg,
+              vertical: CivicTokens.spaceSm,
+            ),
+            child: SegmentedButton<_AdminMonitorView>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment<_AdminMonitorView>(
+                  value: _AdminMonitorView.auditQueue,
+                  icon: Icon(Icons.fact_check_outlined, size: 18),
+                  label: Text('Antrean Audit'),
+                ),
+                ButtonSegment<_AdminMonitorView>(
+                  value: _AdminMonitorView.patrolMap,
+                  icon: Icon(Icons.map_outlined, size: 18),
+                  label: Text('Peta Pos'),
+                ),
+              ],
+              selected: <_AdminMonitorView>{_view},
+              onSelectionChanged: (selection) =>
+                  setState(() => _view = selection.first),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _view == _AdminMonitorView.auditQueue
+              ? AdminAuditListScreen(siteId: widget.activeMembership.site.id)
+              : PatrolMapScreen(activeMembership: widget.activeMembership),
+        ),
+      ],
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,7 +13,11 @@ import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/presentation/schedule/schedule_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
+import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
+import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
+import 'package:ronda_app/presentation/sos/resident_home_sos_screen.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
 
 class _ShellTabSpec {
   const _ShellTabSpec({
@@ -39,6 +45,26 @@ class RoleShell extends ConsumerStatefulWidget {
 
 class _RoleShellState extends ConsumerState<RoleShell> {
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(pushNotificationServiceProvider)
+            .initialize(
+              sosRepository: ref.read(sosRepositoryProvider),
+              onOpenSosRoute: (route) {
+                if (mounted) {
+                  context.go(route);
+                }
+              },
+            ),
+      );
+    });
+  }
 
   @override
   void didUpdateWidget(covariant RoleShell oldWidget) {
@@ -116,20 +142,15 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           label: 'SOS & Profil',
           icon: Icons.emergency_share_outlined,
           selectedIcon: Icons.emergency_share,
-          body: MemberProfilePanel(active: active, allowUnitEdit: false),
+          body: OfficerSosProfileTab(activeMembership: active),
         ),
       ],
       SiteRole.resident => <_ShellTabSpec>[
-        const _ShellTabSpec(
+        _ShellTabSpec(
           label: 'Beranda & SOS',
           icon: Icons.home_outlined,
           selectedIcon: Icons.home,
-          body: EmptyStateView(
-            title: 'Keamanan Wilayah & SOS',
-            description:
-                'Status patroli aktif wilayah dan tombol darurat SOS tahan 3 detik akan terhubung pada modul SOS.',
-            icon: Icons.health_and_safety_outlined,
-          ),
+          body: ResidentHomeSosScreen(activeMembership: active),
         ),
         _ShellTabSpec(
           label: 'Peta & Jadwal',
@@ -191,7 +212,13 @@ class _RoleShellState extends ConsumerState<RoleShell> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final useRail = constraints.maxWidth >= 600;
-        final currentBody = tabs[currentIndex].body;
+        final currentBody = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ActiveSosBanner(siteId: active.site.id, role: widget.role),
+            Expanded(child: tabs[currentIndex].body),
+          ],
+        );
 
         return Scaffold(
           appBar: AppBar(

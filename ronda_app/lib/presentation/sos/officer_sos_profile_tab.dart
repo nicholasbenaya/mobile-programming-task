@@ -1,0 +1,207 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/core/router/app_router.dart';
+import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
+import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
+
+enum _OfficerSosSection { sos, profile }
+
+/// Officer SOS & Profil tab combining live SOS response queue, backup SOS trigger, and profile controls.
+class OfficerSosProfileTab extends ConsumerStatefulWidget {
+  const OfficerSosProfileTab({
+    super.key,
+    required this.activeMembership,
+    this.holdDuration = const Duration(seconds: 3),
+  });
+
+  final SiteMembershipWithSite activeMembership;
+  final Duration holdDuration;
+
+  @override
+  ConsumerState<OfficerSosProfileTab> createState() =>
+      _OfficerSosProfileTabState();
+}
+
+class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
+  _OfficerSosSection _section = _OfficerSosSection.sos;
+  SosCategory _category = SosCategory.darurat;
+  bool _isSubmitting = false;
+
+  Future<void> _triggerBackupSos() async {
+    final site = widget.activeMembership.site;
+    final location = ref.read(liveLocationProvider).asData?.value;
+
+    setState(() => _isSubmitting = true);
+    try {
+      final created = await ref
+          .read(sosActionControllerProvider.notifier)
+          .triggerSos(
+            siteId: site.id,
+            category: _category,
+            latitude: location?.latitude ?? site.centerLat,
+            longitude: location?.longitude ?? site.centerLng,
+            addressNote: 'Bantuan Petugas Patroli',
+            note: 'Permintaan bantuan darurat dari petugas di lapangan.',
+          );
+      if (!mounted) return;
+      context.go(AppRoutes.sosDetail(created.id));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppFailure.fromException(error).message)),
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
+    final site = widget.activeMembership.site;
+    final activeSos =
+        ref.watch(activeSosEventsProvider(site.id)).asData?.value ?? const [];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.surface,
+            border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: CivicTokens.spaceLg,
+              vertical: CivicTokens.spaceSm,
+            ),
+            child: SegmentedButton<_OfficerSosSection>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment<_OfficerSosSection>(
+                  value: _OfficerSosSection.sos,
+                  icon: const Icon(Icons.emergency_share_outlined, size: 18),
+                  label: Text(
+                    activeSos.isEmpty
+                        ? 'Darurat SOS'
+                        : 'Darurat SOS (${activeSos.length})',
+                  ),
+                ),
+                const ButtonSegment<_OfficerSosSection>(
+                  value: _OfficerSosSection.profile,
+                  icon: Icon(Icons.person_outline, size: 18),
+                  label: Text('Profil & Tema'),
+                ),
+              ],
+              selected: <_OfficerSosSection>{_section},
+              onSelectionChanged: (selection) =>
+                  setState(() => _section = selection.first),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _section == _OfficerSosSection.profile
+              ? MemberProfilePanel(
+                  active: widget.activeMembership,
+                  allowUnitEdit: false,
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(CivicTokens.spaceLg),
+                  children: [
+                    Text(
+                      'Antrean Darurat SOS (${activeSos.length})',
+                      style: textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: CivicTokens.spaceSm),
+                    if (activeSos.isEmpty)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                          child: Text(
+                            'Tidak ada insiden SOS aktif di wilayah saat ini.',
+                            style: textTheme.bodyMedium?.copyWith(
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      for (final sos in activeSos)
+                        Card(
+                          color: tokens.statusEmergencyTint,
+                          margin: const EdgeInsets.only(bottom: CivicTokens.spaceSm),
+                          child: Padding(
+                            padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${sos.category.labelId} · ${sos.reporterName ?? 'Warga'}',
+                                        style: textTheme.titleMedium,
+                                      ),
+                                    ),
+                                    StatusBadge.custom(
+                                      label: sos.status.labelId,
+                                      icon: sos.status.icon,
+                                      tone: sos.status.tone,
+                                      compact: true,
+                                    ),
+                                  ],
+                                ),
+                                if (sos.addressNote.isNotEmpty) ...[
+                                  const SizedBox(height: CivicTokens.spaceXs),
+                                  Text(sos.addressNote, style: textTheme.bodySmall),
+                                ],
+                                const SizedBox(height: CivicTokens.spaceSm),
+                                FilledButton.icon(
+                                  onPressed: () =>
+                                      context.go(AppRoutes.sosDetail(sos.id)),
+                                  icon: const Icon(Icons.directions_run_rounded),
+                                  label: const Text('Tanggapi / Buka Pelacak'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    const SizedBox(height: CivicTokens.spaceMd),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(CivicTokens.spaceLg),
+                        child: Column(
+                          children: [
+                            Text(
+                              'Minta Bantuan Petugas Lain (SOS)',
+                              style: textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: CivicTokens.spaceMd),
+                            SosHoldButton(
+                              onActivated: _triggerBackupSos,
+                              holdDuration: widget.holdDuration,
+                              isSubmitting: _isSubmitting,
+                              selectedCategory: _category,
+                              onCategoryChanged: (c) =>
+                                  setState(() => _category = c),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}

@@ -5,6 +5,7 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/presentation/map/patrol_map_widgets.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
@@ -25,6 +26,8 @@ class PatrolMapCanvas extends StatelessWidget {
     required this.onRecenter,
     required this.onAdminAddAction,
     this.userLocation,
+    this.activeSosEvents = const <SosEvent>[],
+    this.onTapSos,
   });
 
   final String siteId;
@@ -40,6 +43,8 @@ class PatrolMapCanvas extends StatelessWidget {
   final VoidCallback onRecenter;
   final VoidCallback onAdminAddAction;
   final LocationReading? userLocation;
+  final List<SosEvent> activeSosEvents;
+  final ValueChanged<SosEvent>? onTapSos;
 
   Color _circleColor(CivicTokens tokens, CheckpointVisualStatus status) {
     return switch (status) {
@@ -96,6 +101,15 @@ class PatrolMapCanvas extends StatelessWidget {
                         ),
                         borderStrokeWidth: 1.5,
                       ),
+                  for (final sos in activeSosEvents)
+                    CircleMarker(
+                      point: LatLng(sos.latitude, sos.longitude),
+                      radius: 25,
+                      useRadiusInMeter: true,
+                      color: tokens.statusEmergency.withValues(alpha: 0.22),
+                      borderColor: tokens.statusEmergency,
+                      borderStrokeWidth: 2,
+                    ),
                   if (userLocation != null)
                     CircleMarker(
                       point: LatLng(
@@ -124,6 +138,33 @@ class PatrolMapCanvas extends StatelessWidget {
                           summary: summaryById[cp.id],
                         ),
                         onTap: () => onTapCheckpoint(cp),
+                      ),
+                    ),
+                  for (final sos in activeSosEvents)
+                    Marker(
+                      point: LatLng(sos.latitude, sos.longitude),
+                      width: 48,
+                      height: 48,
+                      child: Tooltip(
+                        message: 'SOS Aktif: ${sos.reporterName ?? 'Warga'}',
+                        child: GestureDetector(
+                          onTap: onTapSos == null ? null : () => onTapSos!(sos),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: tokens.statusEmergency,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: tokens.onStatusEmergency,
+                                width: 2.5,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.emergency_rounded,
+                              color: tokens.onStatusEmergency,
+                              size: 24,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   if (userLocation != null)

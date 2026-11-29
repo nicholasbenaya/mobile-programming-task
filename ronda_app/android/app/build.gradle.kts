@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "id.rondadigital.ronda_app"
-    compileSdk = flutter.compileSdkVersion
+    // Minimum API 37 is required by flutter_local_notifications 23.x and androidx.core 1.19.
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -28,6 +29,15 @@ android {
         release {
             // Release signing keystores are configured outside version control.
             signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Compress native .so libraries in release APKs to stay well under the 25 MB budget.
+            useLegacyPackaging = true
         }
     }
 }

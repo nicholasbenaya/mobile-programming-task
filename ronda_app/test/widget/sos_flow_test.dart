@@ -1,0 +1,584 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:ronda_app/core/config/env.dart';
+import 'package:ronda_app/core/router/app_router.dart';
+import 'package:ronda_app/core/theme/app_theme.dart';
+import 'package:ronda_app/data/services/push_notification_service.dart';
+import 'package:ronda_app/domain/models/checkpoint.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/profile.dart';
+import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/domain/models/sos_event.dart';
+import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
+import 'package:ronda_app/domain/repositories/sos_repository.dart';
+import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
+import 'package:ronda_app/presentation/shared/role_shell.dart';
+import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
+import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
+import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
+
+class _FakeSosRepository implements SosRepository {
+  _FakeSosRepository({List<SosEvent>? initialEvents})
+    : _events = List<SosEvent>.from(initialEvents ?? const <SosEvent>[]);
+
+  final List<SosEvent> _events;
+  int triggerCalls = 0;
+  int ackCalls = 0;
+  int onSceneCalls = 0;
+  int resolveCalls = 0;
+  int cancelCalls = 0;
+
+  @override
+  Future<SosEvent> triggerSos({
+    required String siteId,
+    SosCategory category = SosCategory.darurat,
+    required double latitude,
+    required double longitude,
+    String addressNote = '',
+    String note = '',
+  }) async {
+    triggerCalls += 1;
+    final created = SosEvent(
+      id: 'sos-new-$triggerCalls',
+      siteId: siteId,
+      reporterId: 'res-1',
+      category: category,
+      latitude: latitude,
+      longitude: longitude,
+      addressNote: addressNote,
+      note: note,
+      status: SosStatus.open,
+      triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+      reporterName: 'Warga Blok C4',
+    );
+    _events.insert(0, created);
+    return created;
+  }
+
+  @override
+  Stream<List<SosEvent>> watchActiveSos(String siteId) => Stream.value(
+    _events.where((e) => e.siteId == siteId && e.isActive).toList(),
+  );
+
+  @override
+  Stream<List<SosEvent>> watchSosHistory(String siteId, {int limit = 50}) =>
+      Stream.value(_events.where((e) => e.siteId == siteId).toList());
+
+  @override
+  Future<SosEvent> acknowledgeSos(String sosId) async {
+    ackCalls += 1;
+    return _update(
+      sosId,
+      (e) => SosEvent(
+        id: e.id,
+        siteId: e.siteId,
+        reporterId: e.reporterId,
+        category: e.category,
+        latitude: e.latitude,
+        longitude: e.longitude,
+        addressNote: e.addressNote,
+        note: e.note,
+        status: SosStatus.acknowledged,
+        triggeredAt: e.triggeredAt,
+        escalatedAt: e.escalatedAt,
+        responderId: 'off-1',
+        acknowledgedAt: DateTime.utc(2026, 4, 21, 15, 1),
+        reporterName: e.reporterName,
+        responderName: 'Petugas Jaga A',
+      ),
+    );
+  }
+
+  @override
+  Future<SosEvent> markOnScene(String sosId) async {
+    onSceneCalls += 1;
+    return _update(
+      sosId,
+      (e) => SosEvent(
+        id: e.id,
+        siteId: e.siteId,
+        reporterId: e.reporterId,
+        category: e.category,
+        latitude: e.latitude,
+        longitude: e.longitude,
+        addressNote: e.addressNote,
+        note: e.note,
+        status: SosStatus.onScene,
+        triggeredAt: e.triggeredAt,
+        escalatedAt: e.escalatedAt,
+        responderId: e.responderId ?? 'off-1',
+        acknowledgedAt: e.acknowledgedAt ?? DateTime.utc(2026, 4, 21, 15, 1),
+        onSceneAt: DateTime.utc(2026, 4, 21, 15, 3),
+        reporterName: e.reporterName,
+        responderName: e.responderName ?? 'Petugas Jaga A',
+      ),
+    );
+  }
+
+  @override
+  Future<SosEvent> resolveSos({
+    required String sosId,
+    required String resolutionNote,
+    String? localPhotoPath,
+  }) async {
+    resolveCalls += 1;
+    return _update(
+      sosId,
+      (e) => SosEvent(
+        id: e.id,
+        siteId: e.siteId,
+        reporterId: e.reporterId,
+        category: e.category,
+        latitude: e.latitude,
+        longitude: e.longitude,
+        addressNote: e.addressNote,
+        note: e.note,
+        status: SosStatus.resolved,
+        triggeredAt: e.triggeredAt,
+        escalatedAt: e.escalatedAt,
+        responderId: e.responderId ?? 'off-1',
+        acknowledgedAt: e.acknowledgedAt,
+        onSceneAt: e.onSceneAt,
+        resolvedAt: DateTime.utc(2026, 4, 21, 15, 10),
+        resolutionNote: resolutionNote,
+        reporterName: e.reporterName,
+        responderName: e.responderName ?? 'Petugas Jaga A',
+      ),
+    );
+  }
+
+  @override
+  Future<SosEvent> cancelFalseAlarm({
+    required String sosId,
+    required String cancelReason,
+  }) async {
+    cancelCalls += 1;
+    return _update(
+      sosId,
+      (e) => SosEvent(
+        id: e.id,
+        siteId: e.siteId,
+        reporterId: e.reporterId,
+        category: e.category,
+        latitude: e.latitude,
+        longitude: e.longitude,
+        addressNote: e.addressNote,
+        note: e.note,
+        status: SosStatus.cancelledFalseAlarm,
+        triggeredAt: e.triggeredAt,
+        resolvedAt: DateTime.utc(2026, 4, 21, 15, 2),
+        cancelReason: cancelReason,
+        reporterName: e.reporterName,
+      ),
+    );
+  }
+
+  SosEvent _update(String id, SosEvent Function(SosEvent) fn) {
+    final idx = _events.indexWhere((e) => e.id == id);
+    final updated = fn(_events[idx]);
+    _events[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> registerDeviceFcmToken({
+    required String fcmToken,
+    required DevicePlatform platform,
+  }) async {}
+
+  @override
+  Future<void> removeDeviceFcmToken(String fcmToken) async {}
+}
+
+class _StubAuthSiteRepo implements AuthSiteRepository {
+  const _StubAuthSiteRepo(this.user, this.sites);
+
+  final AuthSessionUser user;
+  final List<SiteMembershipWithSite> sites;
+
+  @override
+  AuthSessionUser? get currentUser => user;
+
+  @override
+  Stream<AuthSessionUser?> watchAuthState() => Stream.value(user);
+
+  @override
+  Future<List<SiteMembershipWithSite>> listMySites() async => sites;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Site _site() => Site(
+  id: 'site-1',
+  name: 'Perumahan Cendana',
+  siteType: SiteType.perumahan,
+  addressSummary: 'RW 04 Cendana',
+  inviteCode: 'CNDN26',
+  requireJoinApproval: true,
+  centerLat: -6.2,
+  centerLng: 106.8166,
+  defaultGeofenceMeters: 30,
+  sosEscalationMinutes: 2,
+  createdBy: 'admin-1',
+  createdAt: DateTime.utc(2026, 4, 1),
+);
+
+SiteMembershipWithSite _membership(SiteRole role, String userId) =>
+    SiteMembershipWithSite(
+      site: _site(),
+      membership: SiteMembership(
+        id: 'mem-$userId',
+        siteId: 'site-1',
+        userId: userId,
+        role: role,
+        status: MembershipStatus.active,
+        unitAddress: 'Blok C4',
+        joinedAt: DateTime.utc(2026, 4, 1),
+      ),
+    );
+
+SosEvent _activeSos() => SosEvent(
+  id: 'sos-42',
+  siteId: 'site-1',
+  reporterId: 'res-1',
+  category: SosCategory.kebakaran,
+  latitude: -6.2005,
+  longitude: 106.8171,
+  addressNote: 'Blok C4 No. 12',
+  note: 'Asap tebal dari gardu samping rumah.',
+  status: SosStatus.open,
+  triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+  reporterName: 'Warga Blok C4',
+);
+
+void main() {
+  test('PushNotificationService channel config, deep-link parsing, and headless init safety', () async {
+    final channel = PushNotificationService.buildSosAndroidChannel();
+    expect(channel.id, Env.sosNotificationChannelId);
+    expect(channel.importance, Importance.max);
+    expect(channel.playSound, isTrue);
+
+    expect(resolveSosRouteFromData({'sos_id': 'sos-42'}), '/sos/sos-42');
+    expect(resolveSosRouteFromData({'sos_id': '  '}), isNull);
+    expect(resolveSosRouteFromPayload('sos-42'), '/sos/sos-42');
+    expect(resolveSosRouteFromPayload('/sos/sos-42'), '/sos/sos-42');
+    expect(resolveSosRouteFromPayload(null), isNull);
+
+    final service = PushNotificationService();
+    final ready = await service.initialize(
+      sosRepository: const UnconfiguredSosRepository(),
+      onOpenSosRoute: (_) {},
+    );
+    expect(ready, isFalse);
+    await service.dispose();
+  });
+
+  testWidgets(
+    'SosHoldButton ignores short taps (< 3s) and activates only after full 3-second hold',
+    (tester) async {
+      var activations = 0;
+      var selected = SosCategory.darurat;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => Center(
+                child: SosHoldButton(
+                  selectedCategory: selected,
+                  onCategoryChanged: (c) => setState(() => selected = c),
+                  onActivated: () => activations += 1,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Select Kebakaran category.
+      await tester.tap(find.text('Kebakaran'));
+      await tester.pumpAndSettle();
+      expect(selected, SosCategory.kebakaran);
+
+      // Short tap (1.5 seconds < 3 seconds) MUST NOT activate SOS.
+      final center = tester.getCenter(find.text('SOS DARURAT'));
+      final shortGesture = await tester.startGesture(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1500));
+      await shortGesture.up();
+      await tester.pumpAndSettle();
+      expect(activations, 0);
+      expect(
+        find.text(
+          'Tahan penuh selama 3 detik tanpa dilepas agar alarm SOS terkirim.',
+        ),
+        findsOneWidget,
+      );
+
+      // Full 3-second hold activates SOS exactly once.
+      final fullGesture = await tester.startGesture(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 3100));
+      await fullGesture.up();
+      await tester.pumpAndSettle();
+      expect(activations, 1);
+    },
+  );
+
+  testWidgets(
+    'Officer sees ActiveSosBanner, opens live tracker via /sos/:sosId, and completes Menuju Lokasi -> Di Lokasi -> Selesai in Dark Mode',
+    (tester) async {
+      final officerMembership = _membership(SiteRole.officer, 'off-1');
+      final sosRepo = _FakeSosRepository(initialEvents: [_activeSos()]);
+      final router = GoRouter(
+        initialLocation: AppRoutes.officerHome,
+        routes: [
+          GoRoute(
+            path: AppRoutes.officerHome,
+            builder: (_, _) => const RoleShell(role: SiteRole.officer),
+          ),
+          GoRoute(
+            path: AppRoutes.sosDetailPattern,
+            builder: (_, state) =>
+                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'off-1', email: 'off@ronda.id'),
+                [officerMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.dark(),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pinned ActiveSosBanner appears on Officer shell.
+      expect(find.text('DARURAT SOS AKTIF: Kebakaran'), findsOneWidget);
+      await tester.tap(find.text('Buka Pelacak'));
+      await tester.pumpAndSettle();
+
+      // Live tracker opens and steps through response states.
+      expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
+      expect(find.text('Menunggu Respons'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Tanggapi (Menuju Lokasi)'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Tanggapi (Menuju Lokasi)'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      expect(sosRepo.ackCalls, 1);
+      expect(find.text('Menuju Lokasi'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Tandai Di Lokasi'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Tandai Di Lokasi'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      expect(sosRepo.onSceneCalls, 1);
+      expect(find.text('Di Lokasi'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Selesai'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Selesai'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField),
+        'Api kecil di gardu dipadamkan dengan APAR',
+      );
+      await tester.tap(find.text('Tandai Selesai'));
+      await tester.pumpAndSettle();
+
+      expect(sosRepo.resolveCalls, 1);
+      expect(find.text('Selesai'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Resident triggers 3s SOS on Beranda & SOS (390x844 Light), cancels false alarm, and PatrolMapCanvas renders active SOS marker',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final residentMembership = _membership(SiteRole.resident, 'res-1');
+      final sosRepo = _FakeSosRepository();
+      final checkpoint = Checkpoint(
+        id: 'cp-1',
+        siteId: 'site-1',
+        code: 'POS-01',
+        name: 'Gerbang Utama',
+        description: '',
+        latitude: -6.2,
+        longitude: 106.8166,
+        radiusMeters: 30,
+        sortOrder: 1,
+        qrTokenVersion: 1,
+        isActive: true,
+        createdAt: DateTime.utc(2026, 4, 1),
+      );
+      final router = GoRouter(
+        initialLocation: AppRoutes.residentHome,
+        routes: [
+          GoRoute(
+            path: AppRoutes.residentHome,
+            builder: (_, _) => const RoleShell(role: SiteRole.resident),
+          ),
+          GoRoute(
+            path: AppRoutes.sosDetailPattern,
+            builder: (_, state) =>
+                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'res-1', email: 'warga@ronda.id'),
+                [residentMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(residentMembership),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value([checkpoint])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => {
+                'cp-1': CheckpointPatrolSummary(
+                  checkpointId: 'cp-1',
+                  verifiedCount: 2,
+                  lastVerifiedAt: DateTime.utc(2026, 4, 21, 14),
+                ),
+              },
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.light(),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Real patrol reassurance shown on Resident Beranda & SOS.
+      expect(
+        find.text('1 dari 1 pos patroli terverifikasi dalam 24 jam terakhir.'),
+        findsOneWidget,
+      );
+
+      // Hold 3 seconds to trigger SOS and navigate to tracker.
+      await tester.scrollUntilVisible(
+        find.text('SOS DARURAT'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('SOS DARURAT')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 3100));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(sosRepo.triggerCalls, 1);
+      expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
+
+      // Resident cancels as False Alarm.
+      await tester.scrollUntilVisible(
+        find.text('Batal False Alarm'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Batal False Alarm'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField),
+        'Tertekan tidak sengaja saat memeriksa aplikasi',
+      );
+      await tester.tap(find.text('Konfirmasi Batal'));
+      await tester.pumpAndSettle();
+
+      expect(sosRepo.cancelCalls, 1);
+      expect(find.text('Batal False Alarm'), findsOneWidget);
+
+      // PatrolMapCanvas renders active SOS marker and fires onTapSos.
+      SosEvent? tappedSos;
+      final controller = MapController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: PatrolMapCanvas(
+              siteId: 'site-1',
+              role: SiteRole.officer,
+              mapController: controller,
+              initialCenter: const LatLng(-6.2005, 106.8171),
+              enableTiles: false,
+              checkpoints: [checkpoint],
+              summaryById: const {},
+              isAdminPlacing: false,
+              activeSosEvents: [_activeSos()],
+              onTapSos: (sos) => tappedSos = sos,
+              onTapMap: (_) {},
+              onTapCheckpoint: (_) {},
+              onRecenter: () {},
+              onAdminAddAction: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.emergency_rounded));
+      await tester.pumpAndSettle();
+      expect(tappedSos?.id, 'sos-42');
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

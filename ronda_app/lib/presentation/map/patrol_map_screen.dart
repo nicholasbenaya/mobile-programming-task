@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
@@ -21,6 +23,7 @@ import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
 
 /// Role-aware interactive patrol map coordinator with Officer check-in launch and offline sync pill.
 class PatrolMapScreen extends ConsumerStatefulWidget {
@@ -267,6 +270,8 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
     final userLocation = locationAsync.asData?.value;
     final pendingOfflineCount =
         ref.watch(pendingOfflineCountProvider(_site.id)).asData?.value ?? 0;
+    final activeSosEvents =
+        ref.watch(activeSosEventsProvider(_site.id)).asData?.value ?? const [];
 
     return checkpointsAsync.when(
       loading: () => const LoadingStateView(
@@ -296,6 +301,8 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
               summaryById: summaryById,
               isAdminPlacing: _isAdminPlacing,
               userLocation: userLocation,
+              activeSosEvents: activeSosEvents,
+              onTapSos: (sos) => context.go(AppRoutes.sosDetail(sos.id)),
               onTapMap: (point) {
                 if (_role == SiteRole.admin && _isAdminPlacing) {
                   _openEditorSheet(

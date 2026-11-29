@@ -1,0 +1,264 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ronda_app/core/config/env.dart';
+import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/data/remote/supabase_client_provider.dart';
+import 'package:ronda_app/data/repositories/supabase_sos_repository.dart';
+import 'package:ronda_app/data/services/push_notification_service.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/sos_event.dart';
+import 'package:ronda_app/domain/repositories/sos_repository.dart';
+import 'package:ronda_app/presentation/shared/status_badge.dart';
+
+/// Safe fallback repository when Supabase runtime config is absent (headless widget tests).
+class UnconfiguredSosRepository implements SosRepository {
+  const UnconfiguredSosRepository();
+
+  static const ConfigurationFailure _notConfiguredFailure =
+      ConfigurationFailure(
+        message: 'Layanan darurat SOS belum terhubung ke server Supabase.',
+        code: 'SOS_BACKEND_NOT_WIRED',
+      );
+
+  @override
+  Future<SosEvent> triggerSos({
+    required String siteId,
+    SosCategory category = SosCategory.darurat,
+    required double latitude,
+    required double longitude,
+    String addressNote = '',
+    String note = '',
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Stream<List<SosEvent>> watchActiveSos(String siteId) =>
+      Stream.value(const <SosEvent>[]);
+
+  @override
+  Stream<List<SosEvent>> watchSosHistory(String siteId, {int limit = 50}) =>
+      Stream.value(const <SosEvent>[]);
+
+  @override
+  Future<SosEvent> acknowledgeSos(String sosId) =>
+      Future.error(_notConfiguredFailure);
+
+  @override
+  Future<SosEvent> markOnScene(String sosId) =>
+      Future.error(_notConfiguredFailure);
+
+  @override
+  Future<SosEvent> resolveSos({
+    required String sosId,
+    required String resolutionNote,
+    String? localPhotoPath,
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<SosEvent> cancelFalseAlarm({
+    required String sosId,
+    required String cancelReason,
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<void> registerDeviceFcmToken({
+    required String fcmToken,
+    required DevicePlatform platform,
+  }) async {}
+
+  @override
+  Future<void> removeDeviceFcmToken(String fcmToken) async {}
+}
+
+final sosRepositoryProvider = Provider<SosRepository>((ref) {
+  if (!Env.isSupabaseConfigured) {
+    return const UnconfiguredSosRepository();
+  }
+  try {
+    return SupabaseSosRepository(client: ref.watch(supabaseClientProvider));
+  } on ConfigurationFailure {
+    return const UnconfiguredSosRepository();
+  }
+});
+
+final pushNotificationServiceProvider = Provider<PushNotificationService>((
+  ref,
+) {
+  final service = PushNotificationService();
+  ref.onDispose(() {
+    service.dispose();
+  });
+  return service;
+});
+
+final activeSosEventsProvider = StreamProvider.family<List<SosEvent>, String>(
+  (ref, siteId) => ref.watch(sosRepositoryProvider).watchActiveSos(siteId),
+);
+
+final sosHistoryProvider = StreamProvider.family<List<SosEvent>, String>(
+  (ref, siteId) => ref.watch(sosRepositoryProvider).watchSosHistory(siteId),
+);
+
+typedef SosLookupKey = ({String siteId, String sosId});
+
+/// Resolves a single live [SosEvent] by ID from active SOS events or recent site history.
+final sosEventByIdProvider = Provider.family<AsyncValue<SosEvent?>, SosLookupKey>(
+  (ref, key) {
+    final activeAsync = ref.watch(activeSosEventsProvider(key.siteId));
+    final historyAsync = ref.watch(sosHistoryProvider(key.siteId));
+
+    final activeList = activeAsync.asData?.value;
+    if (activeList != null) {
+      for (final item in activeList) {
+        if (item.id == key.sosId) {
+          return AsyncData(item);
+        }
+      }
+    }
+
+    final historyList = historyAsync.asData?.value;
+    if (historyList != null) {
+      for (final item in historyList) {
+        if (item.id == key.sosId) {
+          return AsyncData(item);
+        }
+      }
+    }
+
+    if (activeAsync.isLoading || historyAsync.isLoading) {
+      return const AsyncLoading();
+    }
+    if (activeAsync.hasError) {
+      return AsyncError(activeAsync.error!, activeAsync.stackTrace!);
+    }
+    if (historyAsync.hasError) {
+      return AsyncError(historyAsync.error!, historyAsync.stackTrace!);
+    }
+    return const AsyncData(null);
+  },
+);
+
+class SosActionController extends Notifier<AsyncValue<void>> {
+  @override
+  AsyncValue<void> build() => const AsyncData(null);
+
+  Future<T> _run<T>(String siteId, Future<T> Function() action) async {
+    state = const AsyncLoading();
+    try {
+      final result = await action();
+      ref.invalidate(activeSosEventsProvider(siteId));
+      ref.invalidate(sosHistoryProvider(siteId));
+      state = const AsyncData(null);
+      return result;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      rethrow;
+    }
+  }
+
+  Future<SosEvent> triggerSos({
+    required String siteId,
+    required SosCategory category,
+    required double latitude,
+    required double longitude,
+    String addressNote = '',
+    String note = '',
+  }) => _run(
+    siteId,
+    () => ref
+        .read(sosRepositoryProvider)
+        .triggerSos(
+          siteId: siteId,
+          category: category,
+          latitude: latitude,
+          longitude: longitude,
+          addressNote: addressNote,
+          note: note,
+        ),
+  );
+
+  Future<SosEvent> acknowledgeSos({
+    required String siteId,
+    required String sosId,
+  }) => _run(siteId, () => ref.read(sosRepositoryProvider).acknowledgeSos(sosId));
+
+  Future<SosEvent> markOnScene({
+    required String siteId,
+    required String sosId,
+  }) => _run(siteId, () => ref.read(sosRepositoryProvider).markOnScene(sosId));
+
+  Future<SosEvent> resolveSos({
+    required String siteId,
+    required String sosId,
+    required String resolutionNote,
+    String? localPhotoPath,
+  }) => _run(
+    siteId,
+    () => ref
+        .read(sosRepositoryProvider)
+        .resolveSos(
+          sosId: sosId,
+          resolutionNote: resolutionNote,
+          localPhotoPath: localPhotoPath,
+        ),
+  );
+
+  Future<SosEvent> cancelFalseAlarm({
+    required String siteId,
+    required String sosId,
+    required String cancelReason,
+  }) => _run(
+    siteId,
+    () => ref
+        .read(sosRepositoryProvider)
+        .cancelFalseAlarm(sosId: sosId, cancelReason: cancelReason),
+  );
+}
+
+final sosActionControllerProvider =
+    NotifierProvider<SosActionController, AsyncValue<void>>(
+      SosActionController.new,
+    );
+
+extension SosCategoryMeta on SosCategory {
+  String get labelId => switch (this) {
+    SosCategory.darurat => 'Darurat Umum',
+    SosCategory.pencurian => 'Pencurian',
+    SosCategory.kebakaran => 'Kebakaran',
+    SosCategory.medis => 'Darurat Medis',
+    SosCategory.orangMencurigakan => 'Orang Mencurigakan',
+  };
+
+  IconData get icon => switch (this) {
+    SosCategory.darurat => Icons.emergency_outlined,
+    SosCategory.pencurian => Icons.security_outlined,
+    SosCategory.kebakaran => Icons.local_fire_department_outlined,
+    SosCategory.medis => Icons.medical_services_outlined,
+    SosCategory.orangMencurigakan => Icons.person_search_outlined,
+  };
+}
+
+extension SosStatusMeta on SosStatus {
+  String get labelId => switch (this) {
+    SosStatus.open => 'Menunggu Respons',
+    SosStatus.acknowledged => 'Menuju Lokasi',
+    SosStatus.onScene => 'Di Lokasi',
+    SosStatus.resolved => 'Selesai',
+    SosStatus.cancelledFalseAlarm => 'Batal False Alarm',
+  };
+
+  IconData get icon => switch (this) {
+    SosStatus.open => Icons.warning_amber_rounded,
+    SosStatus.acknowledged => Icons.directions_run_rounded,
+    SosStatus.onScene => Icons.location_on_outlined,
+    SosStatus.resolved => Icons.check_circle_outline,
+    SosStatus.cancelledFalseAlarm => Icons.cancel_outlined,
+  };
+
+  StatusTone get tone => switch (this) {
+    SosStatus.open => StatusTone.rejected,
+    SosStatus.acknowledged => StatusTone.flagged,
+    SosStatus.onScene => StatusTone.flagged,
+    SosStatus.resolved => StatusTone.verified,
+    SosStatus.cancelledFalseAlarm => StatusTone.offline,
+  };
+}

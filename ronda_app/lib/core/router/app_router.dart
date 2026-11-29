@@ -10,6 +10,7 @@ import 'package:ronda_app/presentation/auth/register_screen.dart';
 import 'package:ronda_app/presentation/auth/site_onboarding_screen.dart';
 import 'package:ronda_app/presentation/shared/role_shell.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
+import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
 abstract final class AppRoutes {
@@ -184,7 +185,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.sosDetailPattern,
         builder: (context, state) {
           final sosId = state.pathParameters['sosId'] ?? '';
-          return _SosDeepLinkPlaceholderScreen(sosId: sosId);
+          return SosDetailTrackerScreen(sosId: sosId);
         },
       ),
     ],
@@ -204,32 +205,3 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(router.dispose);
   return router;
 });
-
-class _SosDeepLinkPlaceholderScreen extends ConsumerWidget {
-  const _SosDeepLinkPlaceholderScreen({required this.sosId});
-
-  final String sosId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final active = ref.watch(activeMembershipProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Tautan Darurat SOS')),
-      body: SafeArea(
-        child: EmptyStateView(
-          title: 'Pelacak SOS #$sosId',
-          description:
-              'Tautan notifikasi darurat SOS sudah terhubung. Tampilan pelacakan langsung akan dilengkapi pada modul SOS.',
-          icon: Icons.emergency_outlined,
-          actionLabel: 'Kembali ke Beranda',
-          onAction: () {
-            final target = active != null
-                ? AppRoutes.homeForRole(active.membership.role)
-                : AppRoutes.onboarding;
-            context.go(target);
-          },
-        ),
-      ),
-    );
-  }
-}

@@ -7,6 +7,7 @@ import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/admin/compliance_dashboard_screen.dart';
 import 'package:ronda_app/presentation/admin/site_members_settings_screen.dart';
 import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
@@ -89,6 +90,12 @@ class _RoleShellState extends ConsumerState<RoleShell> {
             secondLabel: 'Peta Pos',
             secondIcon: Icons.map_outlined,
             secondChild: PatrolMapScreen(activeMembership: active),
+            thirdLabel: 'Kepatuhan',
+            thirdBuilder: (selectFirst) => ComplianceDashboardScreen(
+              siteId: active.site.id,
+              siteName: active.site.name,
+              onOpenAuditQueue: selectFirst,
+            ),
           ),
         ),
         _ShellTabSpec(
@@ -296,7 +303,7 @@ class _RoleShellState extends ConsumerState<RoleShell> {
   }
 }
 
-enum _SplitView { first, second }
+enum _SplitView { first, second, third }
 
 class _SegmentedSplitTab extends StatefulWidget {
   const _SegmentedSplitTab({
@@ -306,6 +313,8 @@ class _SegmentedSplitTab extends StatefulWidget {
     required this.secondLabel,
     required this.secondIcon,
     required this.secondChild,
+    this.thirdLabel,
+    this.thirdBuilder,
   });
 
   final String firstLabel;
@@ -314,6 +323,8 @@ class _SegmentedSplitTab extends StatefulWidget {
   final String secondLabel;
   final IconData secondIcon;
   final Widget secondChild;
+  final String? thirdLabel;
+  final Widget Function(VoidCallback selectFirst)? thirdBuilder;
 
   @override
   State<_SegmentedSplitTab> createState() => _SegmentedSplitTabState();
@@ -325,6 +336,8 @@ class _SegmentedSplitTabState extends State<_SegmentedSplitTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
+    final hasThird = widget.thirdLabel != null && widget.thirdBuilder != null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -335,7 +348,7 @@ class _SegmentedSplitTabState extends State<_SegmentedSplitTab> {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(
-              horizontal: CivicTokens.spaceLg,
+              horizontal: CivicTokens.spaceMd,
               vertical: CivicTokens.spaceSm,
             ),
             child: SegmentedButton<_SplitView>(
@@ -343,14 +356,31 @@ class _SegmentedSplitTabState extends State<_SegmentedSplitTab> {
               segments: [
                 ButtonSegment<_SplitView>(
                   value: _SplitView.first,
-                  icon: Icon(widget.firstIcon, size: 18),
-                  label: Text(widget.firstLabel),
+                  icon: hasThird ? null : Icon(widget.firstIcon, size: 18),
+                  label: Text(
+                    widget.firstLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 ButtonSegment<_SplitView>(
                   value: _SplitView.second,
-                  icon: Icon(widget.secondIcon, size: 18),
-                  label: Text(widget.secondLabel),
+                  icon: hasThird ? null : Icon(widget.secondIcon, size: 18),
+                  label: Text(
+                    widget.secondLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
+                if (hasThird)
+                  ButtonSegment<_SplitView>(
+                    value: _SplitView.third,
+                    label: Text(
+                      widget.thirdLabel!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
               ],
               selected: <_SplitView>{_view},
               onSelectionChanged: (selection) =>
@@ -359,9 +389,16 @@ class _SegmentedSplitTabState extends State<_SegmentedSplitTab> {
           ),
         ),
         Expanded(
-          child: _view == _SplitView.first
-              ? widget.firstChild
-              : widget.secondChild,
+          child: switch (_view) {
+            _SplitView.first => widget.firstChild,
+            _SplitView.second => widget.secondChild,
+            _SplitView.third =>
+              hasThird
+                  ? widget.thirdBuilder!(
+                      () => setState(() => _view = _SplitView.first),
+                    )
+                  : widget.firstChild,
+          },
         ),
       ],
     );

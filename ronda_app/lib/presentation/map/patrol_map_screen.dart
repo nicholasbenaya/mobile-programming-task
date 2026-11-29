@@ -5,9 +5,12 @@ import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/data/services/location_service.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
+import 'package:ronda_app/presentation/checkin/qr_scan_screen.dart';
 import 'package:ronda_app/presentation/map/checkpoint_detail_sheet.dart';
 import 'package:ronda_app/presentation/map/checkpoint_editor_sheet.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
@@ -16,18 +19,21 @@ import 'package:ronda_app/presentation/map/qr_poster_screen.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
-/// Role-aware interactive patrol map coordinator for Admin, Officer, and Resident views.
+/// Role-aware interactive patrol map coordinator with Officer check-in launch and offline sync pill.
 class PatrolMapScreen extends ConsumerStatefulWidget {
   const PatrolMapScreen({
     super.key,
     required this.activeMembership,
     this.onStartOfficerCheckin,
+    this.qrScannerBuilder,
   });
 
   final SiteMembershipWithSite activeMembership;
   final ValueChanged<Checkpoint>? onStartOfficerCheckin;
+  final QrScannerViewBuilder? qrScannerBuilder;
 
   @override
   ConsumerState<PatrolMapScreen> createState() => _PatrolMapScreenState();
@@ -56,6 +62,35 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
     _mapController.move(target, 16.5);
   }
 
+  Future<void> _openOfflineQueueSheet() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => OfflineQueueSheet(siteId: _site.id),
+  );
+
+  Future<void> _launchQrCheckin({
+    required List<Checkpoint> checkpoints,
+    Checkpoint? expectedCheckpoint,
+  }) async {
+    final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
+      MaterialPageRoute<CheckinSubmitOutcome>(
+        builder: (_) => QrScanScreen(
+          site: _site,
+          checkpoints: checkpoints,
+          expectedCheckpoint: expectedCheckpoint,
+          scannerBuilder: widget.qrScannerBuilder,
+        ),
+      ),
+    );
+    if (!mounted || outcome == null) return;
+    _showSnack(
+      outcome.isQueuedOffline
+          ? 'Check-in tersimpan di antrean offline. Akan disinkronkan otomatis saat online.'
+          : 'Check-in berhasil dikirim dan dievaluasi server.',
+    );
+  }
+
   Future<void> _openEditorSheet({
     required LatLng point,
     required int nextSortOrder,
@@ -74,9 +109,7 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
         existing: existing,
       ),
     );
-    if (!mounted || saved == null) {
-      return;
-    }
+    if (!mounted || saved == null) return;
     setState(() => _isAdminPlacing = false);
     _showSnack(
       existing != null
@@ -105,10 +138,7 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
         ],
       ),
     );
-    if (confirmed != true) {
-      return;
-    }
-
+    if (confirmed != true) return;
     try {
       await ref
           .read(checkpointActionControllerProvider.notifier)
@@ -121,9 +151,9 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
 
   Future<void> _openCheckpointDetail({
     required Checkpoint checkpoint,
+    required List<Checkpoint> allCheckpoints,
     required CheckpointPatrolSummary? summary,
     required LocationReading? userLocation,
-    required int nextSortOrder,
   }) async {
     final status = resolveCheckpointVisualStatus(
       checkpoint: checkpoint,
@@ -153,8 +183,9 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
           if (handler != null) {
             handler(checkpoint);
           } else {
-            _showSnack(
-              'Pos ${checkpoint.code} dipilih. Pemindai QR dan kamera check-in aktif pada modul Check-In.',
+            _launchQrCheckin(
+              checkpoints: allCheckpoints,
+              expectedCheckpoint: checkpoint,
             );
           }
         },
@@ -171,7 +202,7 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
           Navigator.of(sheetContext).pop();
           _openEditorSheet(
             point: LatLng(checkpoint.latitude, checkpoint.longitude),
-            nextSortOrder: nextSortOrder,
+            nextSortOrder: allCheckpoints.length,
             existing: checkpoint,
           );
         },
@@ -229,11 +260,13 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
     final enableTiles = ref.watch(mapNetworkTilesEnabledProvider);
     final query = (siteId: _site.id, activeOnly: _role != SiteRole.admin);
     final checkpointsAsync = ref.watch(siteCheckpointsProvider(query));
-    final summaryAsync = ref.watch(sitePatrolSummaryProvider(_site.id));
+    final summaryById =
+        ref.watch(sitePatrolSummaryProvider(_site.id)).asData?.value ??
+        const <String, CheckpointPatrolSummary>{};
     final locationAsync = ref.watch(liveLocationProvider);
     final userLocation = locationAsync.asData?.value;
-    final summaryById =
-        summaryAsync.asData?.value ?? const <String, CheckpointPatrolSummary>{};
+    final pendingOfflineCount =
+        ref.watch(pendingOfflineCountProvider(_site.id)).asData?.value ?? 0;
 
     return checkpointsAsync.when(
       loading: () => const LoadingStateView(
@@ -245,45 +278,58 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
         onRetry: () => ref.invalidate(siteCheckpointsProvider(query)),
       ),
       data: (checkpoints) {
-        final activeCheckpoints = checkpoints
-            .where((cp) => cp.isActive)
-            .toList(growable: false);
+        final activeCheckpoints =
+            checkpoints.where((cp) => cp.isActive).toList(growable: false);
         final verifiedCount = activeCheckpoints
             .where((cp) => (summaryById[cp.id]?.verifiedCount ?? 0) > 0)
             .length;
 
-        final mapCanvas = PatrolMapCanvas(
-          siteId: _site.id,
-          role: _role,
-          mapController: _mapController,
-          initialCenter: _siteCenter,
-          enableTiles: enableTiles,
-          checkpoints: checkpoints,
-          summaryById: summaryById,
-          isAdminPlacing: _isAdminPlacing,
-          userLocation: userLocation,
-          onTapMap: (point) {
-            if (_role == SiteRole.admin && _isAdminPlacing) {
-              _openEditorSheet(point: point, nextSortOrder: checkpoints.length);
-            }
-          },
-          onTapCheckpoint: (cp) => _openCheckpointDetail(
-            checkpoint: cp,
-            summary: summaryById[cp.id],
-            userLocation: userLocation,
-            nextSortOrder: checkpoints.length,
-          ),
-          onRecenter: () => _recenterMap(userLocation),
-          onAdminAddAction: () {
-            if (_isAdminPlacing) {
-              _openEditorSheet(
-                point: _siteCenter,
-                nextSortOrder: checkpoints.length,
-              );
-            } else {
-              setState(() => _isAdminPlacing = true);
-            }
-          },
+        final mapCanvas = Stack(
+          children: [
+            PatrolMapCanvas(
+              siteId: _site.id,
+              role: _role,
+              mapController: _mapController,
+              initialCenter: _siteCenter,
+              enableTiles: enableTiles,
+              checkpoints: checkpoints,
+              summaryById: summaryById,
+              isAdminPlacing: _isAdminPlacing,
+              userLocation: userLocation,
+              onTapMap: (point) {
+                if (_role == SiteRole.admin && _isAdminPlacing) {
+                  _openEditorSheet(
+                    point: point,
+                    nextSortOrder: checkpoints.length,
+                  );
+                }
+              },
+              onTapCheckpoint: (cp) => _openCheckpointDetail(
+                checkpoint: cp,
+                allCheckpoints: checkpoints,
+                summary: summaryById[cp.id],
+                userLocation: userLocation,
+              ),
+              onRecenter: () => _recenterMap(userLocation),
+              onAdminAddAction: () => _isAdminPlacing
+                  ? _openEditorSheet(
+                      point: _siteCenter,
+                      nextSortOrder: checkpoints.length,
+                    )
+                  : setState(() => _isAdminPlacing = true),
+            ),
+            if (_role == SiteRole.officer && activeCheckpoints.isNotEmpty)
+              Positioned(
+                left: CivicTokens.spaceLg,
+                bottom: CivicTokens.spaceLg,
+                child: FilledButton.icon(
+                  onPressed: () =>
+                      _launchQrCheckin(checkpoints: activeCheckpoints),
+                  icon: const Icon(Icons.qr_code_scanner_rounded),
+                  label: const Text('Scan Pos Patroli'),
+                ),
+              ),
+          ],
         );
 
         final listPanel = CheckpointListPanel(
@@ -293,9 +339,9 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
           userLocation: userLocation,
           onSelectCheckpoint: (cp) => _openCheckpointDetail(
             checkpoint: cp,
+            allCheckpoints: checkpoints,
             summary: summaryById[cp.id],
             userLocation: userLocation,
-            nextSortOrder: checkpoints.length,
           ),
           onAddCheckpoint: _role == SiteRole.admin
               ? () => _openEditorSheet(
@@ -316,34 +362,36 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
               onCancelAdminPlacing: () =>
                   setState(() => _isAdminPlacing = false),
             ),
+            if (_role == SiteRole.officer && pendingOfflineCount > 0)
+              OfficerPendingSyncBar(
+                pendingCount: pendingOfflineCount,
+                onTap: _openOfflineQueueSheet,
+              ),
             Expanded(
               child: LayoutBuilder(
-                builder: (context, constraints) {
-                  if (constraints.maxWidth >= 840) {
-                    return Row(
-                      children: [
-                        Expanded(flex: 3, child: mapCanvas),
-                        VerticalDivider(
-                          width: 1,
-                          thickness: 1,
-                          color: tokens.borderHairline,
-                        ),
-                        Expanded(flex: 2, child: listPanel),
-                      ],
-                    );
-                  }
-                  return Column(
-                    children: [
-                      Expanded(flex: 3, child: mapCanvas),
-                      Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: tokens.borderHairline,
+                builder: (context, constraints) => constraints.maxWidth >= 840
+                    ? Row(
+                        children: [
+                          Expanded(flex: 3, child: mapCanvas),
+                          VerticalDivider(
+                            width: 1,
+                            thickness: 1,
+                            color: tokens.borderHairline,
+                          ),
+                          Expanded(flex: 2, child: listPanel),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          Expanded(flex: 3, child: mapCanvas),
+                          Divider(
+                            height: 1,
+                            thickness: 1,
+                            color: tokens.borderHairline,
+                          ),
+                          Expanded(flex: 2, child: listPanel),
+                        ],
                       ),
-                      Expanded(flex: 2, child: listPanel),
-                    ],
-                  );
-                },
               ),
             ),
           ],

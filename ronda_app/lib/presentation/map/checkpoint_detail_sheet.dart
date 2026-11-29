@@ -183,6 +183,15 @@ class CheckpointDetailSheet extends StatelessWidget {
                 ],
               ),
             ] else if (role == SiteRole.officer) ...[
+              if (withinRadius == false) ...[
+                Text(
+                  'Anda berada di luar radius pos. Check-in tetap bisa dikirim namun akan ditandai untuk tinjauan Admin.',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: tokens.statusFlagged,
+                  ),
+                ),
+                const SizedBox(height: CivicTokens.spaceSm),
+              ],
               FilledButton.icon(
                 onPressed: onStartCheckin,
                 icon: const Icon(Icons.qr_code_scanner_rounded),

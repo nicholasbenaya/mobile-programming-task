@@ -268,10 +268,14 @@ class RondaProvider extends ChangeNotifier {
     _incidentSub = null;
   }
 
-  /// Coalesce bursts from initial Realtime snapshots into one dashboard rebuild.
+  /// Coalesce bursts from Realtime snapshots into a single dashboard rebuild.
   void _notifyRealtimeListeners() {
     if (_realtimeNotifyTimer?.isActive ?? false) return;
-    _realtimeNotifyTimer = Timer(const Duration(milliseconds: 60), () {
+    // Several Supabase streams can emit together after reconnects or initial
+    // snapshots. Dashboards contain maps and photo cards, so rebuilding them
+    // every 60 ms can compete with rendering. A short debounce keeps updates
+    // responsive while allowing those bursts to settle first.
+    _realtimeNotifyTimer = Timer(const Duration(milliseconds: 250), () {
       _realtimeNotifyTimer = null;
       notifyListeners();
     });

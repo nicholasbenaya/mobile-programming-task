@@ -647,7 +647,12 @@ class _WargaDashboardState extends State<WargaDashboard> {
                   if (selectedPhoto case final photo?)
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: Image.file(photo, height: 150, fit: BoxFit.cover),
+                      child: Image.file(
+                        photo,
+                        height: 150,
+                        fit: BoxFit.cover,
+                        cacheWidth: 1200,
+                      ),
                     )
                   else
                     const Text('Foto bukti wajib dilampirkan.',

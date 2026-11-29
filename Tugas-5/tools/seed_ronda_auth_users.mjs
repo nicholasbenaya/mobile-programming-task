@@ -35,6 +35,7 @@ const accounts = [
   ['user-petugas-02', 'Devi Putri Sekar Arum', '081234567803', 'Jl. Gebang Putih Blok B No. 04', 'petugas_ronda', 'fcm_token_petugas_devi'],
   ['user-petugas-03', 'Budi Santoso (Petugas Ronda)', '081234567806', 'Jl. Gebang Timur Blok C No. 08', 'petugas_ronda', 'fcm_token_petugas_budi'],
   ['user-warga-01', 'Fito Dwi Ardiansah (Warga)', '081234567804', 'Jl. Gebang Timur No. 15', 'warga', 'fcm_token_warga_fito'],
+  ['user-warga-02', 'Muhamad Risqi Aditiya (Warga)', '081234567805', 'Jl. Gebang Timur No. 22', 'warga', 'fcm_token_warga_risqi'],
 ];
 
 const { data, error: listError } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });

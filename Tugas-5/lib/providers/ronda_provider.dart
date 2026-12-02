@@ -58,6 +58,9 @@ class RondaProvider extends ChangeNotifier {
   bool get isCloudConnected => _supabase.isAvailable;
   List<RondaUser> get availableUsers =>
       _cloudUsers.isNotEmpty ? _cloudUsers : SeedData.allUsers;
+  /// Akun demo tetap memakai roster kanonis yang juga diprovisikan ke Auth.
+  /// Tabel `users` dapat berisi data lama dan bukan sumber identitas login.
+  List<RondaUser> get demoUsers => SeedData.allUsers;
   List<Checkpoint> get checkpoints => _checkpoints;
   OfflineSyncQueue get offlineQueue => _offlineQueue;
   Position? get currentGpsPosition => _currentGpsPosition;
@@ -268,10 +271,14 @@ class RondaProvider extends ChangeNotifier {
     _incidentSub = null;
   }
 
-  /// Coalesce bursts from initial Realtime snapshots into one dashboard rebuild.
+  /// Coalesce bursts from Realtime snapshots into a single dashboard rebuild.
   void _notifyRealtimeListeners() {
     if (_realtimeNotifyTimer?.isActive ?? false) return;
-    _realtimeNotifyTimer = Timer(const Duration(milliseconds: 60), () {
+    // Several Supabase streams can emit together after reconnects or initial
+    // snapshots. Dashboards contain maps and photo cards, so rebuilding them
+    // every 60 ms can compete with rendering. A short debounce keeps updates
+    // responsive while allowing those bursts to settle first.
+    _realtimeNotifyTimer = Timer(const Duration(milliseconds: 250), () {
       _realtimeNotifyTimer = null;
       notifyListeners();
     });
@@ -312,6 +319,14 @@ class RondaProvider extends ChangeNotifier {
       final cloudSwaps = await _supabase.fetchShiftSwaps(rtId);
       if (cloudSwaps.isNotEmpty) {
         _backend.syncShiftSwaps(cloudSwaps);
+        if (_backend.reconcileAcceptedShiftSwaps(rtId)) {
+          try {
+            await _supabase
+                .upsertSchedulesOrThrow(_backend.getSchedules(rtId));
+          } catch (e) {
+            debugPrint('Accepted swap schedule repair warning: $e');
+          }
+        }
       }
 
       final cloudNotifs = await _supabase.fetchNotifications(rtId);
@@ -344,6 +359,13 @@ class RondaProvider extends ChangeNotifier {
       _swapSub = _supabase.streamShiftSwaps(rtId).listen((items) {
         if (items.isNotEmpty) {
           _backend.syncShiftSwaps(items);
+          if (_backend.reconcileAcceptedShiftSwaps(rtId)) {
+            unawaited(_supabase
+                .upsertSchedulesOrThrow(_backend.getSchedules(rtId))
+                .catchError((Object error) {
+              debugPrint('Accepted swap schedule sync warning: $error');
+            }));
+          }
           _notifyRealtimeListeners();
         }
       }, onError: (e) => debugPrint('Realtime Swap Error: $e'));

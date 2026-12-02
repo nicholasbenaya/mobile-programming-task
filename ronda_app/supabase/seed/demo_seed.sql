@@ -1,0 +1,508 @@
+-- demo_seed.sql
+-- DEV / TESTING ONLY: Idempotent Supabase demo setup for RondaDigital.
+-- Run this in Supabase Dashboard -> SQL Editor AFTER migrations 0001..0006.
+-- Safe to re-run multiple times. Remove all demo records with demo_cleanup.sql before production.
+--
+-- Provisioned RFC 2606 .test accounts (shared dev/testing password: RondaDemo123!):
+--   1. admin.demo@rondadigital.test   (role: admin, active)
+--   2. petugas.demo@rondadigital.test (role: officer, active)
+--   3. warga.demo@rondadigital.test   (role: resident, active)
+--
+-- Note: This script intentionally does NOT seed fake patrol check-ins, fake photos,
+-- fake incident reports, fake SOS events, or fake compliance metrics.
+
+BEGIN;
+
+SET LOCAL search_path = public, auth, extensions;
+
+DO $$
+DECLARE
+  v_demo_password constant text := 'RondaDemo123!';
+  v_instance_id constant uuid := '00000000-0000-0000-0000-000000000000'::uuid;
+
+  v_admin_email constant text := 'admin.demo@rondadigital.test';
+  v_officer_email constant text := 'petugas.demo@rondadigital.test';
+  v_resident_email constant text := 'warga.demo@rondadigital.test';
+
+  v_default_admin_id constant uuid := '11111111-1111-4111-8111-000000000001'::uuid;
+  v_default_officer_id constant uuid := '11111111-1111-4111-8111-000000000002'::uuid;
+  v_default_resident_id constant uuid := '11111111-1111-4111-8111-000000000003'::uuid;
+  v_default_site_id constant uuid := '22222222-2222-4222-8222-000000000001'::uuid;
+  v_handover_event_id constant uuid := '33333333-3333-4333-8333-000000000001'::uuid;
+
+  v_admin_id uuid;
+  v_officer_id uuid;
+  v_resident_id uuid;
+  v_site_id uuid;
+  v_template_sore_id uuid;
+  v_template_malam_id uuid;
+  v_identity_id uuid;
+
+  v_today date;
+  v_tomorrow date;
+  v_today_start timestamptz;
+  v_today_end timestamptz;
+  v_tomorrow_start timestamptz;
+  v_tomorrow_end timestamptz;
+
+  v_user_spec record;
+  v_user_id uuid;
+BEGIN
+  -- 1. Provision or refresh the 3 RFC 2606 .test accounts in auth.users, auth.identities, and public.profiles.
+  FOR v_user_spec IN
+    SELECT *
+    FROM (
+      VALUES
+        (v_default_admin_id, v_admin_email, 'Admin Demo', '081200000001'),
+        (v_default_officer_id, v_officer_email, 'Petugas Demo', '081200000002'),
+        (v_default_resident_id, v_resident_email, 'Warga Demo', '081200000003')
+    ) AS specs(default_id, email, full_name, phone_whatsapp)
+  LOOP
+    SELECT u.id
+    INTO v_user_id
+    FROM auth.users u
+    WHERE lower(u.email) = lower(v_user_spec.email)
+    LIMIT 1;
+
+    IF v_user_id IS NULL THEN
+      v_user_id := v_user_spec.default_id;
+
+      INSERT INTO auth.users (
+        instance_id,
+        id,
+        aud,
+        role,
+        email,
+        encrypted_password,
+        email_confirmed_at,
+        raw_app_meta_data,
+        raw_user_meta_data,
+        created_at,
+        updated_at,
+        confirmation_token,
+        recovery_token,
+        email_change,
+        email_change_token_new,
+        email_change_token_current,
+        reauthentication_token,
+        phone_change,
+        phone_change_token
+      )
+      VALUES (
+        v_instance_id,
+        v_user_id,
+        'authenticated',
+        'authenticated',
+        v_user_spec.email,
+        crypt(v_demo_password, gen_salt('bf')),
+        now(),
+        '{"provider":"email","providers":["email"]}'::jsonb,
+        jsonb_build_object(
+          'full_name', v_user_spec.full_name,
+          'phone_whatsapp', v_user_spec.phone_whatsapp
+        ),
+        now(),
+        now(),
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        ''
+      );
+    ELSE
+      -- Keep GoTrue token columns as empty strings (never NULL) so password sign-in never fails with 500.
+      UPDATE auth.users
+      SET
+        aud = 'authenticated',
+        role = 'authenticated',
+        encrypted_password = crypt(v_demo_password, gen_salt('bf')),
+        email_confirmed_at = coalesce(email_confirmed_at, now()),
+        raw_app_meta_data = '{"provider":"email","providers":["email"]}'::jsonb,
+        raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || jsonb_build_object(
+          'full_name', v_user_spec.full_name,
+          'phone_whatsapp', v_user_spec.phone_whatsapp
+        ),
+        confirmation_token = '',
+        recovery_token = '',
+        email_change = '',
+        email_change_token_new = '',
+        email_change_token_current = '',
+        reauthentication_token = '',
+        phone_change = '',
+        phone_change_token = '',
+        updated_at = now()
+      WHERE id = v_user_id;
+    END IF;
+
+    -- Ensure matching GoTrue email identity exists.
+    SELECT i.id
+    INTO v_identity_id
+    FROM auth.identities i
+    WHERE i.user_id = v_user_id
+      AND i.provider = 'email'
+    LIMIT 1;
+
+    IF v_identity_id IS NULL THEN
+      INSERT INTO auth.identities (
+        id,
+        user_id,
+        provider_id,
+        identity_data,
+        provider,
+        last_sign_in_at,
+        created_at,
+        updated_at
+      )
+      VALUES (
+        gen_random_uuid(),
+        v_user_id,
+        v_user_id::text,
+        jsonb_build_object(
+          'sub', v_user_id::text,
+          'email', v_user_spec.email,
+          'email_verified', true,
+          'phone_verified', false
+        ),
+        'email',
+        now(),
+        now(),
+        now()
+      );
+    ELSE
+      UPDATE auth.identities
+      SET
+        provider_id = v_user_id::text,
+        identity_data = jsonb_build_object(
+          'sub', v_user_id::text,
+          'email', v_user_spec.email,
+          'email_verified', true,
+          'phone_verified', false
+        ),
+        updated_at = now()
+      WHERE id = v_identity_id;
+    END IF;
+
+    -- Ensure public.profiles row is populated with expected demo display name and phone.
+    INSERT INTO public.profiles (id, full_name, phone_whatsapp)
+    VALUES (v_user_id, v_user_spec.full_name, v_user_spec.phone_whatsapp)
+    ON CONFLICT (id) DO UPDATE
+    SET
+      full_name = EXCLUDED.full_name,
+      phone_whatsapp = EXCLUDED.phone_whatsapp;
+
+    IF v_user_spec.email = v_admin_email THEN
+      v_admin_id := v_user_id;
+    ELSIF v_user_spec.email = v_officer_email THEN
+      v_officer_id := v_user_id;
+    ELSIF v_user_spec.email = v_resident_email THEN
+      v_resident_id := v_user_id;
+    END IF;
+  END LOOP;
+
+  -- 2. Provision the demo site (invite_code = DEMO2026).
+  SELECT s.id
+  INTO v_site_id
+  FROM public.sites s
+  WHERE s.invite_code = 'DEMO2026'
+     OR s.id = v_default_site_id
+  LIMIT 1;
+
+  IF v_site_id IS NULL THEN
+    INSERT INTO public.sites (
+      id,
+      name,
+      site_type,
+      address_summary,
+      invite_code,
+      require_join_approval,
+      center_lat,
+      center_lng,
+      default_geofence_m,
+      sos_escalation_minutes,
+      created_by
+    )
+    VALUES (
+      v_default_site_id,
+      'Wilayah Uji Coba RT 01 (Demo)',
+      'rt_rw',
+      'Jl. Merdeka RT 01 / RW 02, Kelurahan Contoh (Data Uji)',
+      'DEMO2026',
+      true,
+      -6.208800,
+      106.845600,
+      30,
+      3,
+      v_admin_id
+    )
+    RETURNING id INTO v_site_id;
+  ELSE
+    UPDATE public.sites
+    SET
+      name = 'Wilayah Uji Coba RT 01 (Demo)',
+      site_type = 'rt_rw',
+      address_summary = 'Jl. Merdeka RT 01 / RW 02, Kelurahan Contoh (Data Uji)',
+      invite_code = 'DEMO2026',
+      center_lat = -6.208800,
+      center_lng = 106.845600,
+      default_geofence_m = 30,
+      sos_escalation_minutes = 3,
+      created_by = v_admin_id
+    WHERE id = v_site_id;
+  END IF;
+
+  -- 3. Provision active site_memberships for all 3 roles.
+  INSERT INTO public.site_memberships (site_id, user_id, role, status, unit_address)
+  VALUES
+    (v_site_id, v_admin_id, 'admin', 'active', 'Sekretariat RT 01'),
+    (v_site_id, v_officer_id, 'officer', 'active', 'Pos Kamling Utama'),
+    (v_site_id, v_resident_id, 'resident', 'active', 'Blok A No. 12')
+  ON CONFLICT (site_id, user_id) DO UPDATE
+  SET
+    role = EXCLUDED.role,
+    status = 'active',
+    unit_address = EXCLUDED.unit_address;
+
+  -- 4. Provision 3 patrol checkpoints (preserving qr_secret on re-run so printed test QR codes remain valid).
+  INSERT INTO public.checkpoints (
+    site_id,
+    code,
+    name,
+    description,
+    latitude,
+    longitude,
+    radius_m,
+    sort_order,
+    target_time_local,
+    is_active
+  )
+  VALUES
+    (
+      v_site_id,
+      'POS-01',
+      'Gerbang Utama RT 01',
+      'Akses keluar-masuk utama kendaraan dan tamu.',
+      -6.208650,
+      106.845450,
+      30,
+      1,
+      '22:00',
+      true
+    ),
+    (
+      v_site_id,
+      'POS-02',
+      'Simpang Tengah Blok B',
+      'Persimpangan jalan utama area perumahan.',
+      -6.208920,
+      106.845820,
+      30,
+      2,
+      '23:30',
+      true
+    ),
+    (
+      v_site_id,
+      'POS-03',
+      'Taman & Pos Belakang',
+      'Area taman warga dan gerbang belakang.',
+      -6.209180,
+      106.845380,
+      30,
+      3,
+      '01:00',
+      true
+    )
+  ON CONFLICT (site_id, code) DO UPDATE
+  SET
+    name = EXCLUDED.name,
+    description = EXCLUDED.description,
+    latitude = EXCLUDED.latitude,
+    longitude = EXCLUDED.longitude,
+    radius_m = EXCLUDED.radius_m,
+    sort_order = EXCLUDED.sort_order,
+    target_time_local = EXCLUDED.target_time_local,
+    is_active = true;
+
+  -- 5. Provision 2 shift templates (Shift Sore and Shift Malam).
+  SELECT id
+  INTO v_template_sore_id
+  FROM public.shift_templates
+  WHERE site_id = v_site_id
+    AND name = 'Shift Sore'
+  LIMIT 1;
+
+  IF v_template_sore_id IS NULL THEN
+    INSERT INTO public.shift_templates (
+      site_id,
+      name,
+      start_time,
+      end_time,
+      is_overnight,
+      is_active
+    )
+    VALUES (
+      v_site_id,
+      'Shift Sore',
+      time '16:00:00',
+      time '22:00:00',
+      false,
+      true
+    )
+    RETURNING id INTO v_template_sore_id;
+  ELSE
+    UPDATE public.shift_templates
+    SET
+      start_time = time '16:00:00',
+      end_time = time '22:00:00',
+      is_overnight = false,
+      is_active = true
+    WHERE id = v_template_sore_id;
+  END IF;
+
+  SELECT id
+  INTO v_template_malam_id
+  FROM public.shift_templates
+  WHERE site_id = v_site_id
+    AND name = 'Shift Malam'
+  LIMIT 1;
+
+  IF v_template_malam_id IS NULL THEN
+    INSERT INTO public.shift_templates (
+      site_id,
+      name,
+      start_time,
+      end_time,
+      is_overnight,
+      is_active
+    )
+    VALUES (
+      v_site_id,
+      'Shift Malam',
+      time '22:00:00',
+      time '06:00:00',
+      true,
+      true
+    )
+    RETURNING id INTO v_template_malam_id;
+  ELSE
+    UPDATE public.shift_templates
+    SET
+      start_time = time '22:00:00',
+      end_time = time '06:00:00',
+      is_overnight = true,
+      is_active = true
+    WHERE id = v_template_malam_id;
+  END IF;
+
+  -- 6. Provision today and tomorrow patrol_schedules (WIB / Asia/Jakarta) for the demo officer.
+  v_today := (now() AT TIME ZONE 'Asia/Jakarta')::date;
+  v_tomorrow := v_today + 1;
+
+  v_today_start := ((v_today + time '22:00:00') AT TIME ZONE 'Asia/Jakarta');
+  v_today_end := (((v_today + 1) + time '06:00:00') AT TIME ZONE 'Asia/Jakarta');
+
+  v_tomorrow_start := ((v_tomorrow + time '22:00:00') AT TIME ZONE 'Asia/Jakarta');
+  v_tomorrow_end := (((v_tomorrow + 1) + time '06:00:00') AT TIME ZONE 'Asia/Jakarta');
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.patrol_schedules ps
+    WHERE ps.site_id = v_site_id
+      AND ps.officer_id = v_officer_id
+      AND ps.status IN ('scheduled', 'completed')
+      AND v_today_start < ps.ends_at
+      AND v_today_end > ps.starts_at
+  ) THEN
+    INSERT INTO public.patrol_schedules (
+      site_id,
+      officer_id,
+      template_id,
+      shift_name,
+      shift_date,
+      starts_at,
+      ends_at,
+      status
+    )
+    VALUES (
+      v_site_id,
+      v_officer_id,
+      v_template_malam_id,
+      'Shift Malam',
+      v_today,
+      v_today_start,
+      v_today_end,
+      'scheduled'
+    );
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.patrol_schedules ps
+    WHERE ps.site_id = v_site_id
+      AND ps.officer_id = v_officer_id
+      AND ps.status IN ('scheduled', 'completed')
+      AND v_tomorrow_start < ps.ends_at
+      AND v_tomorrow_end > ps.starts_at
+  ) THEN
+    INSERT INTO public.patrol_schedules (
+      site_id,
+      officer_id,
+      template_id,
+      shift_name,
+      shift_date,
+      starts_at,
+      ends_at,
+      status
+    )
+    VALUES (
+      v_site_id,
+      v_officer_id,
+      v_template_malam_id,
+      'Shift Malam',
+      v_tomorrow,
+      v_tomorrow_start,
+      v_tomorrow_end,
+      'scheduled'
+    );
+  END IF;
+
+  -- 7. Provision 1 unread shift_handovers entry for testing Buku Mutasi acknowledgement.
+  INSERT INTO public.shift_handovers (
+    site_id,
+    from_schedule_id,
+    author_id,
+    summary,
+    asset_status,
+    photo_path,
+    acknowledged_by,
+    acknowledged_at,
+    client_event_id
+  )
+  VALUES (
+    v_site_id,
+    NULL,
+    v_admin_id,
+    'Serah terima uji coba: gerbang utama dan lampu jalan Blok A-B dalam kondisi baik. Mohon cek rutin Pos 01 hingga Pos 03 pada shift malam ini.',
+    'Kunci gerbang utama: lengkap; Senter patroli: terisi penuh; HT kanal 2: aktif.',
+    NULL,
+    NULL,
+    NULL,
+    v_handover_event_id
+  )
+  ON CONFLICT (client_event_id) DO UPDATE
+  SET
+    site_id = EXCLUDED.site_id,
+    author_id = EXCLUDED.author_id,
+    summary = EXCLUDED.summary,
+    asset_status = EXCLUDED.asset_status,
+    acknowledged_by = NULL,
+    acknowledged_at = NULL;
+
+  RAISE NOTICE 'RondaDigital demo seed ready for site % (invite_code: DEMO2026).', v_site_id;
+END;
+$$;
+
+COMMIT;

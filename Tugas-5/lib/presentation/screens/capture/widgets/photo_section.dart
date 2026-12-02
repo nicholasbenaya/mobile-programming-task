@@ -70,7 +70,13 @@ class PhotoSection extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: Image.file(photo, height: 220, width: double.infinity, fit: BoxFit.cover),
+                child: Image.file(
+                  photo,
+                  height: 220,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  cacheWidth: 1200,
+                ),
               ),
               Positioned(
                 top: 8,

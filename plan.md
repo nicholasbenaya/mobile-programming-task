@@ -187,6 +187,26 @@
 
 ---
 
+## Phase 7: V2 Figma UI Exploration & Design Approval Gate (`P7` - No App Code Until ACC)
+
+> **Goal:** Explore two distinct, high-craft UI visual directions (**Option A: Tactical Command & Map-First** vs **Option B: Warm Civic Modern + Night Watch**) in Figma (`5024241050's team`) based strictly on the finalized 10 Use Cases in `ronda_app/FLOWCHART.md`. **Zero application code (`ronda_app/lib/**`, `ronda_app/supabase/**`) may be modified until the user reviews and approves (ACC) the complete Figma UI.**
+
+### `P7-T01` : Figma UI Exploration (Option A vs Option B on 3 Flagship Screens)
+- **Role:** Front End (`Dwight`)
+- **Needs:** None
+- **Files:** `ronda_app/DESIGN.md` *(documentation of Figma exploration links & tokens ONLY; zero edits to `lib/`, `test/`, or `supabase/`)*
+- **Description:** Create a new Figma Design file in `5024241050's team` (`planKey: "team::1509757244198428619"`) aligned with `ronda_app/FLOWCHART.md` (UC-01..UC-10). Build 3 structured Figma pages: `00 Foundations & Direction Comparison`, `01 Option A - Tactical Command & Map-First`, and `02 Option B - Warm Civic Modern + Night Watch`, covering the 3 flagship views in each option: (1) Base UI Beranda Warga (Unregistered Guest mode + Active Wilayah mode), (2) Petugas Collective Patrol Map (2h normal / 1h peak night `00:00-04:59` round radar, Temporary Empty House Pos pin, QR Rusak fallback, offline `monotonic_ms` sync pill), and (3) Admin Monitor, Visual Compliance Charts & Sortable Level-2 Audit Table (`390px` mobile + `1024px` wide/tablet + On-Demand/Monthly export).
+- **Done when:** Figma file is built as editable layers/auto-layout, visually verified via screenshots (zero overlap/clipping, WCAG AA contrast, zero em dashes, zero decorative emojis), documented in `ronda_app/DESIGN.md`, and PR is opened for user visual review.
+
+### `P7-T02` : User Direction Gate & Full 10-Use-Case Figma Screen Suite (Wait for User ACC)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P7-T01`
+- **Files:** `ronda_app/DESIGN.md` *(no app code until user ACC)*
+- **Description:** Pause for user review of Option A vs Option B from `P7-T01`. Apply any user-requested revisions and expand the chosen visual direction across all remaining screens of UC-01..UC-10 in Figma (Auth/Forgot Password, Create/Join Wilayah, Dual-GPS Forensic Check-In & QR Damaged flow, Admin Checkpoint Hybrid CRUD & QR Reprint, Multi-Officer 8h Schedule/Swap & 15-30m Buku Mutasi, 2-Tier Option C SOS & Live Tracker, Expanded Non-SOS Report + Anonymous mode, Admin-Approved Temporary Empty House Check-In). Wait for final user ACC before creating any Flutter/Supabase implementation tasks.
+- **Done when:** User explicitly approves (ACC) the complete 10-Use-Case Figma UI design and `ronda_app/DESIGN.md` is locked as the V2 source of truth.
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

@@ -249,3 +249,36 @@ Before marking any UI task `in-review`, Front End must verify:
 - [ ] Empty, Loading, and Error states exist with explicit cause and action (R-27).
 - [ ] Zero em dashes, zero decorative emojis, zero invented numbers/names (R-02, R-17, R-38).
 - [ ] `flutter analyze` passes with 0 issues and widget tests cover the new screen states (R-35).
+
+---
+
+## 9. Exploration V2 (Option A vs Option B, Pending User ACC)
+
+> Status: **Menunggu review dan pilihan pengguna (ACC)** sebelum slicing Flutter V2 dimulai. Seluruh token V1 pada Bagian 1 hingga 8 tetap dipertahankan utuh hingga arah V2 dikunci.
+
+### 9.1 Tautan Figma Design (`5024241050's team`)
+
+- **File Utama:** [RondaDigital - UI Exploration (Option A vs Option B)](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-) (`fileKey: 3I5qfQoZaQdXxKrcr1hY4i`)
+- **Page 1 (`00 Foundations & Direction Comparison`):** [Buka Foundations & Perbandingan Token](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=0-1)
+- **Page 2 (`01 Option A - Tactical Command & Map-First`):** [Buka Option A (5 Layar Unggulan)](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=2-2)
+- **Page 3 (`02 Option B - Warm Civic Modern + Night Watch`):** [Buka Option B (5 Layar Unggulan)](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=2-3)
+
+### 9.2 Ringkasan Perbandingan Arah Visual
+
+| Aspek | Option A: Tactical Command & Map-First | Option B: Warm Civic Modern + Night Watch |
+| :--- | :--- | :--- |
+| **Karakter Utama** | Kanvas peta penuh (full-bleed) dengan lembar taktis mengambang dan ruang komando modern. | Pendekatan editorial hangat untuk layar siang Warga & Admin, dipadukan mode gelap anti-silau Night Watch khusus shift malam Petugas. |
+| **Palet Inti (WCAG AA)** | Canvas `#EEF2F6` / `#0B1220`, Surface `#FFFFFF` / `#121B2E`, Brand Navy `#0F2942`, Lantern Amber `#F59E0B`, Tactical Teal `#2DD4BF`, Emergency `#DC2626`. | Daylight Canvas `#F7F4EE`, Stone Border `#DDD6C8`, Forest Pine `#14453D`, Terracotta `#B43B0B`; Night Watch Canvas `#0C1312`, Surface `#131E1C`, Lantern Amber `#F59E0B`, Sage `#5EEAD4`. |
+| **Tipografi** | `Plus Jakarta Sans` (Regular/Medium/SemiBold/Bold) + `JetBrains Mono` khusus koordinat, timestamp, dan hash forensik. | Sama (`Plus Jakarta Sans` + `JetBrains Mono` forensik), dengan hierarki judul editorial lebih tegas pada layar siang. |
+| **Variabel Lokal Figma** | `Option A - Tactical` (22 variabel, mode Light & Dark) + `Layout & Radius` (11 variabel). | `Option B - Warm Civic` (21 variabel, mode Daylight & Night Watch) + `Layout & Radius` (11 variabel). |
+
+### 9.3 Cakupan 3 Layar Unggulan per Opsi (Selaras `FLOWCHART.md` Q1-Q11)
+
+1. **Beranda Warga (Base UI, `390x844`):**
+   - **Belum Gabung Wilayah (`A1a` / `B1a`):** Peta umum wilayah aktif terdekat (`<= 1 km`) tanpa membocorkan titik pos patroli atau rumah kosong, tombol SOS terdekat aktif (tahan 3 detik), serta CTA Gabung Kode/QR & Buat Wilayah Baru dengan pratinjau Jadwal/Lapor terkunci.
+   - **Wilayah Aktif (`A1b` / `B1b`):** Status ronde kolektif live (`01:00-01:59 | 2/3 Pos`), banner SOS live terhubung ke pin peta, kontrol **SOS 2 Tingkat (Opsi C)** (`Darurat Regu` vs `Darurat Massal 200m`), akses **Lapor Gangguan & Utilitas (Mode Anonim)**, dan **Lapor Rumah Kosong / Mudik (Privat RLS)**.
+2. **Peta Patroli Kolektif Petugas (`A2` / `B2`, `390x844` Night Mode):**
+   - Radar ronde aktif (`Ronde Jam Rawan 01:00 - 01:59 | Pukul Tiang 1x | 2/3 Pos Selesai Kolektif`), indikator pos yang sudah diselesaikan rekan regu, **Pos Sementara Rumah Kosong** berikon/warna prioritas (`<= 30m`, foto langsung tanpa QR), pill rekonsiliasi offline (`Sync 01:59 -> 02:01 WIB monotonic_ms sah`), CTA utama **Scan Pos Patroli**, dan fallback **Stiker QR Rusak / Hilang** di dalam radius.
+3. **Monitor, Grafik Kepatuhan & Tabel Audit Lapis 2 Admin (`A3a`/`B3a` `390x844` + `A3b`/`B3b` `1024x768`):**
+   - Switcher periode **On-Demand Demo** vs **Bulanan**, grafik batang tren kepatuhan ronde (2 jam normal vs 1 jam jam rawan `00:00-04:59`), proporsi status verifikasi, **Tabel Audit Lapis 2 Sortable** (`Timestamp & Tgl | Pos | Petugas | Foto | Metadata Forensik | Alasan Flag (default: None) | Aksi: Setujui / Tolak`), serta tombol ekspor **CSV** dan **PDF Ringkas**.
+

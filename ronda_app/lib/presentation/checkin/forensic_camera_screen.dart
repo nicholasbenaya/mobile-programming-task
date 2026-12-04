@@ -10,6 +10,7 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:ronda_app/presentation/checkin/checkin_confirm_sheet.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
+import 'package:ronda_app/presentation/shared/permission_disclosure_dialog.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
@@ -72,6 +73,12 @@ class _ForensicCameraScreenState extends ConsumerState<ForensicCameraScreen> {
   }
 
   Future<void> _captureLivePhoto() async {
+    final accepted = await ensurePermissionDisclosureAccepted(
+      context,
+      ref,
+      kind: PermissionDisclosureKind.cameraAndLocation,
+    );
+    if (!accepted || !mounted) return;
     setState(() {
       _isCapturing = true;
       _statusMessage = null;

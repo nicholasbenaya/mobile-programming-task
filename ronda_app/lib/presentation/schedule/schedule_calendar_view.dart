@@ -61,7 +61,8 @@ class _ScheduleCalendarViewState extends ConsumerState<ScheduleCalendarView> {
     final normalH = ((s?.normalRoundMinutes ?? 120) / 60).round();
     final peakH = ((s?.peakRoundMinutes ?? 60) / 60).round();
     final pStart = (s?.peakNightStartHour ?? 0).toString().padLeft(2, '0');
-    final pEnd = (s?.peakNightEndHour ?? 4).toString().padLeft(2, '0');
+    final endExclusive = s?.peakNightEndHour ?? 5;
+    final pEnd = ((endExclusive - 1 + 24) % 24).toString().padLeft(2, '0');
     return '${normalH}j Normal / ${peakH}j Rawan ($pStart:00 - $pEnd:59 WIB)';
   }
 

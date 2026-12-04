@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ronda_app/core/theme/app_colors.dart';
 
-/// Semantic Civic Operational design tokens exposed via [ThemeExtension].
+/// Semantic V3 System Black & White design tokens exposed via [ThemeExtension].
 @immutable
 class CivicTokens extends ThemeExtension<CivicTokens> {
   const CivicTokens({
@@ -9,6 +9,7 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     required this.surface,
     required this.surfaceSubtle,
     required this.surfaceElevated,
+    this.surfaceNested = AppColors.lightSurfaceNested,
     required this.inkPrimary,
     required this.inkSecondary,
     required this.brandPrimary,
@@ -28,11 +29,17 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     required this.statusEmergencyTint,
     required this.statusOffline,
     required this.statusOfflineTint,
+    this.statusPriority = AppColors.lightStatusPriority,
+    this.statusPriorityTint = AppColors.lightStatusPriorityTint,
+    this.dockBackground = AppColors.lightDockBackground,
+    this.dockActiveBackground = AppColors.dockActiveBg,
+    this.dockActiveForeground = AppColors.dockActiveFg,
+    this.dockInactiveForeground = AppColors.lightDockInactive,
     required this.photoScrim,
     required this.forensicMono,
   });
 
-  // Spacing scale from DESIGN.md section 4.1.
+  // Spacing scale from DESIGN.md.
   static const double spaceXs = 4;
   static const double spaceSm = 8;
   static const double spaceMd = 12;
@@ -41,14 +48,15 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
   static const double spaceSection = 24;
   static const double space2xl = 32;
 
-  // Radius hierarchy from DESIGN.md section 4.1 (no uniform pill-everything).
-  static const double radiusChip = 6;
-  static const double radiusControl = 10;
-  static const double radiusCard = 14;
-  static const double radiusSheet = 20;
+  // V3 borderless radius hierarchy (DESIGN.md Section 11).
+  static const double radiusChip = 12;
+  static const double radiusControl = 16;
+  static const double radiusBento = 18;
+  static const double radiusCard = 24;
+  static const double radiusSheet = 28;
   static const double radiusFull = 999;
 
-  // Minimum mobile tap target sizes from DESIGN.md section 4.2.
+  // Minimum mobile tap targets.
   static const double minTapTarget = 48;
   static const double minCompactTapTarget = 44;
 
@@ -58,6 +66,7 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
   final Color surface;
   final Color surfaceSubtle;
   final Color surfaceElevated;
+  final Color surfaceNested;
   final Color inkPrimary;
   final Color inkSecondary;
   final Color brandPrimary;
@@ -77,6 +86,12 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
   final Color statusEmergencyTint;
   final Color statusOffline;
   final Color statusOfflineTint;
+  final Color statusPriority;
+  final Color statusPriorityTint;
+  final Color dockBackground;
+  final Color dockActiveBackground;
+  final Color dockActiveForeground;
+  final Color dockInactiveForeground;
   final Color photoScrim;
   final TextStyle forensicMono;
 
@@ -84,14 +99,15 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     canvas: AppColors.lightCanvas,
     surface: AppColors.lightSurface,
     surfaceSubtle: AppColors.lightSurfaceSubtle,
-    surfaceElevated: AppColors.lightSurface,
+    surfaceElevated: AppColors.lightSurfaceNested,
+    surfaceNested: AppColors.lightSurfaceNested,
     inkPrimary: AppColors.lightInkPrimary,
     inkSecondary: AppColors.lightInkSecondary,
     brandPrimary: AppColors.lightBrandPrimary,
     onBrandPrimary: AppColors.lightOnBrandPrimary,
     accentOperational: AppColors.lightAccentOperational,
     accentFill: AppColors.lightAccentFill,
-    onAccentFill: AppColors.lightInkPrimary,
+    onAccentFill: AppColors.lightBrandPrimary,
     borderHairline: AppColors.lightBorderHairline,
     borderInteractive: AppColors.lightBorderInteractive,
     statusVerified: AppColors.lightStatusVerified,
@@ -104,6 +120,12 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     statusEmergencyTint: AppColors.lightStatusEmergencyTint,
     statusOffline: AppColors.lightInkSecondary,
     statusOfflineTint: AppColors.lightSurfaceSubtle,
+    statusPriority: AppColors.lightStatusPriority,
+    statusPriorityTint: AppColors.lightStatusPriorityTint,
+    dockBackground: AppColors.lightDockBackground,
+    dockActiveBackground: AppColors.dockActiveBg,
+    dockActiveForeground: AppColors.dockActiveFg,
+    dockInactiveForeground: AppColors.lightDockInactive,
     photoScrim: AppColors.photoScrim,
     forensicMono: TextStyle(
       fontFamily: monoFontFamily,
@@ -120,13 +142,14 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     surface: AppColors.darkSurface,
     surfaceSubtle: AppColors.darkSurfaceElevated,
     surfaceElevated: AppColors.darkSurfaceElevated,
+    surfaceNested: AppColors.darkSurfaceElevated,
     inkPrimary: AppColors.darkInkPrimary,
     inkSecondary: AppColors.darkInkSecondary,
     brandPrimary: AppColors.darkBrandPrimary,
     onBrandPrimary: AppColors.darkOnBrandPrimary,
     accentOperational: AppColors.darkAccentOperational,
     accentFill: AppColors.darkAccentFill,
-    onAccentFill: AppColors.darkOnBrandPrimary,
+    onAccentFill: AppColors.ambientNightStart,
     borderHairline: AppColors.darkBorderHairline,
     borderInteractive: AppColors.darkBorderInteractive,
     statusVerified: AppColors.darkStatusVerified,
@@ -139,6 +162,12 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     statusEmergencyTint: AppColors.darkStatusEmergencyTint,
     statusOffline: AppColors.darkInkSecondary,
     statusOfflineTint: AppColors.darkSurfaceElevated,
+    statusPriority: AppColors.darkStatusPriority,
+    statusPriorityTint: AppColors.darkStatusPriorityTint,
+    dockBackground: AppColors.darkDockBackground,
+    dockActiveBackground: AppColors.dockActiveBg,
+    dockActiveForeground: AppColors.dockActiveFg,
+    dockInactiveForeground: AppColors.darkDockInactive,
     photoScrim: AppColors.photoScrim,
     forensicMono: TextStyle(
       fontFamily: monoFontFamily,
@@ -156,6 +185,7 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     Color? surface,
     Color? surfaceSubtle,
     Color? surfaceElevated,
+    Color? surfaceNested,
     Color? inkPrimary,
     Color? inkSecondary,
     Color? brandPrimary,
@@ -175,6 +205,12 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     Color? statusEmergencyTint,
     Color? statusOffline,
     Color? statusOfflineTint,
+    Color? statusPriority,
+    Color? statusPriorityTint,
+    Color? dockBackground,
+    Color? dockActiveBackground,
+    Color? dockActiveForeground,
+    Color? dockInactiveForeground,
     Color? photoScrim,
     TextStyle? forensicMono,
   }) {
@@ -183,6 +219,7 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
       surface: surface ?? this.surface,
       surfaceSubtle: surfaceSubtle ?? this.surfaceSubtle,
       surfaceElevated: surfaceElevated ?? this.surfaceElevated,
+      surfaceNested: surfaceNested ?? this.surfaceNested,
       inkPrimary: inkPrimary ?? this.inkPrimary,
       inkSecondary: inkSecondary ?? this.inkSecondary,
       brandPrimary: brandPrimary ?? this.brandPrimary,
@@ -202,6 +239,13 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
       statusEmergencyTint: statusEmergencyTint ?? this.statusEmergencyTint,
       statusOffline: statusOffline ?? this.statusOffline,
       statusOfflineTint: statusOfflineTint ?? this.statusOfflineTint,
+      statusPriority: statusPriority ?? this.statusPriority,
+      statusPriorityTint: statusPriorityTint ?? this.statusPriorityTint,
+      dockBackground: dockBackground ?? this.dockBackground,
+      dockActiveBackground: dockActiveBackground ?? this.dockActiveBackground,
+      dockActiveForeground: dockActiveForeground ?? this.dockActiveForeground,
+      dockInactiveForeground:
+          dockInactiveForeground ?? this.dockInactiveForeground,
       photoScrim: photoScrim ?? this.photoScrim,
       forensicMono: forensicMono ?? this.forensicMono,
     );
@@ -215,48 +259,74 @@ class CivicTokens extends ThemeExtension<CivicTokens> {
     return CivicTokens(
       canvas: Color.lerp(canvas, other.canvas, t) ?? canvas,
       surface: Color.lerp(surface, other.surface, t) ?? surface,
-      surfaceSubtle: Color.lerp(surfaceSubtle, other.surfaceSubtle, t) ?? surfaceSubtle,
+      surfaceSubtle:
+          Color.lerp(surfaceSubtle, other.surfaceSubtle, t) ?? surfaceSubtle,
       surfaceElevated:
-          Color.lerp(surfaceElevated, other.surfaceElevated, t) ?? surfaceElevated,
+          Color.lerp(surfaceElevated, other.surfaceElevated, t) ??
+          surfaceElevated,
+      surfaceNested:
+          Color.lerp(surfaceNested, other.surfaceNested, t) ?? surfaceNested,
       inkPrimary: Color.lerp(inkPrimary, other.inkPrimary, t) ?? inkPrimary,
-      inkSecondary: Color.lerp(inkSecondary, other.inkSecondary, t) ?? inkSecondary,
-      brandPrimary: Color.lerp(brandPrimary, other.brandPrimary, t) ?? brandPrimary,
+      inkSecondary:
+          Color.lerp(inkSecondary, other.inkSecondary, t) ?? inkSecondary,
+      brandPrimary:
+          Color.lerp(brandPrimary, other.brandPrimary, t) ?? brandPrimary,
       onBrandPrimary:
           Color.lerp(onBrandPrimary, other.onBrandPrimary, t) ?? onBrandPrimary,
       accentOperational:
           Color.lerp(accentOperational, other.accentOperational, t) ??
-              accentOperational,
+          accentOperational,
       accentFill: Color.lerp(accentFill, other.accentFill, t) ?? accentFill,
-      onAccentFill: Color.lerp(onAccentFill, other.onAccentFill, t) ?? onAccentFill,
+      onAccentFill:
+          Color.lerp(onAccentFill, other.onAccentFill, t) ?? onAccentFill,
       borderHairline:
           Color.lerp(borderHairline, other.borderHairline, t) ?? borderHairline,
       borderInteractive:
           Color.lerp(borderInteractive, other.borderInteractive, t) ??
-              borderInteractive,
+          borderInteractive,
       statusVerified:
           Color.lerp(statusVerified, other.statusVerified, t) ?? statusVerified,
       statusVerifiedTint:
           Color.lerp(statusVerifiedTint, other.statusVerifiedTint, t) ??
-              statusVerifiedTint,
-      statusFlagged: Color.lerp(statusFlagged, other.statusFlagged, t) ?? statusFlagged,
+          statusVerifiedTint,
+      statusFlagged:
+          Color.lerp(statusFlagged, other.statusFlagged, t) ?? statusFlagged,
       statusFlaggedTint:
           Color.lerp(statusFlaggedTint, other.statusFlaggedTint, t) ??
-              statusFlaggedTint,
+          statusFlaggedTint,
       statusEmergency:
-          Color.lerp(statusEmergency, other.statusEmergency, t) ?? statusEmergency,
+          Color.lerp(statusEmergency, other.statusEmergency, t) ??
+          statusEmergency,
       onStatusEmergency:
           Color.lerp(onStatusEmergency, other.onStatusEmergency, t) ??
-              onStatusEmergency,
+          onStatusEmergency,
       statusEmergencyText:
           Color.lerp(statusEmergencyText, other.statusEmergencyText, t) ??
-              statusEmergencyText,
+          statusEmergencyText,
       statusEmergencyTint:
           Color.lerp(statusEmergencyTint, other.statusEmergencyTint, t) ??
-              statusEmergencyTint,
-      statusOffline: Color.lerp(statusOffline, other.statusOffline, t) ?? statusOffline,
+          statusEmergencyTint,
+      statusOffline:
+          Color.lerp(statusOffline, other.statusOffline, t) ?? statusOffline,
       statusOfflineTint:
           Color.lerp(statusOfflineTint, other.statusOfflineTint, t) ??
-              statusOfflineTint,
+          statusOfflineTint,
+      statusPriority:
+          Color.lerp(statusPriority, other.statusPriority, t) ?? statusPriority,
+      statusPriorityTint:
+          Color.lerp(statusPriorityTint, other.statusPriorityTint, t) ??
+          statusPriorityTint,
+      dockBackground:
+          Color.lerp(dockBackground, other.dockBackground, t) ?? dockBackground,
+      dockActiveBackground:
+          Color.lerp(dockActiveBackground, other.dockActiveBackground, t) ??
+          dockActiveBackground,
+      dockActiveForeground:
+          Color.lerp(dockActiveForeground, other.dockActiveForeground, t) ??
+          dockActiveForeground,
+      dockInactiveForeground:
+          Color.lerp(dockInactiveForeground, other.dockInactiveForeground, t) ??
+          dockInactiveForeground,
       photoScrim: Color.lerp(photoScrim, other.photoScrim, t) ?? photoScrim,
       forensicMono:
           TextStyle.lerp(forensicMono, other.forensicMono, t) ?? forensicMono,

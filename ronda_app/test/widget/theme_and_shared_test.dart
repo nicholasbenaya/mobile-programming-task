@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,31 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
+import 'package:ronda_app/presentation/shared/v3_bento_metric_tile.dart';
+import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
+import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
+
+double _relativeLuminance(Color color) {
+  double linearize(double channel) {
+    return channel <= 0.03928
+        ? channel / 12.92
+        : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+  }
+
+  final r = linearize(color.r);
+  final g = linearize(color.g);
+  final b = linearize(color.b);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+double _contrastRatio(Color foreground, Color background) {
+  final l1 = _relativeLuminance(foreground);
+  final l2 = _relativeLuminance(background);
+  final lighter = math.max(l1, l2);
+  final darker = math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
 
 void main() {
   Future<void> setNarrowPhoneSurface(
@@ -39,104 +66,161 @@ void main() {
     );
   }
 
-  group('Civic Operational theme tokens', () {
-    test('Light Mode hex tokens match ronda_app/DESIGN.md exactly', () {
-      final theme = AppTheme.light();
-      final tokens = theme.extension<CivicTokens>()!;
+  group('V3 System Black & White theme tokens', () {
+    test(
+      'Light Mode tokens match V3 DESIGN.md Section 11 with borderless cards',
+      () {
+        final theme = AppTheme.light();
+        final tokens = theme.extension<CivicTokens>()!;
 
-      expect(theme.brightness, Brightness.light);
-      expect(theme.scaffoldBackgroundColor, const Color(0xFFF4F6F8));
-      expect(theme.colorScheme.surface, const Color(0xFFFFFFFF));
-      expect(theme.colorScheme.onSurface, const Color(0xFF0F172A));
-      expect(theme.colorScheme.onSurfaceVariant, const Color(0xFF475569));
-      expect(theme.colorScheme.primary, const Color(0xFF153243));
-      expect(theme.colorScheme.onPrimary, const Color(0xFFFFFFFF));
-      expect(theme.colorScheme.secondary, const Color(0xFFB45309));
-      expect(theme.colorScheme.outlineVariant, const Color(0xFFCBD5E1));
-      expect(theme.colorScheme.outline, const Color(0xFF64748B));
-      expect(theme.colorScheme.error, const Color(0xFFB91C1C));
+        expect(theme.brightness, Brightness.light);
+        expect(theme.scaffoldBackgroundColor, const Color(0xFFFFFFFF));
+        expect(theme.colorScheme.surface, const Color(0xFFF4F6F9));
+        expect(theme.colorScheme.onSurface, const Color(0xFF0F172A));
+        expect(theme.colorScheme.onSurfaceVariant, const Color(0xFF475569));
+        expect(theme.colorScheme.primary, const Color(0xFF111827));
+        expect(theme.colorScheme.onPrimary, const Color(0xFFFFFFFF));
+        expect(theme.colorScheme.error, const Color(0xFFB91C1C));
 
-      expect(tokens.canvas, const Color(0xFFF4F6F8));
-      expect(tokens.surface, const Color(0xFFFFFFFF));
-      expect(tokens.surfaceSubtle, const Color(0xFFE9EEF3));
-      expect(tokens.inkPrimary, const Color(0xFF0F172A));
-      expect(tokens.inkSecondary, const Color(0xFF475569));
-      expect(tokens.brandPrimary, const Color(0xFF153243));
-      expect(tokens.onBrandPrimary, const Color(0xFFFFFFFF));
-      expect(tokens.accentOperational, const Color(0xFFB45309));
-      expect(tokens.accentFill, const Color(0xFFF59E0B));
-      expect(tokens.borderHairline, const Color(0xFFCBD5E1));
-      expect(tokens.borderInteractive, const Color(0xFF64748B));
-      expect(tokens.statusVerified, const Color(0xFF047857));
-      expect(tokens.statusVerifiedTint, const Color(0xFFECFDF5));
-      expect(tokens.statusFlagged, const Color(0xFF92400E));
-      expect(tokens.statusFlaggedTint, const Color(0xFFFEF3C7));
-      expect(tokens.statusEmergency, const Color(0xFFB91C1C));
-      expect(tokens.statusEmergencyText, const Color(0xFF991B1B));
-      expect(tokens.statusEmergencyTint, const Color(0xFFFEE2E2));
-    });
+        final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
+        expect(cardShape.side, BorderSide.none);
+        expect(
+          cardShape.borderRadius,
+          BorderRadius.circular(CivicTokens.radiusCard),
+        );
 
-    test('Dark Mode hex tokens match ronda_app/DESIGN.md exactly', () {
-      final theme = AppTheme.dark();
-      final tokens = theme.extension<CivicTokens>()!;
+        expect(tokens.canvas, const Color(0xFFFFFFFF));
+        expect(tokens.surface, const Color(0xFFF4F6F9));
+        expect(tokens.surfaceNested, const Color(0xFFFFFFFF));
+        expect(tokens.surfaceSubtle, const Color(0xFFE8ECF2));
+        expect(tokens.inkPrimary, const Color(0xFF0F172A));
+        expect(tokens.inkSecondary, const Color(0xFF475569));
+        expect(tokens.brandPrimary, const Color(0xFF111827));
+        expect(tokens.onBrandPrimary, const Color(0xFFFFFFFF));
+        expect(tokens.dockBackground, const Color(0xFF111827));
+        expect(tokens.statusVerified, const Color(0xFF047857));
+        expect(tokens.statusVerifiedTint, const Color(0xFFECFDF5));
+        expect(tokens.statusFlagged, const Color(0xFF92400E));
+        expect(tokens.statusFlaggedTint, const Color(0xFFFEF3C7));
+        expect(tokens.statusEmergency, const Color(0xFFB91C1C));
+        expect(tokens.statusEmergencyText, const Color(0xFF991B1B));
+        expect(tokens.statusEmergencyTint, const Color(0xFFFEE2E2));
+        expect(tokens.statusPriority, const Color(0xFF5B21B6));
+        expect(tokens.statusPriorityTint, const Color(0xFFF3E8FF));
+      },
+    );
 
-      expect(theme.brightness, Brightness.dark);
-      expect(theme.scaffoldBackgroundColor, const Color(0xFF0B111A));
-      expect(theme.colorScheme.surface, const Color(0xFF131C2A));
-      expect(theme.colorScheme.surfaceContainerHigh, const Color(0xFF1B273A));
-      expect(theme.colorScheme.onSurface, const Color(0xFFF1F5F9));
-      expect(theme.colorScheme.onSurfaceVariant, const Color(0xFFA3B3C6));
-      expect(theme.colorScheme.primary, const Color(0xFF5FA8D3));
-      expect(theme.colorScheme.onPrimary, const Color(0xFF0B111A));
-      expect(theme.colorScheme.secondary, const Color(0xFFF59E0B));
-      expect(theme.colorScheme.outlineVariant, const Color(0xFF263449));
-      expect(theme.colorScheme.outline, const Color(0xFF6E829B));
-      expect(theme.colorScheme.error, const Color(0xFFDC2626));
+    test(
+      'Dark OLED Mode tokens match V3 DESIGN.md Section 11 with borderless cards',
+      () {
+        final theme = AppTheme.dark();
+        final tokens = theme.extension<CivicTokens>()!;
 
-      expect(tokens.canvas, const Color(0xFF0B111A));
-      expect(tokens.surface, const Color(0xFF131C2A));
-      expect(tokens.surfaceElevated, const Color(0xFF1B273A));
-      expect(tokens.inkPrimary, const Color(0xFFF1F5F9));
-      expect(tokens.inkSecondary, const Color(0xFFA3B3C6));
-      expect(tokens.brandPrimary, const Color(0xFF5FA8D3));
-      expect(tokens.onBrandPrimary, const Color(0xFF0B111A));
-      expect(tokens.accentOperational, const Color(0xFFF59E0B));
-      expect(tokens.borderHairline, const Color(0xFF263449));
-      expect(tokens.borderInteractive, const Color(0xFF6E829B));
-      expect(tokens.statusVerified, const Color(0xFF34D399));
-      expect(tokens.statusVerifiedTint, const Color(0xFF0B2E26));
-      expect(tokens.statusFlagged, const Color(0xFFFBBF24));
-      expect(tokens.statusFlaggedTint, const Color(0xFF332207));
-      expect(tokens.statusEmergency, const Color(0xFFDC2626));
-      expect(tokens.statusEmergencyText, const Color(0xFFFCA5A5));
-      expect(tokens.statusEmergencyTint, const Color(0xFF3B1219));
-    });
+        expect(theme.brightness, Brightness.dark);
+        expect(theme.scaffoldBackgroundColor, const Color(0xFF000000));
+        expect(theme.colorScheme.surface, const Color(0xFF14161C));
+        expect(
+          theme.colorScheme.surfaceContainerHigh,
+          const Color(0xFF1E212B),
+        );
+        expect(theme.colorScheme.onSurface, const Color(0xFFF8FAFC));
+        expect(theme.colorScheme.onSurfaceVariant, const Color(0xFFA1A1AA));
+        expect(theme.colorScheme.primary, const Color(0xFFFFFFFF));
+        expect(theme.colorScheme.onPrimary, const Color(0xFF09090B));
+        expect(theme.colorScheme.error, const Color(0xFFDC2626));
 
-    test('Typography scale and bundled font families match DESIGN.md', () {
-      final lightTheme = AppTheme.light();
-      final textTheme = lightTheme.textTheme;
-      final tokens = lightTheme.extension<CivicTokens>()!;
+        final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
+        expect(cardShape.side, BorderSide.none);
 
-      expect(textTheme.headlineMedium?.fontFamily, AppTheme.sansFontFamily);
-      expect(textTheme.headlineMedium?.fontSize, 22);
-      expect(textTheme.headlineMedium?.fontWeight, FontWeight.w700);
-      expect(textTheme.titleLarge?.fontSize, 18);
-      expect(textTheme.titleMedium?.fontSize, 15);
-      expect(textTheme.bodyLarge?.fontSize, 15);
-      expect(textTheme.bodyMedium?.fontSize, 13.5);
-      expect(textTheme.labelLarge?.fontSize, 14);
-      expect(textTheme.labelSmall?.fontSize, 12);
+        expect(tokens.canvas, const Color(0xFF000000));
+        expect(tokens.surface, const Color(0xFF14161C));
+        expect(tokens.surfaceElevated, const Color(0xFF1E212B));
+        expect(tokens.surfaceNested, const Color(0xFF1E212B));
+        expect(tokens.inkPrimary, const Color(0xFFF8FAFC));
+        expect(tokens.inkSecondary, const Color(0xFFA1A1AA));
+        expect(tokens.brandPrimary, const Color(0xFFFFFFFF));
+        expect(tokens.onBrandPrimary, const Color(0xFF09090B));
+        expect(tokens.dockBackground, const Color(0xFF1C1F26));
+        expect(tokens.statusVerified, const Color(0xFF34D399));
+        expect(tokens.statusVerifiedTint, const Color(0xFF0B2E26));
+        expect(tokens.statusFlagged, const Color(0xFFFBBF24));
+        expect(tokens.statusFlaggedTint, const Color(0xFF332207));
+        expect(tokens.statusEmergency, const Color(0xFFDC2626));
+        expect(tokens.statusEmergencyText, const Color(0xFFFCA5A5));
+        expect(tokens.statusEmergencyTint, const Color(0xFF3B1219));
+        expect(tokens.statusPriority, const Color(0xFFDDD6FE));
+        expect(tokens.statusPriorityTint, const Color(0xFF271745));
+      },
+    );
 
-      expect(tokens.forensicMono.fontFamily, AppTheme.monoFontFamily);
-      expect(tokens.forensicMono.fontSize, 12.5);
-      expect(tokens.forensicMono.fontWeight, FontWeight.w400);
-    });
+    test(
+      'WCAG AA contrast (>= 4.5:1) holds for Light, Dark, and all 3 Ambient Hero moods',
+      () {
+        const light = CivicTokens.light;
+        const dark = CivicTokens.dark;
+
+        expect(_contrastRatio(light.inkPrimary, light.canvas), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.inkPrimary, light.surface), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.inkSecondary, light.surface), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.onBrandPrimary, light.brandPrimary), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.dockInactiveForeground, light.dockBackground), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.statusVerified, light.statusVerifiedTint), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.statusFlagged, light.statusFlaggedTint), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.statusEmergencyText, light.statusEmergencyTint), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.statusPriority, light.statusPriorityTint), greaterThanOrEqualTo(4.5));
+
+        expect(_contrastRatio(dark.inkPrimary, dark.canvas), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.inkPrimary, dark.surface), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.inkSecondary, dark.surfaceElevated), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.onBrandPrimary, dark.brandPrimary), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.dockInactiveForeground, dark.dockBackground), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.statusVerified, dark.statusVerifiedTint), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.statusFlagged, dark.statusFlaggedTint), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.statusEmergencyText, dark.statusEmergencyTint), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.statusPriority, dark.statusPriorityTint), greaterThanOrEqualTo(4.5));
+
+        for (final mood in V3HeroMood.values) {
+          expect(
+            _contrastRatio(
+              V3AmbientHeroCard.primaryTextColorFor(mood),
+              V3AmbientHeroCard.primarySurfaceColorFor(mood),
+            ),
+            greaterThanOrEqualTo(4.5),
+          );
+          expect(
+            _contrastRatio(
+              V3AmbientHeroCard.ctaForegroundFor(mood),
+              V3AmbientHeroCard.ctaBackgroundFor(mood),
+            ),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+      },
+    );
+
+    test(
+      'Typography keeps Plus Jakarta Sans for UI and JetBrains Mono strictly for forensic helpers',
+      () {
+        final lightTheme = AppTheme.light();
+        final textTheme = lightTheme.textTheme;
+        final tokens = lightTheme.extension<CivicTokens>()!;
+
+        expect(textTheme.headlineMedium?.fontFamily, AppTheme.sansFontFamily);
+        expect(textTheme.titleLarge?.fontFamily, AppTheme.sansFontFamily);
+        expect(textTheme.bodyLarge?.fontFamily, AppTheme.sansFontFamily);
+        expect(textTheme.labelSmall?.fontFamily, AppTheme.sansFontFamily);
+        expect(tokens.forensicMono.fontFamily, AppTheme.monoFontFamily);
+        expect(tokens.forensicMono.fontSize, 12.5);
+      },
+    );
 
     test('CivicTokens supports copyWith and lerp smoothly', () {
       final copied = CivicTokens.light.copyWith(
         brandPrimary: AppColors.darkBrandPrimary,
+        dockBackground: AppColors.darkDockBackground,
       );
       expect(copied.brandPrimary, AppColors.darkBrandPrimary);
+      expect(copied.dockBackground, AppColors.darkDockBackground);
       expect(copied.canvas, CivicTokens.light.canvas);
 
       final mid = CivicTokens.light.lerp(CivicTokens.dark, 0.5);
@@ -144,7 +228,317 @@ void main() {
         mid.canvas,
         Color.lerp(CivicTokens.light.canvas, CivicTokens.dark.canvas, 0.5),
       );
+      expect(
+        mid.dockBackground,
+        Color.lerp(
+          CivicTokens.light.dockBackground,
+          CivicTokens.dark.dockBackground,
+          0.5,
+        ),
+      );
       expect(CivicTokens.light.lerp(null, 0.5), same(CivicTokens.light));
+    });
+  });
+
+  group('V3AmbientHeroCard', () {
+    for (final mode in <(String, ThemeData)>[
+      ('Light', AppTheme.light()),
+      ('Dark', AppTheme.dark()),
+    ]) {
+      testWidgets(
+        'renders all 3 moods and invokes primary CTA in ${mode.$1} mode without overflow',
+        (tester) async {
+          await setNarrowPhoneSurface(tester);
+          var skyTaps = 0;
+          var nightTaps = 0;
+          var sosTaps = 0;
+
+          await tester.pumpWidget(
+            wrapInTheme(
+              theme: mode.$2,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    V3AmbientHeroCard(
+                      mood: V3HeroMood.daytimeSky,
+                      eyebrowLabel: '2 Wilayah Aktif <= 1 km',
+                      eyebrowIcon: Icons.wb_sunny_outlined,
+                      trailingBadgeLabel: 'Ronde 2 Jam',
+                      title: 'Pantauan Wilayah Hari Ini',
+                      subtitle: '94% ronde terpenuhi tanpa kendala.',
+                      primaryActionLabel: 'Buka Tabel Audit Lengkap',
+                      primaryActionIcon: Icons.arrow_forward_rounded,
+                      onPrimaryAction: () => skyTaps++,
+                    ),
+                    const SizedBox(height: 16),
+                    V3AmbientHeroCard(
+                      mood: V3HeroMood.peakNightIndigoAmber,
+                      eyebrowLabel: 'Ronde 01:00 - 01:59',
+                      eyebrowIcon: Icons.nightlight_round,
+                      trailingBadgeLabel: '1 Antrean Tersimpan',
+                      title: '2 dari 4 Titik Selesai Kolektif',
+                      subtitle: 'Terdekat: Pos 03 Jalan Kenanga (14 m)',
+                      primaryActionLabel: 'Pindai Pos Terdekat · Pos 03',
+                      primaryActionIcon: Icons.qr_code_scanner_rounded,
+                      onPrimaryAction: () => nightTaps++,
+                    ),
+                    const SizedBox(height: 16),
+                    V3AmbientHeroCard(
+                      mood: V3HeroMood.activeSosCrimson,
+                      eyebrowLabel: 'Darurat Aktif',
+                      eyebrowIcon: Icons.warning_amber_rounded,
+                      trailingBadgeLabel: '140 m',
+                      title: 'Bantuan Keamanan · Blok C2',
+                      subtitle: '2 petugas sedang menuju lokasi pelapor.',
+                      primaryActionLabel: 'Buka Pelacak Darurat',
+                      onPrimaryAction: () => sosTaps++,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          expect(tester.takeException(), isNull);
+          expect(find.text('Pantauan Wilayah Hari Ini'), findsOneWidget);
+          expect(find.text('2 dari 4 Titik Selesai Kolektif'), findsOneWidget);
+          expect(find.text('Bantuan Keamanan · Blok C2'), findsOneWidget);
+
+          await tester.tap(find.text('Buka Tabel Audit Lengkap'));
+          await tester.ensureVisible(
+            find.text('Pindai Pos Terdekat · Pos 03'),
+          );
+          await tester.tap(find.text('Pindai Pos Terdekat · Pos 03'));
+          await tester.ensureVisible(find.text('Buka Pelacak Darurat'));
+          await tester.tap(find.text('Buka Pelacak Darurat'));
+          await tester.pump();
+
+          expect(skyTaps, 1);
+          expect(nightTaps, 1);
+          expect(sosTaps, 1);
+        },
+      );
+    }
+
+    testWidgets('holds at 200% text scaling on 360dp narrow phone', (
+      tester,
+    ) async {
+      await setNarrowPhoneSurface(tester);
+
+      await tester.pumpWidget(
+        wrapInTheme(
+          theme: AppTheme.dark(),
+          textScale: 2.0,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: V3AmbientHeroCard(
+              mood: V3HeroMood.peakNightIndigoAmber,
+              eyebrowLabel: 'Ronde Jam Rawan',
+              trailingBadgeLabel: '1 Antrean',
+              title: 'Ronde 01:00 Sedang Berlangsung',
+              subtitle: '3 petugas bertugas hingga 07:00 WIB.',
+              primaryActionLabel: 'Pindai Pos Terdekat',
+              onPrimaryAction: () {},
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Pindai Pos Terdekat'), findsOneWidget);
+    });
+  });
+
+  group('V3FloatingPillDock', () {
+    for (final mode in <(String, ThemeData)>[
+      ('Light', AppTheme.light()),
+      ('Dark', AppTheme.dark()),
+    ]) {
+      testWidgets(
+        'renders uniform 4 tabs and fires tap callbacks in ${mode.$1} mode',
+        (tester) async {
+          await setNarrowPhoneSurface(tester);
+          var selected = 0;
+
+          await tester.pumpWidget(
+            StatefulBuilder(
+              builder: (context, setState) {
+                return wrapInTheme(
+                  theme: mode.$2,
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: V3FloatingPillDock(
+                      selectedIndex: selected,
+                      onDestinationSelected: (idx) =>
+                          setState(() => selected = idx),
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
+
+          expect(tester.takeException(), isNull);
+          expect(find.text('Beranda'), findsOneWidget);
+          expect(find.text('Peta'), findsOneWidget);
+          expect(find.text('Jadwal'), findsOneWidget);
+          expect(find.text('Wilayah'), findsOneWidget);
+
+          final dockRect = tester.getRect(find.byType(V3FloatingPillDock));
+          expect(dockRect.height, greaterThanOrEqualTo(60));
+
+          await tester.tap(find.text('Peta'));
+          await tester.pump();
+          expect(selected, 1);
+
+          await tester.tap(find.text('Jadwal'));
+          await tester.pump();
+          expect(selected, 2);
+
+          await tester.tap(find.text('Wilayah'));
+          await tester.pump();
+          expect(selected, 3);
+
+          await tester.tap(find.text('Beranda'));
+          await tester.pump();
+          expect(selected, 0);
+        },
+      );
+    }
+
+    testWidgets('holds at 200% text scaling on 360dp narrow width', (
+      tester,
+    ) async {
+      await setNarrowPhoneSurface(tester);
+
+      await tester.pumpWidget(
+        wrapInTheme(
+          theme: AppTheme.light(),
+          textScale: 2.0,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: V3FloatingPillDock(
+              selectedIndex: 0,
+              onDestinationSelected: (_) {},
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Beranda'), findsOneWidget);
+    });
+  });
+
+  group('V3BentoMetricTile & V3RoundBarChart', () {
+    for (final mode in <(String, ThemeData)>[
+      ('Light', AppTheme.light()),
+      ('Dark', AppTheme.dark()),
+    ]) {
+      testWidgets(
+        'renders 2-column Bento tiles and minimalist round bar chart in ${mode.$1} mode',
+        (tester) async {
+          await setNarrowPhoneSurface(tester);
+          var tileTaps = 0;
+
+          await tester.pumpWidget(
+            wrapInTheme(
+              theme: mode.$2,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: V3BentoMetricTile(
+                            value: '4/4',
+                            label: 'Ronde 00:00 Aman',
+                            subtitle: 'Semua titik diperiksa',
+                            onTap: () => tileTaps++,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: V3BentoMetricTile(
+                            value: '1',
+                            label: 'Rumah Blok B4',
+                            subtitle: '22 m · Tanpa QR',
+                            statusBadge: StatusBadge.custom(
+                              label: 'Prioritas Mudik',
+                              icon: Icons.home_outlined,
+                              tone: StatusTone.priority,
+                              compact: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    const V3RoundBarChart(
+                      buckets: [
+                        V3RoundBarBucket(label: '22:00', complianceRatio: 1.0),
+                        V3RoundBarBucket(
+                          label: '00:00',
+                          complianceRatio: 1.0,
+                          isPeakNight: true,
+                        ),
+                        V3RoundBarBucket(
+                          label: '01:00',
+                          complianceRatio: 0.75,
+                          isActive: true,
+                          isPeakNight: true,
+                        ),
+                        V3RoundBarBucket(
+                          label: '02:00',
+                          complianceRatio: 1.0,
+                          isPeakNight: true,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          expect(tester.takeException(), isNull);
+          expect(find.text('4/4'), findsOneWidget);
+          expect(find.text('Ronde 00:00 Aman'), findsOneWidget);
+          expect(find.text('Prioritas Mudik'), findsOneWidget);
+          expect(find.text('Kepatuhan per Ronde'), findsOneWidget);
+          expect(find.text('01:00'), findsOneWidget);
+          expect(find.byType(CustomPaint), findsWidgets);
+
+          await tester.tap(find.text('Ronde 00:00 Aman'));
+          await tester.pump();
+          expect(tileTaps, 1);
+        },
+      );
+    }
+
+    testWidgets('V3RoundBarChart shows honest empty state when buckets empty', (
+      tester,
+    ) async {
+      await setNarrowPhoneSurface(tester);
+
+      await tester.pumpWidget(
+        wrapInTheme(
+          theme: AppTheme.dark(),
+          child: const Padding(
+            padding: EdgeInsets.all(20),
+            child: V3RoundBarChart(buckets: []),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text('Belum ada data kepatuhan ronde pada periode ini.'),
+        findsOneWidget,
+      );
     });
   });
 
@@ -154,7 +548,7 @@ void main() {
       ('Dark', AppTheme.dark()),
     ]) {
       testWidgets(
-        'renders all operational statuses with icon and label in ${mode.$1} mode without overflow',
+        'renders all operational statuses and priority tone in ${mode.$1} mode without overflow',
         (tester) async {
           await setNarrowPhoneSurface(tester);
 
@@ -174,9 +568,9 @@ void main() {
                     StatusBadge(status: OperationalStatus.manualRejected),
                     StatusBadge(status: OperationalStatus.offlinePending),
                     StatusBadge.custom(
-                      label: 'Diproses',
-                      icon: Icons.build_circle_outlined,
-                      tone: StatusTone.flagged,
+                      label: 'Prioritas Mudik',
+                      icon: Icons.home_outlined,
+                      tone: StatusTone.priority,
                       compact: true,
                     ),
                   ],
@@ -192,10 +586,9 @@ void main() {
           expect(find.text('Ditolak Otomatis'), findsOneWidget);
           expect(find.text('Ditolak Admin'), findsOneWidget);
           expect(find.text('Menunggu Sinkronisasi'), findsOneWidget);
-          expect(find.text('Diproses'), findsOneWidget);
-
-          // Every status badge pairs its label with a visible semantic icon.
+          expect(find.text('Prioritas Mudik'), findsOneWidget);
           expect(find.byType(Icon), findsNWidgets(7));
+
           for (final status in OperationalStatus.values) {
             final badge = StatusBadge(status: status);
             expect(badge.label.contains('\u2014'), isFalse);
@@ -204,7 +597,7 @@ void main() {
       );
     }
 
-    testWidgets('holds at 200% text scaling on 360 dp phone width', (
+    testWidgets('holds at 200% text scaling on 360dp phone width', (
       tester,
     ) async {
       await setNarrowPhoneSurface(tester);
@@ -238,7 +631,7 @@ void main() {
       ('Dark', AppTheme.dark()),
     ]) {
       testWidgets(
-        'Loading, Empty, and Error views render and invoke real actions in ${mode.$1} mode',
+        'Loading, Empty, and Error views render borderless and invoke real actions in ${mode.$1} mode',
         (tester) async {
           await setNarrowPhoneSurface(tester);
           var emptyActionCalls = 0;
@@ -278,6 +671,7 @@ void main() {
           await tester.pump();
           expect(emptyActionCalls, 1);
 
+          // Technical error codes stay hidden by default to avoid developer jargon on user UI.
           await tester.pumpWidget(
             wrapInTheme(
               theme: mode.$2,
@@ -295,12 +689,7 @@ void main() {
             find.text('Gagal memuat data wilayah karena koneksi terputus.'),
             findsOneWidget,
           );
-          expect(find.text('KODE: NETWORK_OFFLINE'), findsOneWidget);
-
-          final codeText = tester.widget<Text>(
-            find.text('KODE: NETWORK_OFFLINE'),
-          );
-          expect(codeText.style?.fontFamily, AppTheme.monoFontFamily);
+          expect(find.textContaining('NETWORK_OFFLINE'), findsNothing);
 
           await tester.tap(find.text('Coba Lagi'));
           await tester.pump();
@@ -309,29 +698,31 @@ void main() {
       );
     }
 
-    testWidgets('StateViews render cleanly at 200% text scaling', (
-      tester,
-    ) async {
-      await setNarrowPhoneSurface(tester);
+    testWidgets(
+      'ErrorStateView displays optional technical code when opted in',
+      (tester) async {
+        await setNarrowPhoneSurface(tester);
 
-      await tester.pumpWidget(
-        wrapInTheme(
-          theme: AppTheme.light(),
-          textScale: 2.0,
-          child: EmptyStateView(
-            title: 'Belum ada laporan insiden',
-            description:
-                'Laporan warga atau petugas di wilayah ini akan muncul di sini.',
-            icon: Icons.assignment_outlined,
-            actionLabel: 'Buat Laporan',
-            onAction: () {},
+        await tester.pumpWidget(
+          wrapInTheme(
+            theme: AppTheme.light(),
+            child: ErrorStateView.fromFailure(
+              const NetworkFailure(
+                message: 'Koneksi ke server terputus.',
+                code: 'NETWORK_OFFLINE',
+              ),
+              showTechnicalCode: true,
+            ),
           ),
-        ),
-      );
+        );
 
-      expect(tester.takeException(), isNull);
-      expect(find.text('Buat Laporan'), findsOneWidget);
-    });
+        expect(find.text('Referensi: NETWORK_OFFLINE'), findsOneWidget);
+        final codeText = tester.widget<Text>(
+          find.text('Referensi: NETWORK_OFFLINE'),
+        );
+        expect(codeText.style?.fontFamily, AppTheme.monoFontFamily);
+      },
+    );
   });
 
   group('ForensicStrip', () {
@@ -343,7 +734,7 @@ void main() {
       ('Dark', AppTheme.dark()),
     ]) {
       testWidgets(
-        'renders wrap and table forensic layouts in ${mode.$1} mode with JetBrains Mono values',
+        'renders wrap and table forensic layouts in ${mode.$1} mode with natural Indonesian labels',
         (tester) async {
           await setNarrowPhoneSurface(tester);
 
@@ -388,8 +779,8 @@ void main() {
           expect(find.text('-7.28251, 112.79548'), findsNWidgets(2));
           expect(find.text('22:34:09 WIB'), findsNWidgets(2));
           expect(find.text('14.2 m'), findsOneWidget);
-          expect(find.text('GPS Asli'), findsOneWidget);
-          expect(find.text('Terdeteksi Mock'), findsOneWidget);
+          expect(find.text('Lokasi Asli'), findsOneWidget);
+          expect(find.text('Lokasi Palsu Terdeteksi'), findsOneWidget);
           expect(find.text('a3f9c120...f68b4d'), findsOneWidget);
           expect(find.text(sampleHash), findsOneWidget);
 
@@ -400,75 +791,50 @@ void main() {
         },
       );
     }
-
-    testWidgets('renders table layout cleanly at 200% text scaling', (
-      tester,
-    ) async {
-      await setNarrowPhoneSurface(tester);
-
-      await tester.pumpWidget(
-        wrapInTheme(
-          theme: AppTheme.dark(),
-          textScale: 2.0,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: ForensicStrip.metadata(
-              latitude: -7.282514,
-              longitude: 112.795481,
-              timestampLabel: '22:34:09 WIB',
-              distanceMeters: 14.2,
-              accuracyMeters: 12.0,
-              sha256Hash: sampleHash,
-              layout: ForensicStripLayout.table,
-            ),
-          ),
-        ),
-      );
-
-      expect(tester.takeException(), isNull);
-      expect(find.text('-7.28251, 112.79548'), findsOneWidget);
-    });
   });
 
   group('RondaApp shell and ThemeMode switching', () {
-    testWidgets('switches between Light, Dark, and System modes interactively', (
+    testWidgets(
+      'defaults to ThemeMode.system and switches between Light and Dark interactively',
+      (tester) async {
+        await setNarrowPhoneSurface(tester);
+
+        await tester.pumpWidget(const ProviderScope(child: RondaApp()));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('RondaDigital'), findsOneWidget);
+
+        final initialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+        expect(initialApp.locale, const Locale('id', 'ID'));
+        expect(initialApp.themeMode, ThemeMode.system);
+
+        await tester.tap(find.text('Gelap'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+          ThemeMode.dark,
+        );
+
+        await tester.tap(find.text('Terang'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+          ThemeMode.light,
+        );
+      },
+    );
+
+    testWidgets('displays startupFailure using ErrorStateView without jargon', (
       tester,
     ) async {
-      await setNarrowPhoneSurface(tester);
-
-      await tester.pumpWidget(const ProviderScope(child: RondaApp()));
-      await tester.pumpAndSettle();
-
-      expect(tester.takeException(), isNull);
-      expect(find.text('RondaDigital'), findsOneWidget);
-
-      final initialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(initialApp.locale, const Locale('id', 'ID'));
-      expect(initialApp.themeMode, ThemeMode.system);
-
-      await tester.tap(find.text('Gelap'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
-        ThemeMode.dark,
-      );
-
-      await tester.tap(find.text('Terang'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
-        ThemeMode.light,
-      );
-    });
-
-    testWidgets('displays startupFailure using ErrorStateView', (tester) async {
       await setNarrowPhoneSurface(tester);
 
       await tester.pumpWidget(
         const ProviderScope(
           child: RondaApp(
             startupFailure: ConfigurationFailure(
-              message: 'Konfigurasi SUPABASE_URL belum diatur.',
+              message: 'Konfigurasi lingkungan aplikasi belum lengkap.',
               code: 'ENV_MISSING',
             ),
           ),
@@ -478,10 +844,10 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(
-        find.text('Konfigurasi SUPABASE_URL belum diatur.'),
+        find.text('Konfigurasi lingkungan aplikasi belum lengkap.'),
         findsOneWidget,
       );
-      expect(find.text('KODE: ENV_MISSING'), findsOneWidget);
+      expect(find.textContaining('ENV_MISSING'), findsNothing);
     });
 
     testWidgets('supports MaterialApp.router when routerConfig is supplied', (

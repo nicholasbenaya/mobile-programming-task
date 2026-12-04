@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:ronda_app/core/theme/app_colors.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 
-/// Builds Material 3 Light and Dark themes for the RondaDigital Civic Operational system.
+/// Builds V3 System Black & White Material 3 Light and Dark themes for RondaDigital.
 abstract final class AppTheme {
   static const String sansFontFamily = 'Plus Jakarta Sans';
   static const String monoFontFamily = CivicTokens.monoFontFamily;
@@ -15,7 +15,7 @@ abstract final class AppTheme {
           primary: AppColors.lightBrandPrimary,
           onPrimary: AppColors.lightOnBrandPrimary,
           primaryContainer: AppColors.lightSurfaceSubtle,
-          onPrimaryContainer: AppColors.lightBrandPrimary,
+          onPrimaryContainer: AppColors.lightInkPrimary,
           secondary: AppColors.lightAccentOperational,
           onSecondary: AppColors.lightOnBrandPrimary,
           secondaryContainer: AppColors.lightStatusFlaggedTint,
@@ -33,14 +33,14 @@ abstract final class AppTheme {
           onSurfaceVariant: AppColors.lightInkSecondary,
           outline: AppColors.lightBorderInteractive,
           outlineVariant: AppColors.lightBorderHairline,
-          shadow: Color(0x140F172A),
+          shadow: Color(0x180F172A),
           scrim: AppColors.photoScrim,
           inverseSurface: AppColors.darkSurface,
           onInverseSurface: AppColors.darkInkPrimary,
           inversePrimary: AppColors.darkBrandPrimary,
-          surfaceContainerLowest: AppColors.lightSurface,
-          surfaceContainerLow: AppColors.lightCanvas,
-          surfaceContainer: AppColors.lightSurfaceSubtle,
+          surfaceContainerLowest: AppColors.lightCanvas,
+          surfaceContainerLow: AppColors.lightSurface,
+          surfaceContainer: AppColors.lightSurface,
           surfaceContainerHigh: AppColors.lightSurfaceSubtle,
           surfaceContainerHighest: AppColors.lightSurfaceSubtle,
         ),
@@ -72,9 +72,9 @@ abstract final class AppTheme {
           onSurfaceVariant: AppColors.darkInkSecondary,
           outline: AppColors.darkBorderInteractive,
           outlineVariant: AppColors.darkBorderHairline,
-          shadow: Color(0x33000000),
+          shadow: Color(0x40000000),
           scrim: AppColors.photoScrim,
-          inverseSurface: AppColors.lightSurface,
+          inverseSurface: AppColors.lightCanvas,
           onInverseSurface: AppColors.lightInkPrimary,
           inversePrimary: AppColors.lightBrandPrimary,
           surfaceContainerLowest: AppColors.darkCanvas,
@@ -91,6 +91,7 @@ abstract final class AppTheme {
     required ColorScheme colorScheme,
   }) {
     final textTheme = _buildTextTheme(tokens);
+    const pillShape = StadiumBorder();
     final controlShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
     );
@@ -109,13 +110,11 @@ abstract final class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        backgroundColor: tokens.surface,
+        backgroundColor: tokens.canvas,
         foregroundColor: tokens.inkPrimary,
         surfaceTintColor: Colors.transparent,
         titleTextStyle: textTheme.titleLarge,
-        shape: Border(
-          bottom: BorderSide(color: tokens.borderHairline, width: 1),
-        ),
+        shape: const Border(),
       ),
       cardTheme: CardThemeData(
         elevation: 0,
@@ -124,7 +123,7 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-          side: BorderSide(color: tokens.borderHairline, width: 1),
+          side: BorderSide.none,
         ),
       ),
       dividerTheme: DividerThemeData(
@@ -138,12 +137,12 @@ abstract final class AppTheme {
             Size(CivicTokens.minTapTarget, CivicTokens.minTapTarget),
           ),
           padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            EdgeInsets.symmetric(horizontal: 20, vertical: 13),
           ),
-          shape: WidgetStatePropertyAll(controlShape),
+          shape: const WidgetStatePropertyAll(pillShape),
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.disabled)) {
-              return tokens.borderHairline;
+              return tokens.surfaceSubtle;
             }
             return tokens.brandPrimary;
           }),
@@ -169,8 +168,8 @@ abstract final class AppTheme {
             CivicTokens.minTapTarget,
             CivicTokens.minTapTarget,
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          shape: controlShape,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+          shape: pillShape,
           backgroundColor: tokens.brandPrimary,
           foregroundColor: tokens.onBrandPrimary,
           textStyle: textTheme.labelLarge,
@@ -182,15 +181,16 @@ abstract final class AppTheme {
             Size(CivicTokens.minTapTarget, CivicTokens.minTapTarget),
           ),
           padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           ),
-          shape: WidgetStatePropertyAll(controlShape),
+          shape: const WidgetStatePropertyAll(pillShape),
+          backgroundColor: WidgetStatePropertyAll(tokens.surface),
           foregroundColor: WidgetStatePropertyAll(tokens.inkPrimary),
           side: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.focused)) {
               return focusSide;
             }
-            return BorderSide(color: tokens.borderInteractive, width: 1.25);
+            return BorderSide.none;
           }),
           textStyle: WidgetStatePropertyAll(textTheme.labelLarge),
         ),
@@ -218,9 +218,9 @@ abstract final class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: tokens.surfaceSubtle,
+        fillColor: tokens.surface,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
+          horizontal: 16,
           vertical: 14,
         ),
         labelStyle: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
@@ -230,11 +230,11 @@ abstract final class AppTheme {
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
-          borderSide: BorderSide(color: tokens.borderInteractive, width: 1),
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
-          borderSide: BorderSide(color: tokens.borderInteractive, width: 1),
+          borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
@@ -252,7 +252,7 @@ abstract final class AppTheme {
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: tokens.surfaceElevated,
         surfaceTintColor: Colors.transparent,
-        elevation: 4,
+        elevation: 0,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
             top: Radius.circular(CivicTokens.radiusSheet),
@@ -262,10 +262,10 @@ abstract final class AppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: tokens.surfaceElevated,
         surfaceTintColor: Colors.transparent,
-        elevation: 4,
+        elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-          side: BorderSide(color: tokens.borderHairline, width: 1),
+          side: BorderSide.none,
         ),
         titleTextStyle: textTheme.titleLarge,
         contentTextStyle: textTheme.bodyLarge,
@@ -274,23 +274,21 @@ abstract final class AppTheme {
         height: 72,
         backgroundColor: tokens.surfaceElevated,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: tokens.statusFlaggedTint,
-        indicatorShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
-        ),
+        indicatorColor: tokens.surfaceSubtle,
+        indicatorShape: pillShape,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final isSelected = states.contains(WidgetState.selected);
           return IconThemeData(
             size: 24,
-            color: isSelected ? tokens.statusFlagged : tokens.inkSecondary,
+            color: isSelected ? tokens.inkPrimary : tokens.inkSecondary,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final isSelected = states.contains(WidgetState.selected);
           return textTheme.labelSmall?.copyWith(
             fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-            color: isSelected ? tokens.statusFlagged : tokens.inkSecondary,
+            color: isSelected ? tokens.inkPrimary : tokens.inkSecondary,
           );
         }),
       ),
@@ -299,10 +297,8 @@ abstract final class AppTheme {
           minimumSize: const WidgetStatePropertyAll(
             Size(CivicTokens.minCompactTapTarget, CivicTokens.minTapTarget),
           ),
-          shape: WidgetStatePropertyAll(controlShape),
-          side: WidgetStatePropertyAll(
-            BorderSide(color: tokens.borderInteractive, width: 1),
-          ),
+          shape: const WidgetStatePropertyAll(pillShape),
+          side: const WidgetStatePropertyAll(BorderSide.none),
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.selected)) {
               return tokens.brandPrimary;
@@ -319,12 +315,10 @@ abstract final class AppTheme {
         ),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: tokens.surfaceSubtle,
-        selectedColor: tokens.statusFlaggedTint,
-        side: BorderSide(color: tokens.borderHairline, width: 1),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
-        ),
+        backgroundColor: tokens.surface,
+        selectedColor: tokens.surfaceSubtle,
+        side: BorderSide.none,
+        shape: pillShape,
         labelStyle: textTheme.labelSmall?.copyWith(color: tokens.inkPrimary),
       ),
       snackBarTheme: SnackBarThemeData(

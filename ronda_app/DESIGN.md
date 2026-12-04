@@ -282,3 +282,57 @@ Before marking any UI task `in-review`, Front End must verify:
 3. **Monitor, Grafik Kepatuhan & Tabel Audit Lapis 2 Admin (`A3a`/`B3a` `390x844` + `A3b`/`B3b` `1024x768`):**
    - Switcher periode **On-Demand Demo** vs **Bulanan**, grafik batang tren kepatuhan ronde (2 jam normal vs 1 jam jam rawan `00:00-04:59`), proporsi status verifikasi, **Tabel Audit Lapis 2 Sortable** (`Timestamp & Tgl | Pos | Petugas | Foto | Metadata Forensik | Alasan Flag (default: None) | Aksi: Setujui / Tolak`), serta tombol ekspor **CSV** dan **PDF Ringkas**.
 
+---
+
+## 10. Option B Full 10-Use-Case Figma Screen Suite (Pending User ACC)
+
+> Status: Pengguna memilih arah **Option B (`Warm Civic Modern + Night Watch`)**. Seluruh 28 layar, bottom sheet, modal, tampilan tablet (`1024x768`), dan state wajib R-27 pada 4 halaman baru telah selesai dibangun dan diverifikasi visual di Figma. **Menunggu review dan ACC final pengguna** sebelum slicing Flutter V2 dimulai.
+
+### 10.1 Tautan Langsung Halaman Figma Suite Option B (`fileKey: 3I5qfQoZaQdXxKrcr1hY4i`)
+
+| Halaman | Nama Halaman Figma | Cakupan Use Case | Tautan Langsung |
+| :--- | :--- | :--- | :--- |
+| **Page 3 (Eksisting)** | `02 Option B - Warm Civic Modern + Night Watch` | 5 Layar Unggulan Option B (`B1a`, `B1b`, `B2`, `B3a`, `B3b`) | [Buka Page 3](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=2-3) |
+| **Page 4** | `03 Option B - UC01 & UC02 Auth, Base Warga & Multi-Wilayah` | UC-01, UC-02 (Q1-Q3) | [Buka Page 4](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=14-2) |
+| **Page 5** | `04 Option B - UC03, UC04 & UC09 Patroli Malam, Check-In Forensik, Kelola Pos & Offline Sync` | UC-03, UC-04, UC-09 (Q4-Q6 + `monotonic_ms`) | [Buka Page 5](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=14-3) |
+| **Page 6** | `05 Option B - UC05 & UC06 Jadwal Regu, Tukar Shift, Buku Mutasi & SOS 2 Tingkat` | UC-05, UC-06 (Q2, Q5, Q7, Q8 Opsi C) | [Buka Page 6](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=14-4) |
+| **Page 7** | `06 Option B - UC07, UC08 & UC10 Laporan Anonim, Rumah Kosong, Audit Detail & States` | UC-07, UC-08, UC-10 (Q9-Q11 + R-27 States) | [Buka Page 7](https://www.figma.com/design/3I5qfQoZaQdXxKrcr1hY4i/RondaDigital---UI-Exploration--Option-A-vs-Option-B-?node-id=14-5) |
+
+### 10.2 Peta Layar Lengkap (28 Layar Baru di Pages 4-7)
+
+#### Page 4 (`03 Option B - UC01 & UC02 Auth, Base Warga & Multi-Wilayah`, 8 Layar Daylight `390x844`)
+- **`B4.1a` Login Screen:** Form Email & Kata Sandi, tautan `Lupa Kata Sandi?`, catatan rate limit bawaan Supabase Auth (Q1).
+- **`B4.1b` Lupa Kata Sandi (Reset Email Sheet):** Bottom sheet kirim tautan reset email dan status tunggu kirim ulang (Q1).
+- **`B4.2` Register Screen:** Input Nama Lengkap, Nomor WhatsApp, Email, Kata Sandi, dengan info base role awal `Warga`.
+- **`B4.3` Beranda Warga - Belum Gabung + Banner Pending:** Peta umum wilayah aktif terdekat (`<= 1 km`, tanpa membocorkan titik pos atau rumah kosong), tombol SOS terdekat aktif, banner `Menunggu Persetujuan Admin`, kartu pratinjau `Jadwal Ronda` & `Lapor Gangguan` terkunci, serta CTA `Gabung Wilayah` dan `Buat Wilayah` (Q2).
+- **`B4.4a` Gabung Wilayah Sheet:** Tab `Kode 8 Karakter` / `Pindai QR`, pratinjau wilayah, dan konfirmasi pengajuan gabung.
+- **`B4.4b` Buat Wilayah Baru:** Nama wilayah, tipe, penentuan titik tengah peta & radius geofence tanpa poligon (boleh beririsan), pembuat langsung aktif sebagai Admin.
+- **`B4.5a` Site Switcher & Profil Multi-Wilayah:** Daftar wilayah yang diikuti dengan lencana peran (`ADMIN`/`WARGA`), switch wilayah aktif, pengaturan tema (`Sistem` / `Daylight` / `Night Watch`), dan keluar akun.
+- **`B4.5b` Admin Kelola Anggota & Persetujuan Role:** Toggle `Persetujuan Otomatis (Warga)`, daftar pengajuan `PENDING` dengan penetapan peran (`Warga` / `Petugas` / `Admin`) serta aksi `Tolak` / `Setujui` (Q3).
+
+#### Page 5 (`04 Option B - UC03, UC04 & UC09 Patroli Malam, Check-In Forensik, Kelola Pos & Offline Sync`, 6 Layar `390x844`)
+- **`B5.1` Step 1: Scan QR Pos (`Night Watch`):** Viewfinder pemindai QR fisik, tombol senter (`SENTER ON`), status GPS dalam radius, serta fallback darurat `Laporkan Stiker QR Rusak / Hilang` (tanpa menampilkan gambar QR di HP Petugas).
+- **`B5.2` Step 2: Kamera Langsung Forensik (`Night Watch`):** Pratinjau kamera langsung tanpa galeri, HUD Dual-GPS live, akurasi, jarak ke pos, selisih QR-ke-Foto, dan status `OFFLINE`.
+- **`B5.3` Step 3: Konfirmasi Forensik (`Night Watch`):** Thumbnail foto dengan scrim `captured_at_client`, strip mono Dual-GPS, EXIF, anti-mock, `SHA-256`, pra-cek Lapis 1, dan catatan lapangan opsional.
+- **`B5.4` Antrean Offline & SyncWorker (`Night Watch`, UC-09):** Antrean FIFO SQLite untuk Check-In, Laporan, dan Buku Mutasi; sorotan rekonsiliasi sah `01:59 -> sync 02:01 WIB` via `monotonic_ms` (menghapus `missed` palsu), status backoff (`15d`), gagal permanen, serta tombol `Sinkronkan Sekarang (FIFO)`.
+- **`B5.5a` Admin Kelola Pos Hybrid (`Daylight`, UC-04):** Penentuan titik pos via ketuk peta bebas ATAU `Gunakan GPS Saya Saat Ini`, kode pos, nama, radius, tanpa target jam per pos (Q6).
+- **`B5.5b` Poster QR & Regenerasi Darurat (`Daylight`, UC-04):** Pratinjau poster QR permanen (`QR v1`), tombol ekspor `PNG` / `PDF`, serta zona darurat kebocoran `Cabut & Regenerasi Token QR Baru`.
+
+#### Page 6 (`05 Option B - UC05 & UC06 Jadwal Regu, Tukar Shift, Buku Mutasi & SOS 2 Tingkat`, 5 Layar `390x844`)
+- **`B6.1` Admin Jadwal & Auto-Scheduler (`Daylight`, Q5 & Q7):** Kalender `table_calendar`, aturan ronde kolektif `2j normal / 1j jam rawan 00:00-04:59`, regu multi-petugas per shift (`3 Org/Shift`), anti-bentrok, dan panel `Auto-Scheduler` (`8j x 3`, `Rasio 2:1`).
+- **`B6.2` Petugas Jadwal & Tukar Shift (`Night Watch`):** Jadwal shift aktif, tombol `Ajukan Tukar Shift ke Rekan (>= H-3 jam)`, serta kotak masuk tukar shift peer-to-peer (`PENDING`, `ACCEPTED`, `EXPIRED`).
+- **`B6.3` Buku Mutasi Shift (`Night Watch`, Q5):** Kartu tersemat dari shift sebelumnya dengan tombol `Konfirmasi Terima Shift (Regu Baru)`, form tulis mutasi 15-30 menit terakhir shift, dan indikator simpan SQLite offline.
+- **`B6.4` SOS 2 Tingkat Opsi C (`Daylight`, Q2 & Q8):** Pilihan `1. Darurat Regu` (Keamanan/Medis) vs `2. Darurat Massal` (Kebakaran/Kritis, radius 200 m), pemicu tahan 3 detik, dan kartu fallback `110 / 112` bila di luar wilayah aktif `<= 1 km`.
+- **`B6.5` SOS Detail Tracker Live (`Night Watch`, Q8):** Banner SOS aktif dengan timer SLA, pin peta live + radius 200 m, daftar jarak responden live, aksi petugas (`Menuju Lokasi`, `Di Lokasi`, `Selesaikan SOS`), `Siarkan ke Warga`, dan `Batal Alarm Palsu`.
+
+#### Page 7 (`06 Option B - UC07, UC08 & UC10 Laporan Anonim, Rumah Kosong, Audit Detail & States`, 9 Layar `390x844` + `1024x768`)
+- **`B7.1a` Feed Laporan Non-SOS (`Daylight`, Q9):** Filter kategori, laporan terlihat seluruh warga wilayah untuk cegah duplikasi, label `Pelapor: Anonim`, dan aksi triase Admin/Petugas.
+- **`B7.1b` Form Buat Laporan Non-SOS (`Daylight`, Q9):** 5 kategori lengkap (Gangguan Kerumunan, Keamanan, Utilitas WiFi/Listrik/Air, Selokan/Jalan, Kebersihan), pin & foto (`<= 1.5 MB`), serta toggle `Mode Anonim`.
+- **`B7.2` Lapor Rumah Kosong / Mudik (`Daylight`, Q10):** Lencana `PRIVAT RLS`, status `Pos Sementara Aktif` / `Tunggu Admin`, riwayat bukti foto pantauan petugas, dan tombol `Tandai Sudah Kembali`.
+- **`B7.3` Check-In Pos Sementara Rumah Kosong (`Night Watch`, Q10):** Header prioritas ungu (`TANPA QR`), validasi jarak `<= 30 m` + anti-mock, dan kamera langsung forensik + `SHA-256`.
+- **`B7.4a` Audit Lapis 2 & Override Modal (`Daylight`, Mobile `390x844`):** Foto zoomable, mini-map perbandingan pos vs GPS + jeda QR-ke-Foto, tabel metadata forensik mono, dan panel override `Tolak Manual` / `Setujui Manual` wajib catatan `>= 5` karakter.
+- **`B7.4b` Audit Lapis 2 & Override (`Daylight`, Tablet `1024x768`):** Layout responsif 2 kolom dengan `NavigationRail` kiri, panel foto + mini-map tengah, serta tabel forensik + override & log imutabel kanan.
+- **`B7.5` Ekspor Rekap CSV / PDF (`Daylight`, Q11):** Pemilih periode (`Bulanan`, `Hari Ini`, `Shift Aktif`, `Rentang Custom Demo`), pratinjau metrik riil ringan tanpa ratusan foto, format `CSV Lengkap` vs `PDF Ringkas`, dan tombol `Generate & Buka Share Sheet`.
+- **`B7.6a` & `B7.6b` Komponen State Wajib R-27 (`Daylight` + `Night Watch`):** Contoh lengkap `Loading State`, `Empty State`, dan `Error State` dengan penyebab jelas dan aksi pemulihan langsung.
+
+

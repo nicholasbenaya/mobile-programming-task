@@ -42,14 +42,20 @@ class ThemeModeSelector extends ConsumerWidget {
   }
 }
 
-/// Framed card version of [ThemeModeSelector] for settings and profile panels.
+/// Borderless V3 card version of [ThemeModeSelector] for settings and profile panels.
 class ThemeModeSelectorCard extends StatelessWidget {
   const ThemeModeSelectorCard({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
-    return Card(
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(CivicTokens.spaceLg),
         child: Column(
@@ -58,8 +64,8 @@ class ThemeModeSelectorCard extends StatelessWidget {
             Text('Mode Tampilan', style: textTheme.titleMedium),
             const SizedBox(height: CivicTokens.spaceXs),
             Text(
-              'Pilih tampilan siang atau malam sesuai kebutuhan jaga.',
-              style: textTheme.bodyMedium,
+              'Ikuti tema perangkat atau pilih tampilan siang dan malam.',
+              style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
             ),
             const SizedBox(height: CivicTokens.spaceMd),
             const ThemeModeSelector(),

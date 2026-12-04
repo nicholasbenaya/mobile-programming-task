@@ -245,6 +245,10 @@ class MySitesNotifier extends AsyncNotifier<List<SiteMembershipWithSite>> {
     double? centerLng,
     int? defaultGeofenceMeters,
     int? sosEscalationMinutes,
+    int? normalRoundMinutes,
+    int? peakNightStartHour,
+    int? peakNightEndHour,
+    int? peakRoundMinutes,
   }) async {
     final updated = await ref
         .read(authSiteRepositoryProvider)
@@ -258,6 +262,10 @@ class MySitesNotifier extends AsyncNotifier<List<SiteMembershipWithSite>> {
           centerLng: centerLng,
           defaultGeofenceMeters: defaultGeofenceMeters,
           sosEscalationMinutes: sosEscalationMinutes,
+          normalRoundMinutes: normalRoundMinutes,
+          peakNightStartHour: peakNightStartHour,
+          peakNightEndHour: peakNightEndHour,
+          peakRoundMinutes: peakRoundMinutes,
         );
     await refresh();
     return updated;
@@ -335,6 +343,27 @@ final siteMembersProvider = StreamProvider.family<List<SiteMemberDetail>, String
   },
 );
 
+typedef NearbySiteQuery = ({
+  double latitude,
+  double longitude,
+  double radiusMeters,
+});
+
+/// Queries safe public neighborhood summaries within 1 km for unregistered Base Warga view.
+final nearbyActiveSitesProvider =
+    FutureProvider.family<List<NearbySiteSummary>, NearbySiteQuery>((
+      ref,
+      query,
+    ) {
+      return ref
+          .watch(authSiteRepositoryProvider)
+          .findNearbyActiveSites(
+            latitude: query.latitude,
+            longitude: query.longitude,
+            radiusMeters: query.radiusMeters,
+          );
+    });
+
 class AuthActionController extends Notifier<AsyncValue<void>> {
   @override
   AsyncValue<void> build() => const AsyncData(null);
@@ -380,6 +409,29 @@ class AuthActionController extends Notifier<AsyncValue<void>> {
       await ref.read(authSiteRepositoryProvider).signOut();
       ref.read(selectedSiteIdProvider.notifier).selectSite(null);
     });
+  }
+
+  Future<bool> sendPasswordResetEmail({required String email}) async {
+    state = const AsyncLoading();
+    final result = await AsyncValue.guard(() async {
+      await ref
+          .read(authSiteRepositoryProvider)
+          .sendPasswordResetEmail(email: email.trim());
+    });
+    state = result;
+    return !result.hasError;
+  }
+
+  Future<bool> deleteMyAccount() async {
+    state = const AsyncLoading();
+    final result = await AsyncValue.guard(() async {
+      await ref.read(authSiteRepositoryProvider).deleteMyAccount();
+      ref.read(selectedSiteIdProvider.notifier).selectSite(null);
+      ref.invalidate(mySitesProvider);
+      ref.invalidate(myProfileProvider);
+    });
+    state = result;
+    return !result.hasError;
   }
 
   Future<bool> updateMember({

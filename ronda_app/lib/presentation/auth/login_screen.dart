@@ -4,10 +4,11 @@ import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/presentation/auth/forgot_password_sheet.dart';
 import 'package:ronda_app/presentation/auth/theme_mode_selector.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// Email and password sign-in screen with daytime/night-shift theme toggle.
+/// V3 borderless email and password sign-in screen with forgot-password sheet and theme toggle.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -55,6 +56,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => _errorMessage = failure.message);
   }
 
+  void _openForgotPassword() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) =>
+          ForgotPasswordSheet(initialEmail: _emailController.text.trim()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
@@ -80,8 +91,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   Row(
                     children: [
                       Container(
-                        width: 40,
-                        height: 40,
+                        width: 44,
+                        height: 44,
                         decoration: BoxDecoration(
                           color: tokens.brandPrimary,
                           borderRadius: BorderRadius.circular(
@@ -105,7 +116,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                             Text(
                               'Patroli & Keamanan Lingkungan Multi-Wilayah',
-                              style: textTheme.bodyMedium,
+                              style: textTheme.bodyMedium?.copyWith(
+                                color: tokens.inkSecondary,
+                              ),
                             ),
                           ],
                         ),
@@ -115,7 +128,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   const SizedBox(height: CivicTokens.spaceLg),
                   const ThemeModeSelector(showIcons: false),
                   const SizedBox(height: CivicTokens.spaceSection),
-                  Card(
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tokens.surface,
+                      borderRadius: BorderRadius.circular(
+                        CivicTokens.radiusCard,
+                      ),
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.all(CivicTokens.spaceXl),
                       child: Form(
@@ -126,8 +145,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             Text('Masuk ke Akun', style: textTheme.titleLarge),
                             const SizedBox(height: CivicTokens.spaceXs),
                             Text(
-                              'Gunakan email dan kata sandi terdaftar untuk mengakses wilayah patroli.',
-                              style: textTheme.bodyMedium,
+                              'Gunakan email dan kata sandi terdaftar untuk mengakses wilayah patroli Anda.',
+                              style: textTheme.bodyMedium?.copyWith(
+                                color: tokens.inkSecondary,
+                              ),
                             ),
                             if (_errorMessage != null) ...[
                               const SizedBox(height: CivicTokens.spaceMd),
@@ -150,7 +171,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 if (text.isEmpty) {
                                   return 'Email wajib diisi.';
                                 }
-                                if (!text.contains('@') || !text.contains('.')) {
+                                if (!text.contains('@') ||
+                                    !text.contains('.')) {
                                   return 'Masukkan alamat email yang valid.';
                                 }
                                 return null;
@@ -188,7 +210,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 return null;
                               },
                             ),
-                            const SizedBox(height: CivicTokens.spaceXl),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: isSubmitting
+                                    ? null
+                                    : _openForgotPassword,
+                                child: const Text('Lupa kata sandi?'),
+                              ),
+                            ),
+                            const SizedBox(height: CivicTokens.spaceSm),
                             FilledButton(
                               onPressed: isSubmitting ? null : _submit,
                               child: isSubmitting
@@ -236,9 +267,6 @@ class _InlineErrorBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.statusEmergencyTint,
         borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
-        border: Border.all(
-          color: tokens.statusEmergencyText.withValues(alpha: 0.4),
-        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(CivicTokens.spaceMd),

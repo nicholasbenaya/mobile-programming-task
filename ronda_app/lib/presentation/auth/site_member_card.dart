@@ -5,7 +5,7 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// Displays the site's monospaced invite code with copy and regenerate actions.
+/// Borderless V3 card displaying the site invite code with copy and regenerate actions.
 class SiteInviteCodeCard extends StatelessWidget {
   const SiteInviteCodeCard({
     super.key,
@@ -23,7 +23,11 @@ class SiteInviteCodeCard extends StatelessWidget {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
 
-    return Card(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(CivicTokens.spaceLg),
         child: Column(
@@ -33,14 +37,13 @@ class SiteInviteCodeCard extends StatelessWidget {
             const SizedBox(height: CivicTokens.spaceXs),
             Text(
               'Bagikan kode ini agar petugas dan warga dapat mengajukan bergabung.',
-              style: textTheme.bodyMedium,
+              style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
             ),
             const SizedBox(height: CivicTokens.spaceMd),
             DecoratedBox(
               decoration: BoxDecoration(
                 color: tokens.surfaceSubtle,
                 borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
-                border: Border.all(color: tokens.borderHairline),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -52,10 +55,9 @@ class SiteInviteCodeCard extends StatelessWidget {
                     Expanded(
                       child: Text(
                         inviteCode,
-                        style: tokens.forensicMono.copyWith(
-                          fontSize: 18,
+                        style: textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.w700,
-                          letterSpacing: 1.5,
+                          letterSpacing: 1.8,
                         ),
                       ),
                     ),
@@ -81,8 +83,8 @@ class SiteInviteCodeCard extends StatelessWidget {
   }
 }
 
-/// Member card for Admin approval, role assignment, and suspension controls.
-class SiteMemberManagementCard extends StatelessWidget {
+/// Borderless V3 member card for Admin approval with initial role picker (`Warga / Petugas / Admin`).
+class SiteMemberManagementCard extends StatefulWidget {
   const SiteMemberManagementCard({
     super.key,
     required this.detail,
@@ -95,14 +97,38 @@ class SiteMemberManagementCard extends StatelessWidget {
 
   final SiteMemberDetail detail;
   final bool isSelf;
-  final VoidCallback onApprove;
+  final ValueChanged<SiteRole> onApprove;
   final VoidCallback onReject;
   final ValueChanged<SiteRole> onChangeRole;
   final VoidCallback onToggleSuspend;
 
   @override
+  State<SiteMemberManagementCard> createState() =>
+      _SiteMemberManagementCardState();
+}
+
+class _SiteMemberManagementCardState extends State<SiteMemberManagementCard> {
+  late SiteRole _approvalRole;
+
+  @override
+  void initState() {
+    super.initState();
+    _approvalRole = widget.detail.membership.role;
+  }
+
+  @override
+  void didUpdateWidget(covariant SiteMemberManagementCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.detail.membership.id != widget.detail.membership.id) {
+      _approvalRole = widget.detail.membership.role;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
+    final detail = widget.detail;
     final membership = detail.membership;
     final statusBadge = switch (membership.status) {
       MembershipStatus.active => const StatusBadge.custom(
@@ -125,7 +151,11 @@ class SiteMemberManagementCard extends StatelessWidget {
       ),
     };
 
-    return Card(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(CivicTokens.spaceLg),
         child: Column(
@@ -142,12 +172,16 @@ class SiteMemberManagementCard extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         detail.profile.phoneWhatsapp,
-                        style: textTheme.bodyMedium,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: tokens.inkSecondary,
+                        ),
                       ),
                       if (membership.unitAddress.trim().isNotEmpty)
                         Text(
                           'Unit: ${membership.unitAddress}',
-                          style: textTheme.bodySmall,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
                         ),
                     ],
                   ),
@@ -157,25 +191,47 @@ class SiteMemberManagementCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: CivicTokens.spaceMd),
-            if (membership.isPending)
+            if (membership.isPending) ...[
+              DropdownButtonFormField<SiteRole>(
+                initialValue: _approvalRole,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Peran Awal Saat Disetujui',
+                  isDense: true,
+                ),
+                items: SiteRole.values
+                    .map(
+                      (role) => DropdownMenuItem<SiteRole>(
+                        value: role,
+                        child: Text(role.labelId),
+                      ),
+                    )
+                    .toList(growable: false),
+                onChanged: (role) {
+                  if (role != null) {
+                    setState(() => _approvalRole = role);
+                  }
+                },
+              ),
+              const SizedBox(height: CivicTokens.spaceMd),
               Row(
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: onReject,
+                      onPressed: widget.onReject,
                       child: const Text('Tolak'),
                     ),
                   ),
                   const SizedBox(width: CivicTokens.spaceSm),
                   Expanded(
                     child: FilledButton(
-                      onPressed: onApprove,
+                      onPressed: () => widget.onApprove(_approvalRole),
                       child: const Text('Setujui'),
                     ),
                   ),
                 ],
-              )
-            else if (!isSelf)
+              ),
+            ] else if (!widget.isSelf)
               Wrap(
                 spacing: CivicTokens.spaceSm,
                 runSpacing: CivicTokens.spaceSm,
@@ -200,13 +256,13 @@ class SiteMemberManagementCard extends StatelessWidget {
                           .toList(growable: false),
                       onChanged: (role) {
                         if (role != null && role != membership.role) {
-                          onChangeRole(role);
+                          widget.onChangeRole(role);
                         }
                       },
                     ),
                   ),
                   OutlinedButton(
-                    onPressed: onToggleSuspend,
+                    onPressed: widget.onToggleSuspend,
                     child: Text(
                       membership.status == MembershipStatus.suspended
                           ? 'Aktifkan'
@@ -218,7 +274,9 @@ class SiteMemberManagementCard extends StatelessWidget {
             else
               Text(
                 'Peran Anda: ${membership.role.labelId}',
-                style: textTheme.bodySmall,
+                style: textTheme.bodySmall?.copyWith(
+                  color: tokens.inkSecondary,
+                ),
               ),
           ],
         ),

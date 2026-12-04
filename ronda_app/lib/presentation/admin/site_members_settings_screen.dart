@@ -7,13 +7,14 @@ import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
 import 'package:ronda_app/presentation/auth/site_member_card.dart';
 import 'package:ronda_app/presentation/auth/site_settings_form_card.dart';
 import 'package:ronda_app/presentation/auth/theme_mode_selector.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// Admin Wilayah screen for site configuration, invite codes, and member approval/RBAC.
+/// V3 borderless Admin Wilayah screen for site settings, invite codes, member approval, and account deletion.
 class SiteMembersSettingsScreen extends ConsumerStatefulWidget {
   const SiteMembersSettingsScreen({super.key, required this.activeMembership});
 
@@ -31,6 +32,8 @@ class _SiteMembersSettingsScreenState
   late final TextEditingController _addressController;
   late final TextEditingController _geofenceController;
   late final TextEditingController _sosSlaController;
+  late final TextEditingController _normalRoundController;
+  late final TextEditingController _peakRoundController;
   late SiteType _siteType;
   late bool _requireJoinApproval;
   bool _isSaving = false;
@@ -47,6 +50,12 @@ class _SiteMembersSettingsScreenState
     _sosSlaController = TextEditingController(
       text: site.sosEscalationMinutes.toString(),
     );
+    _normalRoundController = TextEditingController(
+      text: site.normalRoundMinutes.toString(),
+    );
+    _peakRoundController = TextEditingController(
+      text: site.peakRoundMinutes.toString(),
+    );
     _siteType = site.siteType;
     _requireJoinApproval = site.requireJoinApproval;
   }
@@ -60,6 +69,8 @@ class _SiteMembersSettingsScreenState
       _addressController.text = site.addressSummary;
       _geofenceController.text = site.defaultGeofenceMeters.toString();
       _sosSlaController.text = site.sosEscalationMinutes.toString();
+      _normalRoundController.text = site.normalRoundMinutes.toString();
+      _peakRoundController.text = site.peakRoundMinutes.toString();
       _siteType = site.siteType;
       _requireJoinApproval = site.requireJoinApproval;
     }
@@ -71,14 +82,16 @@ class _SiteMembersSettingsScreenState
     _addressController.dispose();
     _geofenceController.dispose();
     _sosSlaController.dispose();
+    _normalRoundController.dispose();
+    _peakRoundController.dispose();
     super.dispose();
   }
 
   void _showSnack(String message) {
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _saveSettings() async {
@@ -99,6 +112,8 @@ class _SiteMembersSettingsScreenState
             requireJoinApproval: _requireJoinApproval,
             defaultGeofenceMeters: int.parse(_geofenceController.text.trim()),
             sosEscalationMinutes: int.parse(_sosSlaController.text.trim()),
+            normalRoundMinutes: int.parse(_normalRoundController.text.trim()),
+            peakRoundMinutes: int.parse(_peakRoundController.text.trim()),
           );
       _showSnack('Pengaturan wilayah berhasil disimpan.');
     } catch (error) {
@@ -130,9 +145,7 @@ class _SiteMembersSettingsScreenState
         ],
       ),
     );
-    if (confirmed != true) {
-      return;
-    }
+    if (confirmed != true) return;
 
     try {
       final updated = await ref
@@ -156,9 +169,7 @@ class _SiteMembersSettingsScreenState
           role: role,
           status: status,
         );
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
     if (ok) {
       _showSnack('Data anggota ${detail.profile.fullName} diperbarui.');
     } else {
@@ -175,9 +186,7 @@ class _SiteMembersSettingsScreenState
     final ok = await ref
         .read(authActionControllerProvider.notifier)
         .removeMember(detail.membership.id);
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
     if (ok) {
       _showSnack('Anggota ${detail.profile.fullName} dihapus dari wilayah.');
     } else {
@@ -193,6 +202,7 @@ class _SiteMembersSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final site = widget.activeMembership.site;
+    final tokens = context.civicTokens;
     final currentUserId = ref.watch(authSessionProvider).asData?.value?.id;
     final membersAsync = ref.watch(siteMembersProvider(site.id));
     final textTheme = Theme.of(context).textTheme;
@@ -226,6 +236,8 @@ class _SiteMembersSettingsScreenState
                 addressController: _addressController,
                 geofenceController: _geofenceController,
                 sosSlaController: _sosSlaController,
+                normalRoundController: _normalRoundController,
+                peakRoundController: _peakRoundController,
                 siteType: _siteType,
                 requireJoinApproval: _requireJoinApproval,
                 isSaving: _isSaving,
@@ -260,8 +272,9 @@ class _SiteMembersSettingsScreenState
                         SiteMemberManagementCard(
                           detail: detail,
                           isSelf: detail.membership.userId == currentUserId,
-                          onApprove: () => _updateMember(
+                          onApprove: (approvedRole) => _updateMember(
                             detail,
+                            role: approvedRole,
                             status: MembershipStatus.active,
                           ),
                           onReject: () => _removeMember(detail),
@@ -296,6 +309,15 @@ class _SiteMembersSettingsScreenState
                     ref.read(authActionControllerProvider.notifier).signOut(),
                 icon: const Icon(Icons.logout_rounded),
                 label: const Text('Keluar dari Akun'),
+              ),
+              const SizedBox(height: CivicTokens.spaceSm),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: tokens.statusEmergencyText,
+                ),
+                onPressed: () => showDeleteAccountConfirmDialog(context, ref),
+                icon: const Icon(Icons.delete_forever_outlined),
+                label: const Text('Hapus Akun Permanen'),
               ),
             ],
           ),

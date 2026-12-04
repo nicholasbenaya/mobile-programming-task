@@ -6,11 +6,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ronda_app/app.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
+import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
+import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
+import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
+import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/report_providers.dart';
 
 class FakeAuthSiteRepository implements AuthSiteRepository {
   FakeAuthSiteRepository({
@@ -18,6 +26,7 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
     UserProfile? initialProfile,
     List<SiteMembershipWithSite>? initialSites,
     Map<String, List<SiteMemberDetail>>? initialMembersBySite,
+    List<NearbySiteSummary>? nearbySites,
     this.joinReturnsPending = true,
   }) : _currentUser = initialUser,
        _profile = initialProfile,
@@ -26,6 +35,9 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
        ),
        _membersBySite = Map<String, List<SiteMemberDetail>>.from(
          initialMembersBySite ?? const <String, List<SiteMemberDetail>>{},
+       ),
+       _nearbySites = List<NearbySiteSummary>.from(
+         nearbySites ?? const <NearbySiteSummary>[],
        );
 
   final _authController = StreamController<AuthSessionUser?>.broadcast();
@@ -36,22 +48,20 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
   UserProfile? _profile;
   final List<SiteMembershipWithSite> _mySites;
   final Map<String, List<SiteMemberDetail>> _membersBySite;
+  final List<NearbySiteSummary> _nearbySites;
   bool joinReturnsPending;
 
+  final List<String> passwordResetEmails = <String>[];
+  int deleteAccountCalls = 0;
   int updateSettingsCalls = 0;
   int approveMemberCalls = 0;
+  SiteRole? lastApprovedRole;
 
   void dispose() {
     _authController.close();
     for (final controller in _membersControllers.values) {
       controller.close();
     }
-  }
-
-  void setMySites(List<SiteMembershipWithSite> next) {
-    _mySites
-      ..clear()
-      ..addAll(next);
   }
 
   @override
@@ -104,10 +114,13 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
   }
 
   @override
-  Future<void> sendPasswordResetEmail({required String email}) async {}
+  Future<void> sendPasswordResetEmail({required String email}) async {
+    passwordResetEmails.add(email);
+  }
 
   @override
   Future<void> deleteMyAccount() async {
+    deleteAccountCalls++;
     _currentUser = null;
     _mySites.clear();
     _authController.add(null);
@@ -118,7 +131,7 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
     required double latitude,
     required double longitude,
     double radiusMeters = 1000,
-  }) async => const <NearbySiteSummary>[];
+  }) async => List<NearbySiteSummary>.unmodifiable(_nearbySites);
 
   @override
   Future<UserProfile?> fetchMyProfile() async => _profile;
@@ -287,6 +300,7 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
   }) async {
     if (status == MembershipStatus.active) {
       approveMemberCalls++;
+      lastApprovedRole = role;
     }
     for (final entry in _membersBySite.entries) {
       final list = entry.value;
@@ -359,6 +373,21 @@ SiteMembershipWithSite _membershipWithSite({
   );
 }
 
+Checkpoint _sampleCheckpoint() => Checkpoint(
+  id: 'cp-1',
+  siteId: 'site-1',
+  code: 'POS-01',
+  name: 'Gerbang Utama',
+  description: 'Akses masuk utama',
+  latitude: -7.28251,
+  longitude: 112.79548,
+  radiusMeters: 30,
+  sortOrder: 1,
+  qrTokenVersion: 1,
+  isActive: true,
+  createdAt: DateTime.utc(2026, 1, 1),
+);
+
 void main() {
   Future<void> setViewport(
     WidgetTester tester, {
@@ -373,7 +402,7 @@ void main() {
     });
   }
 
-  group('resolveAppRedirect RBAC & onboarding guards', () {
+  group('V3 resolveAppRedirect Base Warga & RBAC guards', () {
     final adminSite = _membershipWithSite(role: SiteRole.admin);
     final officerSite = _membershipWithSite(role: SiteRole.officer);
     final residentSite = _membershipWithSite(role: SiteRole.resident);
@@ -403,30 +432,55 @@ void main() {
       );
     });
 
-    test('routes no-site users to /onboarding and pending users to /pending-approval', () {
-      expect(
-        resolveAppRedirect(
-          location: AppRoutes.login,
-          isAuthLoading: false,
-          isAuthenticated: true,
-          isSitesLoading: false,
-          activeMembership: null,
-          hasPendingMembership: false,
-        ),
-        AppRoutes.onboarding,
-      );
-      expect(
-        resolveAppRedirect(
-          location: AppRoutes.residentHome,
-          isAuthLoading: false,
-          isAuthenticated: true,
-          isSitesLoading: false,
-          activeMembership: null,
-          hasPendingMembership: true,
-        ),
-        AppRoutes.pendingApproval,
-      );
-    });
+    test(
+      'routes unregistered and pending-only users directly into Base Warga (/resident)',
+      () {
+        expect(
+          resolveAppRedirect(
+            location: AppRoutes.login,
+            isAuthLoading: false,
+            isAuthenticated: true,
+            isSitesLoading: false,
+            activeMembership: null,
+            hasPendingMembership: false,
+          ),
+          AppRoutes.residentHome,
+        );
+        expect(
+          resolveAppRedirect(
+            location: AppRoutes.pendingApproval,
+            isAuthLoading: false,
+            isAuthenticated: true,
+            isSitesLoading: false,
+            activeMembership: null,
+            hasPendingMembership: true,
+          ),
+          AppRoutes.residentHome,
+        );
+        expect(
+          resolveAppRedirect(
+            location: AppRoutes.residentHome,
+            isAuthLoading: false,
+            isAuthenticated: true,
+            isSitesLoading: false,
+            activeMembership: null,
+            hasPendingMembership: false,
+          ),
+          isNull,
+        );
+        expect(
+          resolveAppRedirect(
+            location: AppRoutes.createSite,
+            isAuthLoading: false,
+            isAuthenticated: true,
+            isSitesLoading: false,
+            activeMembership: null,
+            hasPendingMembership: false,
+          ),
+          isNull,
+        );
+      },
+    );
 
     test('enforces strict role shell isolation and SOS deep-link guard', () {
       expect(
@@ -482,178 +536,233 @@ void main() {
           activeMembership: null,
           hasPendingMembership: true,
         ),
-        AppRoutes.pendingApproval,
+        AppRoutes.residentHome,
       );
     });
   });
 
-  group('Auth, onboarding, and pending approval flows', () {
-    testWidgets('unauthenticated user registers, creates a site, and enters Admin shell', (
-      tester,
-    ) async {
-      await setViewport(tester, width: 390, height: 844);
-      final repo = FakeAuthSiteRepository();
-      addTearDown(repo.dispose);
+  group('V3 Auth, Forgot Password, Base Warga Unregistered & Delete Account', () {
+    testWidgets(
+      'LoginScreen opens ForgotPasswordSheet and calls sendPasswordResetEmail',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final repo = FakeAuthSiteRepository();
+        addTearDown(repo.dispose);
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            authSiteRepositoryProvider.overrideWithValue(repo),
-            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lupa kata sandi?'), findsOneWidget);
+        await tester.tap(find.text('Lupa kata sandi?'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Atur Ulang Kata Sandi'), findsOneWidget);
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Email Terdaftar'),
+          'warga@ronda.id',
+        );
+        await tester.tap(find.text('Kirim Tautan Atur Ulang'));
+        await tester.pumpAndSettle();
+
+        expect(repo.passwordResetEmails, ['warga@ronda.id']);
+        expect(
+          find.textContaining('Tautan atur ulang kata sandi telah dikirim'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'newly registered user lands directly in Base Warga (no onboarding wall), sees 1km hero, and creates site into Admin shell',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final repo = FakeAuthSiteRepository(
+          nearbySites: const [
+            NearbySiteSummary(
+              id: 'near-1',
+              name: 'Perumahan Cendana',
+              siteType: SiteType.perumahan,
+              centerLat: -7.2575,
+              centerLng: 112.7521,
+              defaultGeofenceMeters: 30,
+              distanceMeters: 240,
+            ),
           ],
-          child: const RondaApp(),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        addTearDown(repo.dispose);
 
-      expect(find.text('Masuk ke Akun'), findsOneWidget);
-      await tester.tap(find.text('Gelap'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
-        ThemeMode.dark,
-      );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Daftar Akun Baru'));
-      await tester.pumpAndSettle();
-      expect(find.text('Identitas Pengguna'), findsOneWidget);
+        await tester.tap(find.text('Daftar Akun Baru'));
+        await tester.pumpAndSettle();
 
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Nama Lengkap'),
-        'Budi Santoso',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Nomor WhatsApp'),
-        '081234567890',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Email'),
-        'budi@ronda.id',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Kata Sandi'),
-        'rahasia123',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Konfirmasi Kata Sandi'),
-        'rahasia123',
-      );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Nama Lengkap'),
+          'Budi Santoso',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Nomor WhatsApp'),
+          '081234567890',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Email'),
+          'budi@ronda.id',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Kata Sandi'),
+          'rahasia123',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Konfirmasi Kata Sandi'),
+          'rahasia123',
+        );
 
-      await tester.ensureVisible(find.text('Buat Akun'));
-      await tester.tap(find.text('Buat Akun'));
-      await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Buat Akun'));
+        await tester.tap(find.text('Buat Akun'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Pilih Wilayah'), findsOneWidget);
-      expect(find.text('Buat Wilayah Baru'), findsOneWidget);
+        // Lands directly in Base Warga unified 4-tab dock without forced /onboarding wall.
+        expect(find.byType(V3FloatingPillDock), findsOneWidget);
+        expect(find.text('PANTAUAN SEKITAR 1 KM'), findsOneWidget);
+        expect(
+          find.text('1 wilayah ronda aktif dalam radius 1 km'),
+          findsOneWidget,
+        );
+        expect(find.text('Gabung Wilayah'), findsOneWidget);
+        expect(find.text('Buat Wilayah Baru'), findsOneWidget);
 
-      await tester.tap(find.text('Buat Wilayah Baru'));
-      await tester.pumpAndSettle();
-      expect(find.text('Titik Pusat Peta Wilayah'), findsOneWidget);
+        await tester.tap(find.text('Buat Wilayah Baru'));
+        await tester.pumpAndSettle();
+        expect(find.text('Titik Pusat Peta Wilayah'), findsOneWidget);
 
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Nama Wilayah'),
-        'Perumahan Melati Asri',
-      );
-      await tester.ensureVisible(find.text('Simpan & Buat Wilayah'));
-      await tester.tap(find.text('Simpan & Buat Wilayah'));
-      await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Nama Wilayah'),
+          'Perumahan Melati Asri',
+        );
+        await tester.ensureVisible(find.text('Simpan & Buat Wilayah'));
+        await tester.tap(find.text('Simpan & Buat Wilayah'));
+        await tester.pumpAndSettle();
 
-      expect(tester.takeException(), isNull);
-      expect(find.text('Perumahan Melati Asri'), findsOneWidget);
-      expect(find.text('Monitor & Audit'), findsOneWidget);
-      expect(find.text('Wilayah & Anggota'), findsOneWidget);
-    });
+        expect(tester.takeException(), isNull);
+        expect(find.text('Perumahan Melati Asri'), findsOneWidget);
+        expect(find.byType(V3FloatingPillDock), findsOneWidget);
+        expect(find.text('Buka Tabel Audit Lengkap'), findsOneWidget);
+      },
+    );
 
-    testWidgets('joining a site requiring approval routes to PendingApprovalScreen', (
-      tester,
-    ) async {
-      await setViewport(tester, width: 390, height: 844);
-      final repo = FakeAuthSiteRepository(
-        initialUser: const AuthSessionUser(
-          id: 'user-warga',
-          email: 'warga@ronda.id',
-        ),
-        joinReturnsPending: true,
-      );
-      addTearDown(repo.dispose);
+    testWidgets(
+      'joining pending site shows inline banner in Base Warga and Wilayah tab deletes account permanently',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final repo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'user-warga',
+            email: 'warga@ronda.id',
+          ),
+          joinReturnsPending: true,
+        );
+        addTearDown(repo.dispose);
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [authSiteRepositoryProvider.overrideWithValue(repo)],
-          child: const RondaApp(),
-        ),
-      );
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Pilih Wilayah'), findsOneWidget);
-      await tester.tap(find.text('Gabung Pakai Kode Undangan').first);
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Gabung Wilayah'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Kode Undangan'),
+          'MELATI01',
+        );
+        await tester.tap(find.text('Ajukan Bergabung'));
+        await tester.pumpAndSettle();
 
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Kode Undangan'),
-        'MELATI01',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Alamat Unit / Blok (Opsional)'),
-        'Blok D No. 7',
-      );
-      await tester.tap(find.text('Ajukan Bergabung'));
-      await tester.pumpAndSettle();
+        expect(find.text('Menunggu Persetujuan Pengurus'), findsOneWidget);
+        expect(find.textContaining('Perumahan Melati'), findsOneWidget);
 
-      expect(tester.takeException(), isNull);
-      expect(find.text('Menunggu Persetujuan Admin Wilayah'), findsOneWidget);
-      expect(find.text('Perumahan Melati'), findsOneWidget);
-    });
+        // Navigate to Wilayah tab and run Google Play permanent account deletion flow.
+        await tester.tap(find.text('Wilayah'));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('Hapus Akun Permanen'));
+        await tester.tap(find.text('Hapus Akun Permanen'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Hapus Akun Permanen?'), findsOneWidget);
+        await tester.tap(find.text('Ya, Hapus Akun Saya'));
+        await tester.pumpAndSettle();
+
+        expect(repo.deleteAccountCalls, 1);
+        expect(find.text('Masuk ke Akun'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
-  group('All 3 role shells, responsive NavigationRail, and Admin settings', () {
-    for (final roleCase in <(SiteRole, List<String>)>[
-      (
-        SiteRole.admin,
-        <String>['Monitor & Audit', 'Jadwal', 'Laporan', 'Wilayah & Anggota'],
-      ),
-      (
-        SiteRole.officer,
-        <String>['Patroli', 'Jadwal & Mutasi', 'Laporan', 'SOS & Profil'],
-      ),
-      (
-        SiteRole.resident,
-        <String>['Beranda & SOS', 'Peta & Jadwal', 'Lapor', 'Profil'],
-      ),
-    ]) {
+  group('V3 Uniform 4-Tab Dock, Tablet Rail & Shared Timeline Role States', () {
+    for (final role in SiteRole.values) {
       testWidgets(
-        'renders ${roleCase.$1.value} shell cleanly on mobile NavigationBar and tablet NavigationRail',
+        'renders uniform 4-tab V3FloatingPillDock (<840dp) and NavigationRail (>=840dp) for ${role.value}',
         (tester) async {
           final repo = FakeAuthSiteRepository(
             initialUser: const AuthSessionUser(
               id: 'user-1',
               email: 'aktif@ronda.id',
             ),
-            initialSites: [_membershipWithSite(role: roleCase.$1)],
+            initialSites: [_membershipWithSite(role: role)],
           );
           addTearDown(repo.dispose);
 
           await setViewport(tester, width: 390, height: 844);
           await tester.pumpWidget(
             ProviderScope(
-              overrides: [authSiteRepositoryProvider.overrideWithValue(repo)],
+              overrides: [
+                authSiteRepositoryProvider.overrideWithValue(repo),
+                mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              ],
               child: const RondaApp(themeModeOverride: ThemeMode.light),
             ),
           );
           await tester.pumpAndSettle();
 
           expect(tester.takeException(), isNull);
-          expect(find.byType(NavigationBar), findsOneWidget);
+          expect(find.byType(V3FloatingPillDock), findsOneWidget);
           expect(find.byType(NavigationRail), findsNothing);
-          for (final label in roleCase.$2) {
+          for (final label in const ['Beranda', 'Peta', 'Jadwal', 'Wilayah']) {
             expect(find.text(label), findsOneWidget);
           }
 
-          // Tablet width >= 600 dp switches to NavigationRail cleanly.
-          await setViewport(tester, width: 720, height: 900);
+          await setViewport(tester, width: 900, height: 800);
           await tester.pumpWidget(
             ProviderScope(
-              overrides: [authSiteRepositoryProvider.overrideWithValue(repo)],
+              overrides: [
+                authSiteRepositoryProvider.overrideWithValue(repo),
+                mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              ],
               child: const RondaApp(themeModeOverride: ThemeMode.dark),
             ),
           );
@@ -661,13 +770,109 @@ void main() {
 
           expect(tester.takeException(), isNull);
           expect(find.byType(NavigationRail), findsOneWidget);
-          expect(find.byType(NavigationBar), findsNothing);
+          expect(find.byType(V3FloatingPillDock), findsNothing);
         },
       );
     }
 
     testWidgets(
-      'Admin Site Settings saves configuration and approves a pending member',
+      'Warga Aktif Shared Timeline stays aggregate-only (never leaks POS-01) and masks anonymous reports',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final repo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'res-1',
+            email: 'warga@ronda.id',
+          ),
+          initialSites: [
+            _membershipWithSite(role: SiteRole.resident, userId: 'res-1'),
+          ],
+        );
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                  .overrideWith((ref) => Stream.value([_sampleCheckpoint()])),
+              incidentReportsProvider(const ReportQueryKey(siteId: 'site-1'))
+                  .overrideWith(
+                    (ref) => Stream.value([
+                      IncidentReport(
+                        id: 'rep-1',
+                        siteId: 'site-1',
+                        reporterId: 'other-user',
+                        category: IncidentCategory.lampuMati,
+                        title: 'Lampu Gang 3 Padam',
+                        description: 'Gelap sejak pukul 19:00',
+                        photoPath: '',
+                        latitude: -7.28,
+                        longitude: 112.79,
+                        status: IncidentStatus.open,
+                        isAnonymous: true,
+                        reporterName: 'Rahasia Warga',
+                        createdAt: DateTime.utc(2026, 4, 21),
+                        updatedAt: DateTime.utc(2026, 4, 21),
+                      ),
+                    ]),
+                  ),
+            ],
+            child: const RondaApp(themeModeOverride: ThemeMode.dark),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Ronde Aman'), findsOneWidget);
+        expect(find.text('Rumah Saya'), findsOneWidget);
+        expect(find.text('POS-01'), findsNothing);
+        expect(find.text('Lampu Gang 3 Padam'), findsOneWidget);
+        expect(find.text('Dilaporkan oleh Warga (Anonim)'), findsOneWidget);
+        expect(find.textContaining('Rahasia Warga'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Petugas Aktif Shared Timeline exposes 1-thumb Pindai Pos Terdekat CTA and expanded checklist',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final repo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'off-1',
+            email: 'petugas@ronda.id',
+          ),
+          initialSites: [
+            _membershipWithSite(role: SiteRole.officer, userId: 'off-1'),
+          ],
+        );
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                  .overrideWith((ref) => Stream.value([_sampleCheckpoint()])),
+            ],
+            child: const RondaApp(themeModeOverride: ThemeMode.dark),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pindai Pos Terdekat'), findsOneWidget);
+        expect(find.text('Rumah Kosong'), findsOneWidget);
+        expect(find.text('Buku Mutasi'), findsOneWidget);
+        expect(find.text('Gerbang Utama'), findsOneWidget);
+        expect(find.text('Pindai'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Admin renders V3RoundBarChart, inline audit review, and approves pending member with initial role',
       (tester) async {
         await setViewport(tester, width: 412, height: 915);
         final pendingMember = SiteMemberDetail(
@@ -702,13 +907,54 @@ void main() {
 
         await tester.pumpWidget(
           ProviderScope(
-            overrides: [authSiteRepositoryProvider.overrideWithValue(repo)],
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              auditQueueProvider(
+                const AuditQueryParams(
+                  siteId: 'site-1',
+                  preset: AuditFilterPreset.flaggedReview,
+                ),
+              ).overrideWith(
+                (ref) async => [
+                  PatrolCheckin(
+                    id: 'chk-1',
+                    clientEventId: 'ev-1',
+                    siteId: 'site-1',
+                    checkpointId: 'cp-1',
+                    officerId: 'off-1',
+                    qrTokenVersionScanned: 1,
+                    photoPath: 'site-1/chk-1.jpg',
+                    photoSha256: 'abc123',
+                    capturedAtClient: DateTime.utc(2026, 4, 21, 18),
+                    syncedAtServer: DateTime.utc(2026, 4, 21, 18, 1),
+                    latitude: -7.28,
+                    longitude: 112.79,
+                    accuracyMeters: 42,
+                    distanceMeters: 28,
+                    isMocked: false,
+                    isOfflineSubmission: false,
+                    officerNote: '',
+                    autoStatus: AutoVerificationStatus.flaggedReview,
+                    flagReasons: const [CheckinFlagReason.lowGpsAccuracy],
+                    effectiveStatus: EffectiveCheckinStatus.flaggedReview,
+                    createdAt: DateTime.utc(2026, 4, 21, 18, 1),
+                    checkpointName: 'Gerbang Utama',
+                    officerName: 'Petugas Jaga A',
+                  ),
+                ],
+              ),
+            ],
             child: const RondaApp(),
           ),
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Wilayah & Anggota'));
+        expect(find.text('Buka Tabel Audit Lengkap'), findsOneWidget);
+        expect(find.text('Petugas Jaga A'), findsOneWidget);
+        expect(find.byType(V3RoundBarChart), findsOneWidget);
+
+        await tester.tap(find.text('Wilayah'));
         await tester.pumpAndSettle();
 
         expect(find.text('MELATI01'), findsOneWidget);
@@ -727,10 +973,11 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(repo.approveMemberCalls, 1);
+        expect(repo.lastApprovedRole, SiteRole.resident);
       },
     );
 
-    testWidgets('opens SOS deep-link route placeholder for active officer', (
+    testWidgets('opens SOS deep-link route for active officer and returns cleanly', (
       tester,
     ) async {
       await setViewport(tester, width: 360, height: 780);
@@ -746,7 +993,10 @@ void main() {
       addTearDown(repo.dispose);
 
       final container = ProviderContainer(
-        overrides: [authSiteRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          authSiteRepositoryProvider.overrideWithValue(repo),
+          mapNetworkTilesEnabledProvider.overrideWithValue(false),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -762,11 +1012,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.text('Pelacak SOS #sos-99'), findsOneWidget);
+      expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
 
       await tester.tap(find.text('Kembali ke Beranda'));
       await tester.pumpAndSettle();
-      expect(find.text('Patroli'), findsOneWidget);
+      expect(find.byType(V3FloatingPillDock), findsOneWidget);
     });
   });
 }

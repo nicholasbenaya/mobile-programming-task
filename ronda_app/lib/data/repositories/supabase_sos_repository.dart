@@ -17,6 +17,20 @@ abstract interface class SosRemoteDataSource {
 
   Future<Map<String, dynamic>> insertSosRow(Map<String, dynamic> payload);
 
+  Future<Map<String, dynamic>> rpcTriggerNearbySos({
+    required double latitude,
+    required double longitude,
+    required String category,
+    required String tier,
+    required String addressNote,
+    required String note,
+  });
+
+  Future<Map<String, dynamic>> rpcBroadcastSosToResidents({
+    required String sosId,
+    required int radiusMeters,
+  });
+
   Future<void> invokeDispatchSosAlert({
     required String sosId,
     bool isEscalation = false,
@@ -61,6 +75,44 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
   @override
   Future<Map<String, dynamic>> insertSosRow(Map<String, dynamic> payload) {
     return _client.from('sos_events').insert(payload).select().single();
+  }
+
+  @override
+  Future<Map<String, dynamic>> rpcTriggerNearbySos({
+    required double latitude,
+    required double longitude,
+    required String category,
+    required String tier,
+    required String addressNote,
+    required String note,
+  }) async {
+    final result = await _client.rpc(
+      'trigger_nearby_sos',
+      params: <String, dynamic>{
+        'p_lat': latitude,
+        'p_lng': longitude,
+        'p_category': category,
+        'p_tier': tier,
+        'p_address_note': addressNote,
+        'p_note': note,
+      },
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  @override
+  Future<Map<String, dynamic>> rpcBroadcastSosToResidents({
+    required String sosId,
+    required int radiusMeters,
+  }) async {
+    final result = await _client.rpc(
+      'broadcast_sos_to_residents',
+      params: <String, dynamic>{
+        'p_sos_id': sosId,
+        'p_radius_m': radiusMeters,
+      },
+    );
+    return Map<String, dynamic>.from(result as Map);
   }
 
   @override
@@ -254,6 +306,7 @@ class SupabaseSosRepository implements SosRepository {
     required String siteId,
     SosCategory category = SosCategory.darurat,
     SosTier tier = SosTier.regu,
+    int broadcastRadiusMeters = 200,
     required double latitude,
     required double longitude,
     String addressNote = '',
@@ -261,6 +314,7 @@ class SupabaseSosRepository implements SosRepository {
   }) async {
     final reporterId = _requireUserId();
     _validateCoordinates(latitude: latitude, longitude: longitude);
+    _validateBroadcastRadius(broadcastRadiusMeters);
 
     final now = _clock().toUtc();
     final debounceKey = '$siteId:$reporterId';
@@ -278,6 +332,10 @@ class SupabaseSosRepository implements SosRepository {
         'site_id': siteId,
         'reporter_id': reporterId,
         'category': category.value,
+        'tier': tier.value,
+        'broadcast_radius_m': broadcastRadiusMeters,
+        if (tier == SosTier.massal)
+          'broadcast_to_residents_at': now.toIso8601String(),
         'latitude': latitude,
         'longitude': longitude,
         'address_note': addressNote.trim(),
@@ -310,10 +368,53 @@ class SupabaseSosRepository implements SosRepository {
     String addressNote = '',
     String note = '',
   }) async {
-    throw const ConfigurationFailure(
-      message: 'Layanan SOS wilayah terdekat akan diaktifkan pada tahap integrasi data V3.',
-      code: 'V3_NEARBY_SOS_STUB',
-    );
+    final reporterId = _requireUserId();
+    _validateCoordinates(latitude: latitude, longitude: longitude);
+
+    final now = _clock().toUtc();
+    final nearbyKey = 'nearby:$reporterId';
+    final previousTrigger = _lastTriggeredAtByKey[nearbyKey];
+    if (previousTrigger != null && now.difference(previousTrigger) < sosCooldown) {
+      throw const ConflictFailure(
+        message:
+            'Sinyal SOS aktif sudah terkirim. Tunggu 30 detik sebelum mengirim ulang.',
+        code: 'SOS_COOLDOWN_ACTIVE',
+      );
+    }
+
+    try {
+      final row = await _remote.rpcTriggerNearbySos(
+        latitude: latitude,
+        longitude: longitude,
+        category: category.value,
+        tier: tier.value,
+        addressNote: addressNote.trim(),
+        note: note.trim(),
+      );
+
+      final created = DtoMappers.sosEventFromMap(row);
+      _lastTriggeredAtByKey[nearbyKey] = now;
+      _lastTriggeredAtByKey['${created.siteId}:$reporterId'] = now;
+
+      try {
+        await _remote.invokeDispatchSosAlert(sosId: created.id);
+      } catch (_) {
+        // Non-fatal: DB row and Realtime are already committed.
+      }
+
+      return created;
+    } catch (error, stackTrace) {
+      if (_isNoNearbySiteError(error)) {
+        throw ValidationFailure(
+          message:
+              'Tidak ditemukan wilayah ronda aktif dalam radius 1 km dari lokasi Anda. Segera hubungi layanan darurat 110 (Polisi) atau 112.',
+          code: 'NO_NEARBY_SITE_110_112',
+          cause: error,
+          stackTrace: stackTrace,
+        );
+      }
+      throw mapSupabaseError(error, stackTrace);
+    }
   }
 
   @override
@@ -321,10 +422,36 @@ class SupabaseSosRepository implements SosRepository {
     required String sosId,
     int radiusMeters = 200,
   }) async {
-    throw const ConfigurationFailure(
-      message: 'Layanan siaran SOS warga akan diaktifkan pada tahap integrasi data V3.',
-      code: 'V3_BROADCAST_SOS_STUB',
-    );
+    _requireUserId();
+    final trimmedId = sosId.trim();
+    if (trimmedId.isEmpty) {
+      throw const ValidationFailure(
+        message: 'ID kejadian SOS wajib diisi.',
+        code: 'SOS_ID_REQUIRED',
+      );
+    }
+    _validateBroadcastRadius(radiusMeters);
+
+    try {
+      final row = await _remote.rpcBroadcastSosToResidents(
+        sosId: trimmedId,
+        radiusMeters: radiusMeters,
+      );
+      final updated = DtoMappers.sosEventFromMap(row);
+
+      try {
+        await _remote.invokeDispatchSosAlert(
+          sosId: updated.id,
+          isEscalation: true,
+        );
+      } catch (_) {
+        // Non-fatal: DB broadcast state and Realtime are already committed.
+      }
+
+      return updated;
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
   }
 
   @override
@@ -484,6 +611,7 @@ class SupabaseSosRepository implements SosRepository {
       );
       final updated = DtoMappers.sosEventFromMap(row);
       _lastTriggeredAtByKey.remove('${updated.siteId}:$userId');
+      _lastTriggeredAtByKey.remove('nearby:$userId');
       return updated;
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
@@ -555,6 +683,26 @@ class SupabaseSosRepository implements SosRepository {
       );
     }
     return userId;
+  }
+
+  static void _validateBroadcastRadius(int radiusMeters) {
+    if (radiusMeters < 50 || radiusMeters > 2000) {
+      throw const ValidationFailure(
+        message: 'Radius siaran SOS harus antara 50 hingga 2000 meter.',
+        code: 'SOS_INVALID_RADIUS',
+      );
+    }
+  }
+
+  static bool _isNoNearbySiteError(Object error) {
+    if (error is PostgrestException) {
+      return error.message.contains('NO_NEARBY_SITE_110_112');
+    }
+    if (error is AppFailure) {
+      return error.code == 'NO_NEARBY_SITE_110_112' ||
+          error.message.contains('NO_NEARBY_SITE_110_112');
+    }
+    return false;
   }
 
   static void _validateCoordinates({

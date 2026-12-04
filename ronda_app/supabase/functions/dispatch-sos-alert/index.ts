@@ -1,5 +1,6 @@
 // Supabase Edge Function: dispatch-sos-alert
-// Dispatches high-priority FCM HTTP v1 SOS alarms to all active officers and admins in a site.
+// Dispatches high-priority FCM HTTP v1 SOS alarms for 2-tier Option C (regu vs massal)
+// and SLA/manual resident broadcast escalations.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -18,6 +19,27 @@ interface DispatchRequestBody {
 interface DeviceTokenRow {
   fcm_token: string;
   platform: 'android' | 'ios';
+}
+
+interface SiteMembershipRow {
+  user_id: string;
+}
+
+interface SosEventRow {
+  id: string;
+  site_id: string;
+  reporter_id: string;
+  category: string;
+  tier: string | null;
+  broadcast_radius_m: number | null;
+  broadcast_to_residents_at: string | null;
+  latitude: number;
+  longitude: number;
+  address_note: string | null;
+  note: string | null;
+  status: string;
+  sites: { name?: string } | null;
+  profiles: { full_name?: string } | null;
 }
 
 const CORS_HEADERS: Record<string, string> = {
@@ -243,19 +265,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
     callerUserId = userData.user.id;
   }
 
-  const { data: sosEvent, error: sosError } = await adminClient
+  const { data: sosEventRaw, error: sosError } = await adminClient
     .from('sos_events')
     .select(
-      'id, site_id, reporter_id, category, latitude, longitude, address_note, note, status, sites(name), profiles!sos_events_reporter_id_fkey(full_name)',
+      'id, site_id, reporter_id, category, tier, broadcast_radius_m, broadcast_to_residents_at, latitude, longitude, address_note, note, status, sites(name), profiles!sos_events_reporter_id_fkey(full_name)',
     )
     .eq('id', sosId)
     .maybeSingle();
 
-  if (sosError || !sosEvent) {
+  if (sosError || !sosEventRaw) {
     return jsonResponse({ error: 'SOS event not found.' }, 404);
   }
 
-  // Authorize non-service callers: must be the reporter or active site staff.
+  const sosEvent = sosEventRaw as unknown as SosEventRow;
+
+  // Authorize non-service callers: the authenticated reporter (including nearby SOS) or active site staff.
+  let isCallerStaff = false;
   if (!isServiceCall && callerUserId !== null) {
     const { data: callerMembership } = await adminClient
       .from('site_memberships')
@@ -265,33 +290,60 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .eq('status', 'active')
       .maybeSingle();
 
-    const isAllowed =
+    isCallerStaff =
       callerMembership !== null &&
-      (sosEvent.reporter_id === callerUserId ||
-        callerMembership.role === 'admin' ||
-        callerMembership.role === 'officer');
+      (callerMembership.role === 'admin' || callerMembership.role === 'officer');
 
-    if (!isAllowed) {
+    const isReporter = sosEvent.reporter_id === callerUserId;
+    if (!isReporter && !isCallerStaff) {
       return jsonResponse({ error: 'Forbidden for this site.' }, 403);
+    }
+    if (isEscalation && !isCallerStaff) {
+      return jsonResponse({ error: 'Only site staff or escalation cron can trigger SOS escalation.' }, 403);
     }
   }
 
-  const { data: staffMembers, error: staffError } = await adminClient
+  const tier: 'regu' | 'massal' = sosEvent.tier === 'massal' ? 'massal' : 'regu';
+  const broadcastRadiusM =
+    typeof sosEvent.broadcast_radius_m === 'number' && Number.isFinite(sosEvent.broadcast_radius_m)
+      ? sosEvent.broadcast_radius_m
+      : 200;
+  const shouldBroadcastToResidents =
+    tier === 'massal' || isEscalation || Boolean(sosEvent.broadcast_to_residents_at);
+
+  if (shouldBroadcastToResidents && !sosEvent.broadcast_to_residents_at) {
+    await adminClient
+      .from('sos_events')
+      .update({ broadcast_to_residents_at: new Date().toISOString() })
+      .eq('id', sosId)
+      .is('broadcast_to_residents_at', null);
+  }
+
+  const targetRoles = shouldBroadcastToResidents
+    ? ['officer', 'admin', 'resident']
+    : ['officer', 'admin'];
+
+  const { data: targetMembers, error: memberError } = await adminClient
     .from('site_memberships')
     .select('user_id')
     .eq('site_id', sosEvent.site_id)
     .eq('status', 'active')
-    .in('role', ['officer', 'admin']);
+    .in('role', targetRoles);
 
-  if (staffError) {
-    return jsonResponse({ error: 'Failed to load site staff memberships.' }, 500);
+  if (memberError) {
+    return jsonResponse({ error: 'Failed to load site target memberships.' }, 500);
   }
 
-  const staffUserIds = (staffMembers ?? []).map((m: { user_id: string }) => m.user_id);
-  if (staffUserIds.length === 0) {
+  const targetUserIds = Array.from(
+    new Set(((targetMembers ?? []) as SiteMembershipRow[]).map((m) => m.user_id)),
+  );
+  if (targetUserIds.length === 0) {
     return jsonResponse({
       ok: true,
       sos_id: sosId,
+      tier,
+      broadcast_to_residents: shouldBroadcastToResidents,
+      broadcast_radius_m: broadcastRadiusM,
       targeted_tokens: 0,
       delivered: 0,
       failed: 0,
@@ -302,10 +354,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const { data: tokensData, error: tokensError } = await adminClient
     .from('device_tokens')
     .select('fcm_token, platform')
-    .in('user_id', staffUserIds);
+    .in('user_id', targetUserIds);
 
   if (tokensError) {
-    return jsonResponse({ error: 'Failed to load staff device tokens.' }, 500);
+    return jsonResponse({ error: 'Failed to load target device tokens.' }, 500);
   }
 
   const deviceTokens = (tokensData ?? []) as DeviceTokenRow[];
@@ -313,6 +365,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({
       ok: true,
       sos_id: sosId,
+      tier,
+      broadcast_to_residents: shouldBroadcastToResidents,
+      broadcast_radius_m: broadcastRadiusM,
       targeted_tokens: 0,
       delivered: 0,
       failed: 0,
@@ -342,25 +397,30 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  const siteRel = sosEvent.sites as { name?: string } | null;
-  const reporterRel = sosEvent.profiles as { full_name?: string } | null;
-  const siteName = siteRel?.name ?? 'Wilayah Patroli';
-  const reporterName = reporterRel?.full_name ?? 'Warga';
+  const siteName = sosEvent.sites?.name ?? 'Wilayah Patroli';
+  const reporterName = sosEvent.profiles?.full_name ?? 'Warga';
   const categoryLabel = CATEGORY_LABELS[sosEvent.category] ?? 'Darurat';
 
   const title = isEscalation
     ? `ESKALASI SOS: ${categoryLabel}`
-    : `DARURAT SOS: ${categoryLabel}`;
+    : shouldBroadcastToResidents
+      ? `DARURAT MASSAL: ${categoryLabel}`
+      : `DARURAT SOS: ${categoryLabel}`;
   const locationHint = sosEvent.address_note ? ` (${sosEvent.address_note})` : '';
   const bodyText = isEscalation
-    ? `Belum ditanggapi! ${reporterName}${locationHint} di ${siteName} butuh bantuan segera.`
-    : `${reporterName}${locationHint} di ${siteName} memicu alarm SOS.`;
+    ? `Belum ditanggapi! ${reporterName}${locationHint} di ${siteName} butuh bantuan segera (siaran radius ${broadcastRadiusM}m).`
+    : shouldBroadcastToResidents
+      ? `${reporterName}${locationHint} di ${siteName} memicu alarm SOS darurat massal (radius ${broadcastRadiusM}m).`
+      : `${reporterName}${locationHint} di ${siteName} memicu alarm SOS regu jaga.`;
 
   const fcmData: Record<string, string> = {
     type: 'sos',
     sos_id: String(sosEvent.id),
     site_id: String(sosEvent.site_id),
     category: String(sosEvent.category),
+    tier,
+    broadcast_radius_m: String(broadcastRadiusM),
+    broadcast_to_residents: shouldBroadcastToResidents ? 'true' : 'false',
     status: String(sosEvent.status),
     is_escalation: isEscalation ? 'true' : 'false',
     latitude: String(sosEvent.latitude),
@@ -399,6 +459,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   return jsonResponse({
     ok: true,
     sos_id: sosId,
+    tier,
+    broadcast_to_residents: shouldBroadcastToResidents,
+    broadcast_radius_m: broadcastRadiusM,
     targeted_tokens: deviceTokens.length,
     delivered,
     failed,

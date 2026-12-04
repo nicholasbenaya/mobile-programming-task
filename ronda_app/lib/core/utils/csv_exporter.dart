@@ -65,6 +65,38 @@ abstract final class CsvExporter {
     required int month,
     required List<PatrolCheckin> checkins,
   }) {
+    return ExportFileResult(
+      fileName: _buildFileName(
+        prefix: 'rekap_patroli',
+        siteName: siteName,
+        year: year,
+        month: month,
+        extension: 'csv',
+      ),
+      mimeType: 'text/csv',
+      bytes: _buildCheckinsCsvBytes(checkins),
+    );
+  }
+
+  /// Exports patrol check-ins for any monthly or on-demand [CompliancePeriodRange].
+  static ExportFileResult exportPatrolCheckinsCsvForPeriod({
+    required String siteName,
+    required CompliancePeriodRange period,
+    required List<PatrolCheckin> checkins,
+  }) {
+    return ExportFileResult(
+      fileName: _buildPeriodFileName(
+        prefix: 'rekap_patroli',
+        siteName: siteName,
+        period: period,
+        extension: 'csv',
+      ),
+      mimeType: 'text/csv',
+      bytes: _buildCheckinsCsvBytes(checkins),
+    );
+  }
+
+  static Uint8List _buildCheckinsCsvBytes(List<PatrolCheckin> checkins) {
     const headers = <String>[
       'Waktu Foto (UTC)',
       'Waktu Server (UTC)',
@@ -84,6 +116,12 @@ abstract final class CsvExporter {
       'SHA-256 Foto',
       'Catatan Petugas',
       'Catatan Audit Admin',
+      'Jenis Target',
+      'Bypass QR Rusak',
+      'Drift QR-Foto (m)',
+      'Selisih QR-Foto (dtk)',
+      'Reboot Perangkat',
+      'Waktu EXIF (UTC)',
     ];
 
     final rows = checkins
@@ -91,8 +129,9 @@ abstract final class CsvExporter {
           (c) => <String>[
             c.capturedAtClient.toUtc().toIso8601String(),
             c.syncedAtServer.toUtc().toIso8601String(),
-            c.checkpointCode ?? c.checkpointId,
-            c.checkpointName ?? '',
+            c.checkpointCode ??
+                (c.isEmptyHouseCheckin ? 'RUMAH-KOSONG' : c.checkpointId),
+            c.checkpointName ?? c.emptyHouseLabel ?? '',
             c.officerName ?? c.officerId,
             c.effectiveStatus.value,
             c.autoStatus.value,
@@ -107,21 +146,19 @@ abstract final class CsvExporter {
             c.photoSha256,
             c.officerNote,
             c.reviewNote ?? '',
+            c.isEmptyHouseCheckin ? 'RUMAH_KOSONG' : 'POS_PATROLI',
+            c.isQrDamagedBypass ? 'YA' : 'TIDAK',
+            c.qrToPhotoDistanceMeters != null
+                ? c.qrToPhotoDistanceMeters!.toStringAsFixed(1)
+                : '',
+            c.qrToPhotoSeconds != null ? c.qrToPhotoSeconds.toString() : '',
+            c.deviceRebooted ? 'YA' : 'TIDAK',
+            c.exifCapturedAt?.toUtc().toIso8601String() ?? '',
           ],
         )
         .toList(growable: false);
 
-    return ExportFileResult(
-      fileName: _buildFileName(
-        prefix: 'rekap_patroli',
-        siteName: siteName,
-        year: year,
-        month: month,
-        extension: 'csv',
-      ),
-      mimeType: 'text/csv',
-      bytes: buildCsvBytes(headers: headers, rows: rows),
-    );
+    return buildCsvBytes(headers: headers, rows: rows);
   }
 
   /// Exports non-SOS incident reports for a monthly period.
@@ -142,6 +179,7 @@ abstract final class CsvExporter {
       'Catatan Penyelesaian',
       'Lintang',
       'Bujur',
+      'Anonim',
     ];
 
     final rows = reports
@@ -151,12 +189,14 @@ abstract final class CsvExporter {
             r.category.value,
             r.title,
             r.description,
-            r.reporterName ?? r.reporterId,
+            r.reporterName ??
+                (r.isAnonymous ? 'Warga (Anonim)' : r.reporterId),
             r.status.value,
             r.handledByName ?? (r.handledBy ?? ''),
             r.resolutionNote ?? '',
             r.latitude.toStringAsFixed(6),
             r.longitude.toStringAsFixed(6),
+            r.isAnonymous ? 'YA' : 'TIDAK',
           ],
         )
         .toList(growable: false);
@@ -192,6 +232,8 @@ abstract final class CsvExporter {
       'Catatan Alamat',
       'Catatan Penyelesaian',
       'Alasan Batal',
+      'Tingkat SOS',
+      'Siaran Warga',
     ];
 
     final rows = sosEvents
@@ -209,6 +251,8 @@ abstract final class CsvExporter {
             e.addressNote,
             e.resolutionNote ?? '',
             e.cancelReason ?? '',
+            e.tier.value,
+            e.isBroadcastToResidents ? 'YA' : 'TIDAK',
           ],
         )
         .toList(growable: false);
@@ -233,13 +277,53 @@ abstract final class CsvExporter {
     required int month,
     required String extension,
   }) {
-    final slug = siteName
+    final safeSlug = _slugify(siteName, fallback: 'wilayah');
+    final mm = month.toString().padLeft(2, '0');
+    return '${prefix}_${safeSlug}_${year}_$mm.$extension';
+  }
+
+  static String _buildPeriodFileName({
+    required String prefix,
+    required String siteName,
+    required CompliancePeriodRange period,
+    required String extension,
+  }) {
+    if (period.preset == CompliancePeriodPreset.monthly &&
+        period.year != null &&
+        period.month != null) {
+      return _buildFileName(
+        prefix: prefix,
+        siteName: siteName,
+        year: period.year!,
+        month: period.month!,
+        extension: extension,
+      );
+    }
+
+    final safeSlug = _slugify(siteName, fallback: 'wilayah');
+    final startYmd = _formatUtcDateCompact(period.startUtc);
+    final endInclusive = period.endUtcExclusive.subtract(
+      const Duration(milliseconds: 1),
+    );
+    final endYmd = _formatUtcDateCompact(endInclusive);
+    final rangeTag = startYmd == endYmd ? startYmd : '${startYmd}_$endYmd';
+    return '${prefix}_${safeSlug}_${period.preset.value}_$rangeTag.$extension';
+  }
+
+  static String _slugify(String raw, {required String fallback}) {
+    final slug = raw
         .trim()
         .toLowerCase()
         .replaceAll(_slugStripPattern, '_')
         .replaceAll(RegExp(r'^_+|_+$'), '');
-    final safeSlug = slug.isEmpty ? 'wilayah' : slug;
-    final mm = month.toString().padLeft(2, '0');
-    return '${prefix}_${safeSlug}_${year}_$mm.$extension';
+    return slug.isEmpty ? fallback : slug;
+  }
+
+  static String _formatUtcDateCompact(DateTime dt) {
+    final utc = dt.toUtc();
+    final yyyy = utc.year.toString().padLeft(4, '0');
+    final mm = utc.month.toString().padLeft(2, '0');
+    final dd = utc.day.toString().padLeft(2, '0');
+    return '$yyyy$mm$dd';
   }
 }

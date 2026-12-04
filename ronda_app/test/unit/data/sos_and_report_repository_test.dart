@@ -89,7 +89,12 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
   bool failEdgeDispatch = false;
 
   final List<String> dispatchedSosIds = <String>[];
+  final List<({String sosId, bool isEscalation})> dispatchCalls =
+      <({String sosId, bool isEscalation})>[];
   final List<String> uploadedResolutionPaths = <String>[];
+  Map<String, dynamic>? lastInsertedSosPayload;
+  Map<String, dynamic>? lastNearbySosArgs;
+  Map<String, dynamic>? lastBroadcastArgs;
   Map<String, dynamic>? lastDeviceTokenPayload;
   String? lastDeletedToken;
   Map<String, dynamic>? lastSosUpdate;
@@ -104,9 +109,82 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
       nextError = null;
       throw err;
     }
+    lastInsertedSosPayload = Map<String, dynamic>.from(payload);
     return <String, dynamic>{
       'id': 'sos-1',
       ...payload,
+      'triggered_at': '2026-06-10T20:00:00Z',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> rpcTriggerNearbySos({
+    required double latitude,
+    required double longitude,
+    required String category,
+    required String tier,
+    required String addressNote,
+    required String note,
+  }) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    lastNearbySosArgs = <String, dynamic>{
+      'p_lat': latitude,
+      'p_lng': longitude,
+      'p_category': category,
+      'p_tier': tier,
+      'p_address_note': addressNote,
+      'p_note': note,
+    };
+    return <String, dynamic>{
+      'id': 'sos-nearby-1',
+      'site_id': 'site-nearest',
+      'reporter_id': userId ?? 'resident-unregistered',
+      'category': category,
+      'tier': tier,
+      'broadcast_radius_m': 200,
+      'broadcast_to_residents_at':
+          tier == 'massal' ? '2026-06-10T20:00:00Z' : null,
+      'latitude': latitude,
+      'longitude': longitude,
+      'address_note': addressNote,
+      'note': note,
+      'status': 'open',
+      'triggered_at': '2026-06-10T20:00:00Z',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> rpcBroadcastSosToResidents({
+    required String sosId,
+    required int radiusMeters,
+  }) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    lastBroadcastArgs = <String, dynamic>{
+      'p_sos_id': sosId,
+      'p_radius_m': radiusMeters,
+    };
+    return <String, dynamic>{
+      'id': sosId,
+      'site_id': 'site-1',
+      'reporter_id': 'resident-1',
+      'category': 'kebakaran',
+      'tier': 'massal',
+      'broadcast_radius_m': radiusMeters,
+      'broadcast_to_residents_at': '2026-06-10T20:03:00Z',
+      'escalated_at': '2026-06-10T20:03:00Z',
+      'latitude': -7.2575,
+      'longitude': 112.7521,
+      'address_note': 'Blok C-02',
+      'note': '',
+      'status': 'open',
       'triggered_at': '2026-06-10T20:00:00Z',
     };
   }
@@ -120,6 +198,7 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
       throw const FunctionException(status: 503, details: 'Temporary error');
     }
     dispatchedSosIds.add(sosId);
+    dispatchCalls.add((sosId: sosId, isEscalation: isEscalation));
   }
 
   @override
@@ -228,37 +307,49 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
 
 class _FakeReportRemoteDataSource implements ReportRemoteDataSource {
   String? userId = 'resident-1';
+  SiteRole? callerSiteRole = SiteRole.resident;
   Object? nextError;
 
   final List<String> uploadedIncidentPhotos = <String>[];
   final List<Map<String, dynamic>> insertedReports = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> incidentReportFeedRows = <Map<String, dynamic>>[
+    <String, dynamic>{
+      'id': 'rep-1',
+      'site_id': 'site-1',
+      'reporter_id': 'resident-1',
+      'category': 'lampu_mati',
+      'title': 'Lampu jalan mati',
+      'description': 'Lampu pos 2 padam total.',
+      'photo_path': 'site-1/incidents/resident-1/rep-1.jpg',
+      'latitude': -7.2575,
+      'longitude': 112.7521,
+      'status': 'open',
+      'is_anonymous': false,
+      'created_at': '2026-06-10T10:00:00Z',
+      'updated_at': '2026-06-10T10:00:00Z',
+    },
+  ];
+  List<Map<String, dynamic>> emptyHouseCheckinRows = <Map<String, dynamic>>[];
   Map<String, dynamic>? lastReportStatusUpdate;
   Map<String, dynamic>? lastEmptyHouseUpdate;
+  Map<String, dynamic>? lastEmptyHouseReviewArgs;
 
   @override
   String? get currentUserId => userId;
+
+  @override
+  Future<SiteRole?> fetchCallerSiteRole(String siteId) async => callerSiteRole;
 
   @override
   Stream<List<Map<String, dynamic>>> watchIncidentReportRows({
     required String siteId,
     required IncidentReportFilter filter,
   }) {
-    return Stream<List<Map<String, dynamic>>>.value(<Map<String, dynamic>>[
-      <String, dynamic>{
-        'id': 'rep-1',
-        'site_id': siteId,
-        'reporter_id': 'resident-1',
-        'category': 'lampu_mati',
-        'title': 'Lampu jalan mati',
-        'description': 'Lampu pos 2 padam total.',
-        'photo_path': '$siteId/incidents/resident-1/rep-1.jpg',
-        'latitude': -7.2575,
-        'longitude': 112.7521,
-        'status': 'open',
-        'created_at': '2026-06-10T10:00:00Z',
-        'updated_at': '2026-06-10T10:00:00Z',
-      },
-    ]);
+    return Stream<List<Map<String, dynamic>>>.value(
+      incidentReportFeedRows
+          .map((row) => <String, dynamic>{...row, 'site_id': siteId})
+          .toList(growable: false),
+    );
   }
 
   @override
@@ -385,11 +476,60 @@ class _FakeReportRemoteDataSource implements ReportRemoteDataSource {
   }
 
   @override
+  Future<Map<String, dynamic>> rpcReviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    required String note,
+  }) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    lastEmptyHouseReviewArgs = <String, dynamic>{
+      'p_watch_id': watchId,
+      'p_approve': approve,
+      'p_note': note,
+    };
+    return <String, dynamic>{
+      'id': watchId,
+      'site_id': 'site-1',
+      'resident_id': 'resident-1',
+      'house_label': 'Blok B-14',
+      'latitude': -7.2575,
+      'longitude': 112.7521,
+      'start_date': '2026-06-12',
+      'end_date': '2026-06-16',
+      'emergency_contact': '08123456789',
+      'notes': 'Mohon dicek malam hari',
+      'status': approve ? 'active' : 'rejected',
+      'approved_by': userId ?? 'admin-1',
+      'approved_at': '2026-06-10T11:00:00Z',
+      'review_note': note,
+      'created_at': '2026-06-10T10:00:00Z',
+    };
+  }
+
+  @override
+  Stream<List<Map<String, dynamic>>> watchEmptyHouseCheckinRows(
+    String watchId,
+  ) {
+    return Stream<List<Map<String, dynamic>>>.value(
+      emptyHouseCheckinRows
+          .where((row) => row['empty_house_watch_id'] == watchId)
+          .toList(growable: false),
+    );
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> fetchProfilesByIds(
     List<String> userIds,
   ) async {
     return <Map<String, dynamic>>[
       <String, dynamic>{'id': 'resident-1', 'full_name': 'Siti Aminah'},
+      <String, dynamic>{'id': 'resident-2', 'full_name': 'Bapak Hendra'},
+      <String, dynamic>{'id': 'officer-1', 'full_name': 'Pak Joko'},
+      <String, dynamic>{'id': 'admin-1', 'full_name': 'Ketua RT'},
     ];
   }
 }
@@ -493,6 +633,92 @@ void main() {
       expect(active.single.reporterName, 'Siti Aminah');
       expect(active.single.responderName, 'Pak Joko');
     });
+
+    test('supports 2-tier Option C triggerSos, triggerNearbySos with 110/112 mapping, and broadcastSosToResidents', () async {
+      await expectLater(
+        repo.triggerSos(
+          siteId: 'site-1',
+          tier: SosTier.massal,
+          broadcastRadiusMeters: 25,
+          latitude: -7.2575,
+          longitude: 112.7521,
+        ),
+        throwsA(
+          isA<ValidationFailure>().having(
+            (f) => f.code,
+            'code',
+            'SOS_INVALID_RADIUS',
+          ),
+        ),
+      );
+
+      final massal = await repo.triggerSos(
+        siteId: 'site-1',
+        category: SosCategory.kebakaran,
+        tier: SosTier.massal,
+        broadcastRadiusMeters: 250,
+        latitude: -7.2575,
+        longitude: 112.7521,
+        addressNote: 'Blok D-03',
+      );
+      expect(massal.tier, SosTier.massal);
+      expect(massal.broadcastRadiusMeters, 250);
+      expect(massal.isBroadcastToResidents, isTrue);
+      expect(remote.lastInsertedSosPayload?['tier'], 'massal');
+      expect(remote.lastInsertedSosPayload?['broadcast_radius_m'], 250);
+      expect(
+        remote.lastInsertedSosPayload?['broadcast_to_residents_at'],
+        isNotNull,
+      );
+
+      // Nearby SOS routes to nearest active site and invokes FCM dispatch.
+      remote.userId = 'resident-unregistered';
+      final nearby = await repo.triggerNearbySos(
+        latitude: -7.2580,
+        longitude: 112.7525,
+        category: SosCategory.medis,
+        tier: SosTier.regu,
+        addressNote: 'Depan Minimarket',
+      );
+      expect(nearby.siteId, 'site-nearest');
+      expect(nearby.tier, SosTier.regu);
+      expect(remote.lastNearbySosArgs?['p_tier'], 'regu');
+      expect(remote.dispatchedSosIds, contains('sos-nearby-1'));
+
+      // NO_NEARBY_SITE_110_112 maps cleanly to ValidationFailure.
+      now = now.add(const Duration(seconds: 40));
+      remote.nextError = const PostgrestException(
+        message:
+            'NO_NEARBY_SITE_110_112: Tidak ditemukan wilayah ronda aktif dalam radius 1 km.',
+        code: 'P0002',
+      );
+      await expectLater(
+        repo.triggerNearbySos(
+          latitude: -7.9000,
+          longitude: 113.0000,
+        ),
+        throwsA(
+          isA<ValidationFailure>()
+              .having((f) => f.code, 'code', 'NO_NEARBY_SITE_110_112')
+              .having((f) => f.message, 'message', contains('110')),
+        ),
+      );
+
+      // Staff manual broadcast escalates to residents and invokes dispatch-sos-alert with isEscalation=true.
+      remote.userId = 'officer-1';
+      final broadcasted = await repo.broadcastSosToResidents(
+        sosId: 'sos-1',
+        radiusMeters: 200,
+      );
+      expect(broadcasted.tier, SosTier.massal);
+      expect(broadcasted.isBroadcastToResidents, isTrue);
+      expect(remote.lastBroadcastArgs?['p_sos_id'], 'sos-1');
+      expect(remote.lastBroadcastArgs?['p_radius_m'], 200);
+      expect(
+        remote.dispatchCalls.last,
+        (sosId: 'sos-1', isEscalation: true),
+      );
+    });
   });
 
   group('SupabaseReportRepository', () {
@@ -589,8 +815,29 @@ void main() {
         emergencyContact: '08123456789',
         notes: 'Mohon dicek malam hari',
       );
-      expect(watch.status, EmptyHouseStatus.active);
+      expect(watch.status, EmptyHouseStatus.pendingApproval);
 
+      // Admin approves and rejects empty house watches via review_empty_house_watch RPC.
+      remote.userId = 'admin-1';
+      final approved = await repo.approveEmptyHouseWatch(
+        watchId: watch.id,
+        approve: true,
+        note: 'Terverifikasi oleh Ketua RT',
+      );
+      expect(approved.status, EmptyHouseStatus.active);
+      expect(approved.approvedBy, 'admin-1');
+      expect(approved.reviewNote, 'Terverifikasi oleh Ketua RT');
+      expect(remote.lastEmptyHouseReviewArgs?['p_approve'], isTrue);
+
+      final rejected = await repo.reviewEmptyHouseWatch(
+        watchId: watch.id,
+        approve: false,
+        note: 'Alamat rumah belum sesuai',
+      );
+      expect(rejected.status, EmptyHouseStatus.rejected);
+      expect(remote.lastEmptyHouseReviewArgs?['p_approve'], isFalse);
+
+      remote.userId = 'resident-1';
       final returned = await repo.markResidentReturned(watch.id);
       expect(returned.status, EmptyHouseStatus.returned);
 
@@ -608,6 +855,94 @@ void main() {
         repo.markResidentReturned('other-resident-watch'),
         throwsA(isA<PermissionFailure>()),
       );
+    });
+
+    test('passes isAnonymous, masks anonymous reporters for residents only, and streams empty-house check-ins', () async {
+      final submitted = await repo.submitIncidentReport(
+        siteId: 'site-1',
+        category: IncidentCategory.gangguanKetertiban,
+        title: 'Suara bising tengah malam',
+        description: 'Kerumunan depan taman bermain pukul 01:00.',
+        localPhotoPath: '/local/bising.jpg',
+        latitude: -7.2575,
+        longitude: 112.7521,
+        isAnonymous: true,
+        clientEventId: 'rep-anon-1',
+      );
+      expect(submitted.isAnonymous, isTrue);
+      expect(remote.insertedReports.last['is_anonymous'], isTrue);
+
+      remote.incidentReportFeedRows = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'rep-anon',
+          'site_id': 'site-1',
+          'reporter_id': 'resident-2',
+          'category': 'gangguan_ketertiban',
+          'title': 'Suara bising tengah malam',
+          'description': 'Kerumunan depan taman bermain.',
+          'photo_path': 'site-1/incidents/resident-2/rep-anon.jpg',
+          'latitude': -7.2575,
+          'longitude': 112.7521,
+          'status': 'open',
+          'is_anonymous': true,
+          'created_at': '2026-06-10T18:00:00Z',
+          'updated_at': '2026-06-10T18:00:00Z',
+        },
+      ];
+
+      // Resident caller sees Warga (Anonim) and masked reporterId.
+      remote.userId = 'resident-1';
+      remote.callerSiteRole = SiteRole.resident;
+      final residentView = await repo.watchIncidentReports(siteId: 'site-1').first;
+      expect(residentView.single.isAnonymous, isTrue);
+      expect(residentView.single.reporterName, 'Warga (Anonim)');
+      expect(
+        residentView.single.reporterId,
+        '00000000-0000-0000-0000-000000000000',
+      );
+
+      // Officer/Admin caller sees the true reporter name while isAnonymous stays true.
+      remote.userId = 'officer-1';
+      remote.callerSiteRole = SiteRole.officer;
+      final staffView = await repo.watchIncidentReports(siteId: 'site-1').first;
+      expect(staffView.single.isAnonymous, isTrue);
+      expect(staffView.single.reporterName, 'Bapak Hendra');
+      expect(staffView.single.reporterId, 'resident-2');
+
+      // Empty house check-in stream maps no-QR check-ins with hydrated officer names.
+      remote.emptyHouseCheckinRows = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'chk-ehw-1',
+          'client_event_id': 'evt-ehw-1',
+          'site_id': 'site-1',
+          'checkpoint_id': null,
+          'empty_house_watch_id': 'watch-1',
+          'empty_house_watches': <String, dynamic>{'house_label': 'Blok B-14'},
+          'officer_id': 'officer-1',
+          'qr_token_version_scanned': 0,
+          'photo_path': 'site-1/checkins/officer-1/evt-ehw-1.jpg',
+          'photo_sha256': 'a' * 64,
+          'captured_at_client': '2026-06-13T18:10:00Z',
+          'synced_at_server': '2026-06-13T18:10:05Z',
+          'latitude': -7.2575,
+          'longitude': 112.7521,
+          'accuracy_m': 8.5,
+          'distance_m': 6.0,
+          'is_mocked': false,
+          'is_offline_submission': false,
+          'officer_note': 'Pagar terkunci, lampu teras menyala',
+          'auto_status': 'auto_verified',
+          'flag_reasons': <String>[],
+          'effective_status': 'auto_verified',
+          'created_at': '2026-06-13T18:10:05Z',
+        },
+      ];
+
+      final logs = await repo.watchEmptyHouseCheckins('watch-1').first;
+      expect(logs, hasLength(1));
+      expect(logs.single.isEmptyHouseCheckin, isTrue);
+      expect(logs.single.emptyHouseLabel, 'Blok B-14');
+      expect(logs.single.officerName, 'Pak Joko');
     });
   });
 }

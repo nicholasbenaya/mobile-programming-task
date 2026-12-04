@@ -7,6 +7,7 @@ interface OpenSosRow {
   id: string;
   site_id: string;
   triggered_at: string;
+  broadcast_to_residents_at: string | null;
   sites: {
     sos_escalation_minutes: number;
   } | null;
@@ -57,7 +58,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const adminClient = createClient(supabaseUrl, serviceRoleKey);
   const { data: openEvents, error: queryError } = await adminClient
     .from('sos_events')
-    .select('id, site_id, triggered_at, sites!inner(sos_escalation_minutes)')
+    .select(
+      'id, site_id, triggered_at, broadcast_to_residents_at, sites!inner(sos_escalation_minutes)',
+    )
     .eq('status', 'open')
     .is('escalated_at', null);
 
@@ -86,9 +89,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // Optimistic guard prevents double-escalation across concurrent cron triggers.
+    const escalationUpdates: Record<string, string> = {
+      escalated_at: nowIso,
+    };
+    if (!row.broadcast_to_residents_at) {
+      escalationUpdates.broadcast_to_residents_at = nowIso;
+    }
+
     const { data: claimed, error: updateError } = await adminClient
       .from('sos_events')
-      .update({ escalated_at: nowIso })
+      .update(escalationUpdates)
       .eq('id', row.id)
       .eq('status', 'open')
       .is('escalated_at', null)

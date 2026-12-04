@@ -542,6 +542,13 @@ class SupabaseScheduleRepository implements ScheduleRepository {
     required String siteId,
     required AutoScheduleConfig config,
   }) async {
+    if (config.officersPerShift < 1) {
+      throw const ValidationFailure(
+        message: 'Jumlah petugas per shift minimal 1.',
+        code: 'SCHED_INVALID_SLOTS',
+      );
+    }
+
     try {
       // Pad range by 1 day on both sides to catch overnight boundary overlaps.
       final existingRows = await _remote.fetchScheduleRows(
@@ -553,22 +560,95 @@ class SupabaseScheduleRepository implements ScheduleRepository {
           .map(DtoMappers.patrolScheduleFromMap)
           .toList(growable: false);
 
-      final drafts = AutoSchedulerService.generate(
+      final rawDrafts = AutoSchedulerService.generate(
         siteId: siteId,
         config: config,
         existingSchedules: existing,
       );
 
-      if (drafts.isEmpty) {
+      if (rawDrafts.isEmpty) {
+        return const <PatrolSchedule>[];
+      }
+
+      // Cap total crew per shift window at officersPerShift and guard against officer overlaps.
+      final occupied = <PatrolSchedule>[...existing];
+      final acceptedDrafts = <GeneratedShiftDraft>[];
+      var syntheticCounter = 0;
+
+      for (final draft in rawDrafts) {
+        final existingInSlot = occupied.where((s) {
+          if (s.siteId != siteId || !s.status.countsForCollision) {
+            return false;
+          }
+          if (s.startsAt.toUtc() != draft.startsAt.toUtc() ||
+              s.endsAt.toUtc() != draft.endsAt.toUtc()) {
+            return false;
+          }
+          return s.templateId == draft.templateId ||
+              s.shiftName.trim().toLowerCase() ==
+                  draft.shiftName.trim().toLowerCase();
+        }).length;
+
+        if (existingInSlot >= config.officersPerShift) {
+          continue;
+        }
+        if (ShiftCollisionRules.hasOfficerCollision(
+          siteId: siteId,
+          officerId: draft.officerId,
+          startsAt: draft.startsAt,
+          endsAt: draft.endsAt,
+          existingSchedules: occupied,
+        )) {
+          continue;
+        }
+
+        acceptedDrafts.add(draft);
+        occupied.add(
+          PatrolSchedule(
+            id: 'accepted-draft-${syntheticCounter++}',
+            siteId: siteId,
+            officerId: draft.officerId,
+            templateId: draft.templateId,
+            shiftName: draft.shiftName,
+            shiftDate: draft.shiftDate,
+            startsAt: draft.startsAt,
+            endsAt: draft.endsAt,
+            status: ScheduleStatus.scheduled,
+            createdAt: draft.shiftDate,
+          ),
+        );
+      }
+
+      if (acceptedDrafts.isEmpty) {
         return const <PatrolSchedule>[];
       }
 
       final insertedRows = await _remote.insertScheduleRows(
-        drafts.map((d) => d.toInsertMap()).toList(growable: false),
+        acceptedDrafts.map((d) => d.toInsertMap()).toList(growable: false),
       );
-      return insertedRows
-          .map(DtoMappers.patrolScheduleFromMap)
-          .toList(growable: false);
+      final missingNameOfficerIds = <String>{
+        for (final row in insertedRows)
+          if (row['officer_name'] == null &&
+              row['profiles'] == null &&
+              row['officer_id'] is String &&
+              (row['officer_id'] as String).isNotEmpty)
+            row['officer_id'] as String,
+      };
+      final namesById = await _fetchProfileNames(
+        missingNameOfficerIds.toList(growable: false),
+      );
+
+      return insertedRows.map((row) {
+        final enriched = Map<String, dynamic>.from(row);
+        final officerId = row['officer_id'] as String?;
+        if (officerId != null &&
+            enriched['officer_name'] == null &&
+            enriched['profiles'] == null &&
+            namesById.containsKey(officerId)) {
+          enriched['officer_name'] = namesById[officerId];
+        }
+        return DtoMappers.patrolScheduleFromMap(enriched);
+      }).toList(growable: false);
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }

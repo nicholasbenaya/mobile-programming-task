@@ -6,7 +6,7 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
-/// Pinned emergency banner rendered across Admin and Officer shells only when an SOS is active.
+/// Pinned crimson emergency banner across Staff shells, and across Resident shells on 200 m broadcast.
 class ActiveSosBanner extends ConsumerWidget {
   const ActiveSosBanner({
     super.key,
@@ -19,18 +19,23 @@ class ActiveSosBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!role.isStaff) {
-      return const SizedBox.shrink();
-    }
-
     final activeList = ref.watch(activeSosEventsProvider(siteId)).asData?.value;
     if (activeList == null || activeList.isEmpty) {
       return const SizedBox.shrink();
     }
 
     final primarySos = activeList.first;
+    if (!role.isStaff && !primarySos.isBroadcastToResidents) {
+      return const SizedBox.shrink();
+    }
+
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
+    final headline = primarySos.isEscalated
+        ? 'ESKALASI SOS: ${primarySos.category.labelId}'
+        : (primarySos.isBroadcastToResidents
+              ? 'DARURAT MASSAL 200 M: ${primarySos.category.labelId}'
+              : 'DARURAT SOS AKTIF: ${primarySos.category.labelId}');
 
     return Material(
       color: tokens.statusEmergency,
@@ -41,11 +46,7 @@ class ActiveSosBanner extends ConsumerWidget {
         ),
         child: Row(
           children: [
-            Icon(
-              Icons.emergency_rounded,
-              color: tokens.onStatusEmergency,
-              size: 22,
-            ),
+            Icon(Icons.emergency_rounded, color: tokens.onStatusEmergency, size: 22),
             const SizedBox(width: CivicTokens.spaceSm),
             Expanded(
               child: Column(
@@ -53,9 +54,7 @@ class ActiveSosBanner extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    primarySos.isEscalated
-                        ? 'ESKALASI SOS: ${primarySos.category.labelId}'
-                        : 'DARURAT SOS AKTIF: ${primarySos.category.labelId}',
+                    headline,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textTheme.labelLarge?.copyWith(

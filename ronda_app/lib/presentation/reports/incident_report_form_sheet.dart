@@ -15,7 +15,8 @@ import 'package:ronda_app/providers/report_providers.dart';
 
 typedef ReportPhotoPicker = Future<String?> Function(ImageSource source);
 
-/// Bottom sheet form for creating a non-SOS incident/facility report with photo & map pin.
+/// V3 bottom sheet form for creating a non-SOS Laporan Lingkungan with
+/// 5+1 categories, optional anonymous toggle, photo evidence, and map pin.
 class IncidentReportFormSheet extends ConsumerStatefulWidget {
   const IncidentReportFormSheet({
     super.key,
@@ -36,7 +37,8 @@ class _IncidentReportFormSheetState
   final _formKey = GlobalKey<FormState>();
   final _titleCtrl = TextEditingController();
   final _descriptionCtrl = TextEditingController();
-  IncidentCategory _category = IncidentCategory.kerusakanFasilitas;
+  IncidentCategory _category = IncidentCategory.utilitas;
+  bool _isAnonymous = false;
   String? _localPhotoPath;
   late LatLng _pinLocation;
   bool _isSubmitting = false;
@@ -81,7 +83,9 @@ class _IncidentReportFormSheetState
     FocusScope.of(context).unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_localPhotoPath == null || _localPhotoPath!.trim().isEmpty) {
-      setState(() => _errorMessage = 'Lampirkan foto bukti kejadian terlebih dahulu.');
+      setState(
+        () => _errorMessage = 'Lampirkan foto bukti kondisi terlebih dahulu.',
+      );
       return;
     }
 
@@ -100,6 +104,7 @@ class _IncidentReportFormSheetState
             localPhotoPath: _localPhotoPath!,
             latitude: _pinLocation.latitude,
             longitude: _pinLocation.longitude,
+            isAnonymous: _isAnonymous,
           );
       if (!mounted) return;
       Navigator.of(context).pop(created);
@@ -132,19 +137,23 @@ class _IncidentReportFormSheetState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Buat Laporan Kejadian Non-SOS', style: textTheme.titleLarge),
+              Text('Buat Laporan Lingkungan', style: textTheme.titleLarge),
               if (!isOnline) ...[
                 const SizedBox(height: CivicTokens.spaceSm),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: tokens.statusFlaggedTint,
-                    borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                    borderRadius: BorderRadius.circular(
+                      CivicTokens.radiusControl,
+                    ),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(CivicTokens.spaceSm),
                     child: Text(
                       'Mode offline aktif: laporan akan disimpan ke antrean dan dikirim otomatis saat jaringan kembali.',
-                      style: textTheme.bodySmall?.copyWith(color: tokens.statusFlagged),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.statusFlagged,
+                      ),
                     ),
                   ),
                 ),
@@ -154,7 +163,9 @@ class _IncidentReportFormSheetState
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: tokens.statusEmergencyTint,
-                    borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                    borderRadius: BorderRadius.circular(
+                      CivicTokens.radiusControl,
+                    ),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(CivicTokens.spaceSm),
@@ -171,12 +182,25 @@ class _IncidentReportFormSheetState
               DropdownButtonFormField<IncidentCategory>(
                 initialValue: _category,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Kategori Laporan'),
+                decoration: const InputDecoration(
+                  labelText: 'Kategori Laporan',
+                ),
                 items: [
-                  for (final cat in IncidentCategory.values)
+                  for (final cat in v3IncidentCategories)
                     DropdownMenuItem(
                       value: cat,
-                      child: Text(cat.labelId, overflow: TextOverflow.ellipsis),
+                      child: Row(
+                        children: [
+                          Icon(cat.icon, size: 16, color: tokens.inkSecondary),
+                          const SizedBox(width: CivicTokens.spaceSm),
+                          Expanded(
+                            child: Text(
+                              cat.labelId,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                 ],
                 onChanged: _isSubmitting
@@ -201,12 +225,31 @@ class _IncidentReportFormSheetState
                 enabled: !_isSubmitting,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  labelText: 'Deskripsi Kejadian',
-                  hintText: 'Jelaskan lokasi patokan dan kondisi saat ini',
+                  labelText: 'Deskripsi Kondisi',
+                  hintText: 'Jelaskan patokan lokasi dan kondisi saat ini',
                 ),
                 validator: (v) => (v ?? '').trim().length < 5
-                    ? 'Deskripsi kejadian minimal 5 karakter.'
+                    ? 'Deskripsi kondisi minimal 5 karakter.'
                     : null,
+              ),
+              const SizedBox(height: CivicTokens.spaceMd),
+              Material(
+                color: tokens.surfaceSubtle,
+                borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                clipBehavior: Clip.antiAlias,
+                child: SwitchListTile(
+                  value: _isAnonymous,
+                  onChanged: _isSubmitting
+                      ? null
+                      : (value) => setState(() => _isAnonymous = value),
+                  title: const Text('Sembunyikan Nama Saya'),
+                  subtitle: Text(
+                    'Warga lain melihat laporan sebagai Warga (Anonim), namun pengurus dan petugas tetap dapat melihat identitas untuk verifikasi.',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(height: CivicTokens.spaceMd),
               Row(
@@ -236,31 +279,37 @@ class _IncidentReportFormSheetState
                 const SizedBox(height: CivicTokens.spaceXs),
                 Text(
                   'Foto bukti siap dikirim.',
-                  style: textTheme.bodySmall?.copyWith(color: tokens.statusVerified),
+                  style: textTheme.bodySmall?.copyWith(
+                    color: tokens.statusVerified,
+                  ),
                 ),
               ],
               const SizedBox(height: CivicTokens.spaceMd),
               Text(
                 'Ketuk peta untuk menyesuaikan titik lokasi (${ForensicStrip.formatCoordinates(_pinLocation.latitude, _pinLocation.longitude)})',
-                style: textTheme.labelSmall?.copyWith(color: tokens.inkSecondary),
+                style: textTheme.labelSmall?.copyWith(
+                  color: tokens.inkSecondary,
+                ),
               ),
               const SizedBox(height: CivicTokens.spaceXs),
               ClipRRect(
                 borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
                 child: SizedBox(
-                  height: 150,
+                  height: 148,
                   child: ColoredBox(
                     color: tokens.surfaceSubtle,
                     child: FlutterMap(
                       options: MapOptions(
                         initialCenter: _pinLocation,
                         initialZoom: 16,
-                        onTap: (_, point) => setState(() => _pinLocation = point),
+                        onTap: (_, point) =>
+                            setState(() => _pinLocation = point),
                       ),
                       children: [
                         if (enableTiles)
                           TileLayer(
-                            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            urlTemplate:
+                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                             userAgentPackageName: 'id.rondadigital.ronda_app',
                           ),
                         MarkerLayer(
@@ -286,7 +335,9 @@ class _IncidentReportFormSheetState
               FilledButton.icon(
                 onPressed: _isSubmitting ? null : _submit,
                 icon: const Icon(Icons.send_outlined),
-                label: Text(_isSubmitting ? 'Mengirim Laporan...' : 'Kirim Laporan'),
+                label: Text(
+                  _isSubmitting ? 'Mengirim Laporan...' : 'Kirim Laporan',
+                ),
               ),
             ],
           ),

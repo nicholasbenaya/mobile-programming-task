@@ -13,7 +13,8 @@ import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 
-/// Filterable non-SOS incident & facility reporting list with creation and Staff triage sheets.
+/// V3 site-wide Laporan Lingkungan list with anti-duplicate visibility,
+/// 5+1 categories, anonymous reporter masking, and Staff triage.
 class IncidentReportListView extends ConsumerStatefulWidget {
   const IncidentReportListView({
     super.key,
@@ -46,6 +47,7 @@ class _IncidentReportListViewState
     final created = await showModalBottomSheet<IncidentReport>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => IncidentReportFormSheet(
         site: widget.site,
         photoPicker: widget.photoPicker,
@@ -53,7 +55,7 @@ class _IncidentReportListViewState
     );
     if (created != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Laporan kejadian berhasil dikirim.')),
+        const SnackBar(content: Text('Laporan lingkungan berhasil dikirim.')),
       );
     }
   }
@@ -62,6 +64,7 @@ class _IncidentReportListViewState
     final updated = await showModalBottomSheet<IncidentReport>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => IncidentTriageSheet(report: report),
     );
     if (updated != null && mounted) {
@@ -85,103 +88,129 @@ class _IncidentReportListViewState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            border: Border(bottom: BorderSide(color: tokens.borderHairline)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            CivicTokens.spaceLg,
+            CivicTokens.spaceSm,
+            CivicTokens.spaceLg,
+            CivicTokens.spaceSm,
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: CivicTokens.spaceLg,
-              vertical: CivicTokens.spaceMd,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: CivicTokens.spaceMd,
+                    vertical: CivicTokens.spaceSm,
+                  ),
                   child: Row(
                     children: [
-                      ChoiceChip(
-                        label: const Text('Semua'),
-                        selected: _selectedStatus == null,
-                        onSelected: (_) =>
-                            setState(() => _selectedStatus = null),
+                      Icon(
+                        Icons.visibility_outlined,
+                        size: 16,
+                        color: tokens.inkSecondary,
                       ),
                       const SizedBox(width: CivicTokens.spaceSm),
-                      for (final status in IncidentStatus.values) ...[
-                        ChoiceChip(
-                          label: Text(status.labelId),
-                          selected: _selectedStatus == status,
-                          onSelected: (_) =>
-                              setState(() => _selectedStatus = status),
+                      Expanded(
+                        child: Text(
+                          'Laporan lingkungan terlihat bersama di wilayah agar masalah serupa tidak dilaporkan berulang.',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
                         ),
-                        const SizedBox(width: CivicTokens.spaceSm),
-                      ],
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: CivicTokens.spaceSm),
-                Row(
+              ),
+              const SizedBox(height: CivicTokens.spaceSm),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
                   children: [
-                    Expanded(
-                      child: DropdownButtonFormField<IncidentCategory?>(
-                        initialValue: _selectedCategory,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Kategori',
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                        ),
-                        items: [
-                          const DropdownMenuItem<IncidentCategory?>(
-                            value: null,
-                            child: Text('Semua Kategori'),
-                          ),
-                          for (final cat in IncidentCategory.values)
-                            DropdownMenuItem<IncidentCategory?>(
-                              value: cat,
-                              child: Text(
-                                cat.labelId,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: (v) => setState(() => _selectedCategory = v),
-                      ),
+                    ChoiceChip(
+                      label: const Text('Semua'),
+                      selected: _selectedStatus == null,
+                      onSelected: (_) => setState(() => _selectedStatus = null),
                     ),
                     const SizedBox(width: CivicTokens.spaceSm),
-                    FilledButton.icon(
-                      onPressed: _openCreateForm,
-                      icon: const Icon(Icons.add_comment_outlined, size: 18),
-                      label: const Text('Buat Laporan'),
-                    ),
+                    for (final status in IncidentStatus.values) ...[
+                      ChoiceChip(
+                        label: Text(status.labelId),
+                        selected: _selectedStatus == status,
+                        onSelected: (_) =>
+                            setState(() => _selectedStatus = status),
+                      ),
+                      const SizedBox(width: CivicTokens.spaceSm),
+                    ],
                   ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: CivicTokens.spaceSm),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<IncidentCategory?>(
+                      initialValue: _selectedCategory,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Kategori',
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                      ),
+                      items: [
+                        const DropdownMenuItem<IncidentCategory?>(
+                          value: null,
+                          child: Text('Semua Kategori'),
+                        ),
+                        for (final cat in v3IncidentCategories)
+                          DropdownMenuItem<IncidentCategory?>(
+                            value: cat,
+                            child: Text(
+                              cat.labelId,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => _selectedCategory = v),
+                    ),
+                  ),
+                  const SizedBox(width: CivicTokens.spaceSm),
+                  FilledButton.icon(
+                    onPressed: _openCreateForm,
+                    icon: const Icon(Icons.add_comment_outlined, size: 18),
+                    label: const Text('Buat Laporan'),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         Expanded(
           child: reportsAsync.when(
             loading: () => const LoadingStateView(
-              message: 'Memuat daftar laporan kejadian wilayah...',
+              message: 'Memuat daftar laporan lingkungan wilayah...',
             ),
             error: (error, _) => ErrorStateView.fromFailure(
               AppFailure.fromException(error),
-              title: 'Gagal memuat laporan kejadian',
+              title: 'Gagal memuat laporan lingkungan',
               onRetry: () => ref.invalidate(incidentReportsProvider(_queryKey)),
             ),
             data: (reports) {
               if (reports.isEmpty) {
                 return EmptyStateView(
-                  title: 'Belum ada laporan kejadian',
+                  title: 'Belum ada laporan lingkungan',
                   description: hasFilters
                       ? 'Tidak ada laporan yang cocok dengan filter status atau kategori saat ini.'
-                      : 'Laporkan kerusakan fasilitas, lampu jalan mati, atau temuan non-SOS di wilayah Anda.',
+                      : 'Laporkan gangguan lampu, saluran air, ketertiban, atau kebersihan di wilayah Anda.',
                   icon: Icons.assignment_outlined,
                   actionLabel: hasFilters ? 'Reset Filter' : 'Buat Laporan',
                   onAction: hasFilters
@@ -194,13 +223,28 @@ class _IncidentReportListViewState
               }
 
               return ListView.separated(
-                padding: const EdgeInsets.all(CivicTokens.spaceLg),
+                padding: const EdgeInsets.fromLTRB(
+                  CivicTokens.spaceLg,
+                  CivicTokens.spaceXs,
+                  CivicTokens.spaceLg,
+                  CivicTokens.space2xl,
+                ),
                 itemCount: reports.length,
                 separatorBuilder: (_, _) =>
                     const SizedBox(height: CivicTokens.spaceMd),
                 itemBuilder: (context, index) {
                   final item = reports[index];
-                  return Card(
+                  final reporterLabel = formatIncidentReporterLabel(
+                    item,
+                    viewerRole: widget.role,
+                  );
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceElevated,
+                      borderRadius: BorderRadius.circular(
+                        CivicTokens.radiusCard,
+                      ),
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.all(CivicTokens.spaceLg),
                       child: Column(
@@ -213,13 +257,30 @@ class _IncidentReportListViewState
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(item.title, style: textTheme.titleMedium),
-                                    const SizedBox(height: 2),
                                     Text(
-                                      '${item.category.labelId} · ${item.reporterName ?? 'Anggota Wilayah'}',
-                                      style: textTheme.bodySmall?.copyWith(
-                                        color: tokens.inkSecondary,
-                                      ),
+                                      item.title,
+                                      style: textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          item.category.icon,
+                                          size: 14,
+                                          color: tokens.inkSecondary,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Expanded(
+                                          child: Text(
+                                            '${item.category.labelId} · $reporterLabel',
+                                            style: textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color: tokens.inkSecondary,
+                                                ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
@@ -240,7 +301,9 @@ class _IncidentReportListViewState
                             entries: [
                               ForensicEntry(
                                 label: 'Dilaporkan',
-                                value: formatForensicWibDateTime(item.createdAt),
+                                value: formatForensicWibDateTime(
+                                  item.createdAt,
+                                ),
                                 icon: Icons.schedule_outlined,
                               ),
                               ForensicEntry(
@@ -264,7 +327,7 @@ class _IncidentReportListViewState
                             ),
                           ],
                           if (widget.role.isStaff) ...[
-                            const SizedBox(height: CivicTokens.spaceSm),
+                            const SizedBox(height: CivicTokens.spaceMd),
                             OutlinedButton.icon(
                               onPressed: () => _openTriage(item),
                               icon: const Icon(Icons.rule_outlined, size: 18),

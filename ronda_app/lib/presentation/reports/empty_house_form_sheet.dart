@@ -11,7 +11,8 @@ import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
 
-/// Resident bottom sheet for creating a private Lapor Rumah Kosong / Mudik watch.
+/// V3 Resident bottom sheet for requesting a confidential Titip Rumah Kosong watch
+/// that enters pengurus approval before becoming a temporary patrol priority.
 class EmptyHouseFormSheet extends ConsumerStatefulWidget {
   const EmptyHouseFormSheet({super.key, required this.activeMembership});
 
@@ -125,18 +126,33 @@ class _EmptyHouseFormSheetState extends ConsumerState<EmptyHouseFormSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Ajukan Lapor Rumah Kosong', style: textTheme.titleLarge),
-              const SizedBox(height: CivicTokens.spaceXs),
-              Text(
-                'Data ini bersifat rahasia dan hanya ditampilkan kepada petugas jaga dan admin wilayah Anda.',
-                style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
+              Text('Ajukan Titip Rumah Kosong', style: textTheme.titleLarge),
+              const SizedBox(height: CivicTokens.spaceSm),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(
+                    CivicTokens.radiusControl,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                  child: Text(
+                    'Data rumah kosong bersifat rahasia dan hanya terlihat oleh Anda, pengurus, serta petugas jaga. Setelah disetujui pengurus, rumah Anda menjadi prioritas patroli sementara.',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                ),
               ),
               if (_errorMessage != null) ...[
                 const SizedBox(height: CivicTokens.spaceSm),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: tokens.statusEmergencyTint,
-                    borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                    borderRadius: BorderRadius.circular(
+                      CivicTokens.radiusControl,
+                    ),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(CivicTokens.spaceSm),
@@ -189,13 +205,16 @@ class _EmptyHouseFormSheetState extends ConsumerState<EmptyHouseFormSheet> {
                 maxLines: 2,
                 decoration: const InputDecoration(
                   labelText: 'Catatan untuk Petugas Patroli (Opsional)',
-                  hintText: 'Contoh: Lampu teras menyala otomatis pukul 18.00',
+                  hintText:
+                      'Contoh: Lampu teras menyala otomatis pukul 18.00',
                 ),
               ),
               const SizedBox(height: CivicTokens.spaceMd),
               Text(
                 'Titik lokasi rumah (${ForensicStrip.formatCoordinates(_pinLocation.latitude, _pinLocation.longitude)})',
-                style: textTheme.labelSmall?.copyWith(color: tokens.inkSecondary),
+                style: textTheme.labelSmall?.copyWith(
+                  color: tokens.inkSecondary,
+                ),
               ),
               const SizedBox(height: CivicTokens.spaceXs),
               ClipRRect(
@@ -208,12 +227,14 @@ class _EmptyHouseFormSheetState extends ConsumerState<EmptyHouseFormSheet> {
                       options: MapOptions(
                         initialCenter: _pinLocation,
                         initialZoom: 16,
-                        onTap: (_, point) => setState(() => _pinLocation = point),
+                        onTap: (_, point) =>
+                            setState(() => _pinLocation = point),
                       ),
                       children: [
                         if (enableTiles)
                           TileLayer(
-                            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            urlTemplate:
+                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                             userAgentPackageName: 'id.rondadigital.ronda_app',
                           ),
                         MarkerLayer(
@@ -239,7 +260,11 @@ class _EmptyHouseFormSheetState extends ConsumerState<EmptyHouseFormSheet> {
               FilledButton.icon(
                 onPressed: _isSubmitting ? null : _submit,
                 icon: const Icon(Icons.shield_outlined),
-                label: Text(_isSubmitting ? 'Menyimpan...' : 'Simpan Lapor Mudik'),
+                label: Text(
+                  _isSubmitting
+                      ? 'Mengirim Pengajuan...'
+                      : 'Kirim Pengajuan Titip Rumah',
+                ),
               ),
             ],
           ),

@@ -2,83 +2,85 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/reports/empty_house_checkin_screen.dart';
 import 'package:ronda_app/presentation/reports/empty_house_form_sheet.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
 
-/// Privacy-scoped Lapor Rumah Kosong / Mudik screen.
-/// Residents strictly see only their own watches; Staff see site watches for patrol priority.
+enum _StaffWatchFilter { all, pending, active }
+
+/// V3 privacy-scoped Titip Rumah Kosong screen.
+/// Residents see only their own watches plus Officer patrol photo history.
+/// Admins approve/reject pending requests; Staff perform no-QR live photo check-ins.
 class EmptyHouseListView extends ConsumerStatefulWidget {
-  const EmptyHouseListView({super.key, required this.activeMembership});
+  const EmptyHouseListView({
+    super.key,
+    required this.activeMembership,
+    this.onOpenOfficerCheckin,
+  });
 
   final SiteMembershipWithSite activeMembership;
+  final Future<void> Function(EmptyHouseWatch watch)? onOpenOfficerCheckin;
 
   @override
   ConsumerState<EmptyHouseListView> createState() => _EmptyHouseListViewState();
 }
 
 class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
-  bool _activeOnly = true;
+  _StaffWatchFilter _staffFilter = _StaffWatchFilter.all;
 
   String get _siteId => widget.activeMembership.site.id;
   SiteRole get _role => widget.activeMembership.membership.role;
   String get _userId => widget.activeMembership.membership.userId;
 
+  Future<void> _runWatchAction(Future<void> Function() action, String okMsg) async {
+    try {
+      await action();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(okMsg)));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppFailure.fromException(error).message)),
+        );
+      }
+    }
+  }
+
   Future<void> _openCreateForm() async {
     final created = await showModalBottomSheet<EmptyHouseWatch>(
       context: context,
       isScrollControlled: true,
-      builder: (_) =>
-          EmptyHouseFormSheet(activeMembership: widget.activeMembership),
+      useSafeArea: true,
+      builder: (_) => EmptyHouseFormSheet(activeMembership: widget.activeMembership),
     );
     if (created != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Lapor rumah kosong berhasil dikirim ke petugas jaga.'),
-        ),
+        const SnackBar(content: Text('Pengajuan titip rumah kosong dikirim dan menunggu persetujuan pengurus.')),
       );
     }
   }
 
-  Future<void> _markReturned(EmptyHouseWatch watch) async {
-    try {
-      await ref
-          .read(reportActionControllerProvider.notifier)
-          .markResidentReturned(siteId: _siteId, watchId: watch.id);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Status rumah kosong ditandai sudah kembali.'),
-        ),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppFailure.fromException(error).message)),
-      );
+  Future<void> _openOfficerCheckin(EmptyHouseWatch watch) async {
+    if (widget.onOpenOfficerCheckin != null) {
+      await widget.onOpenOfficerCheckin!(watch);
+      return;
     }
-  }
-
-  Future<void> _cancelWatch(EmptyHouseWatch watch) async {
-    try {
-      await ref
-          .read(reportActionControllerProvider.notifier)
-          .cancelEmptyHouseWatch(siteId: _siteId, watchId: watch.id);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pengajuan pantauan rumah dibatalkan.')),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppFailure.fromException(error).message)),
-      );
+    final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
+      MaterialPageRoute(builder: (_) => EmptyHouseCheckinScreen(site: widget.activeMembership.site, watch: watch)),
+    );
+    if (outcome != null && mounted) {
+      ref.invalidate(emptyHouseCheckinsProvider(watch.id));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(outcome.isQueuedOffline ? 'Foto pemeriksaan rumah disimpan ke antrean offline.' : 'Foto pemeriksaan rumah kosong berhasil dikirim.'),
+      ));
     }
   }
 
@@ -87,11 +89,10 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final watchesAsync = ref.watch(emptyHouseWatchesProvider(_siteId));
+    final notifier = ref.read(reportActionControllerProvider.notifier);
 
     return watchesAsync.when(
-      loading: () => const LoadingStateView(
-        message: 'Memuat data pantauan rumah kosong...',
-      ),
+      loading: () => const LoadingStateView(message: 'Memuat data pantauan rumah kosong...'),
       error: (error, _) => ErrorStateView.fromFailure(
         AppFailure.fromException(error),
         title: 'Gagal memuat data rumah kosong',
@@ -101,172 +102,96 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
         // Defense-in-depth: Residents strictly see only their own watches.
         final roleScoped = _role.isStaff
             ? rawWatches
-            : rawWatches
-                  .where((w) => w.residentId == _userId)
-                  .toList(growable: false);
-
-        final visible = (_role.isStaff && _activeOnly)
+            : rawWatches.where((w) => w.residentId == _userId).toList(growable: false);
+        final pendingCount = roleScoped.where((w) => w.status == EmptyHouseStatus.pendingApproval).length;
+        final activeCount = roleScoped.where((w) => w.status == EmptyHouseStatus.active).length;
+        final visible = !_role.isStaff
             ? roleScoped
-                  .where((w) => w.status == EmptyHouseStatus.active)
-                  .toList(growable: false)
-            : roleScoped;
+            : switch (_staffFilter) {
+                _StaffWatchFilter.pending => roleScoped.where((w) => w.status == EmptyHouseStatus.pendingApproval).toList(growable: false),
+                _StaffWatchFilter.active => roleScoped.where((w) => w.status == EmptyHouseStatus.active).toList(growable: false),
+                _StaffWatchFilter.all => roleScoped,
+              };
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.surface,
-                border: Border(bottom: BorderSide(color: tokens.borderHairline)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CivicTokens.spaceLg,
-                  vertical: CivicTokens.spaceSm,
-                ),
-                child: Row(
-                  children: [
-                    if (_role.isStaff) ...[
-                      ChoiceChip(
-                        label: const Text('Aktif'),
-                        selected: _activeOnly,
-                        onSelected: (_) => setState(() => _activeOnly = true),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceSm, CivicTokens.spaceLg, CivicTokens.spaceSm),
+              child: _role.isStaff
+                  ? SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('Semua'),
+                            selected: _staffFilter == _StaffWatchFilter.all,
+                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.all),
+                          ),
+                          const SizedBox(width: CivicTokens.spaceSm),
+                          ChoiceChip(
+                            label: Text(pendingCount > 0 ? 'Perlu Persetujuan ($pendingCount)' : 'Perlu Persetujuan'),
+                            selected: _staffFilter == _StaffWatchFilter.pending,
+                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.pending),
+                          ),
+                          const SizedBox(width: CivicTokens.spaceSm),
+                          ChoiceChip(
+                            label: Text(activeCount > 0 ? 'Pantauan Aktif ($activeCount)' : 'Pantauan Aktif'),
+                            selected: _staffFilter == _StaffWatchFilter.active,
+                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.active),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: CivicTokens.spaceSm),
-                      ChoiceChip(
-                        label: const Text('Semua'),
-                        selected: !_activeOnly,
-                        onSelected: (_) => setState(() => _activeOnly = false),
-                      ),
-                      const Spacer(),
-                    ] else ...[
-                      Expanded(
-                        child: Text(
-                          'Pantauan Rumah Anda',
-                          style: textTheme.titleMedium,
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: Text('Titip Rumah Anda', style: textTheme.titleMedium)),
+                        FilledButton.icon(
+                          onPressed: _openCreateForm,
+                          icon: const Icon(Icons.home_work_outlined, size: 18),
+                          label: const Text('Ajukan Titip Rumah'),
                         ),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _openCreateForm,
-                        icon: const Icon(Icons.home_work_outlined, size: 18),
-                        label: const Text('Ajukan Lapor Mudik'),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+                      ],
+                    ),
             ),
             Expanded(
               child: visible.isEmpty
                   ? EmptyStateView(
-                      title: _role.isStaff
-                          ? 'Tidak ada rumah kosong dalam pantauan'
-                          : 'Belum ada pengajuan Lapor Mudik',
+                      title: _role.isStaff ? 'Tidak ada rumah kosong dalam pantauan' : 'Belum ada pengajuan Titip Rumah',
                       description: _role.isStaff
-                          ? 'Belum ada warga yang menitipkan pantauan rumah kosong pada filter saat ini.'
-                          : 'Titipkan rumah Anda saat bepergian agar petugas jaga memprioritaskan patroli di sekitar rumah Anda.',
+                          ? 'Belum ada pengajuan atau pantauan rumah kosong pada filter saat ini.'
+                          : 'Titipkan rumah Anda saat bepergian agar petugas jaga memprioritaskan pemeriksaan di sekitar rumah Anda.',
                       icon: Icons.home_work_outlined,
-                      actionLabel: _role.isStaff ? null : 'Ajukan Lapor Mudik',
+                      actionLabel: _role.isStaff ? null : 'Ajukan Titip Rumah',
                       onAction: _role.isStaff ? null : _openCreateForm,
                     )
                   : ListView.separated(
-                      padding: const EdgeInsets.all(CivicTokens.spaceLg),
+                      padding: const EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceXs, CivicTokens.spaceLg, CivicTokens.space2xl),
                       itemCount: visible.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(height: CivicTokens.spaceMd),
+                      separatorBuilder: (_, _) => const SizedBox(height: CivicTokens.spaceMd),
                       itemBuilder: (context, index) {
                         final item = visible[index];
-                        final isOwnActive =
-                            item.residentId == _userId &&
-                            item.status == EmptyHouseStatus.active;
-                        return Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(CivicTokens.spaceLg),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            item.houseLabel,
-                                            style: textTheme.titleMedium,
-                                          ),
-                                          if (_role.isStaff &&
-                                              item.residentName != null)
-                                            Text(
-                                              item.residentName!,
-                                              style: textTheme.bodySmall
-                                                  ?.copyWith(
-                                                    color: tokens.inkSecondary,
-                                                  ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: CivicTokens.spaceSm),
-                                    StatusBadge.custom(
-                                      label: item.status.labelId,
-                                      icon: item.status.icon,
-                                      tone: item.status.tone,
-                                      compact: true,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: CivicTokens.spaceSm),
-                                ForensicStrip(
-                                  entries: [
-                                    ForensicEntry(
-                                      label: 'Periode',
-                                      value:
-                                          '${formatIndonesianDate(item.startDate)} - ${formatIndonesianDate(item.endDate)}',
-                                      icon: Icons.date_range_outlined,
-                                    ),
-                                    ForensicEntry(
-                                      label: 'Kontak Darurat',
-                                      value: item.emergencyContact,
-                                      icon: Icons.phone_outlined,
-                                    ),
-                                  ],
-                                ),
-                                if (item.notes.trim().isNotEmpty) ...[
-                                  const SizedBox(height: CivicTokens.spaceSm),
-                                  Text(item.notes, style: textTheme.bodyMedium),
-                                ],
-                                if (isOwnActive) ...[
-                                  const SizedBox(height: CivicTokens.spaceMd),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: FilledButton.icon(
-                                          onPressed: () => _markReturned(item),
-                                          icon: const Icon(
-                                            Icons.check_circle_outline,
-                                            size: 18,
-                                          ),
-                                          label: const Text('Sudah Kembali'),
-                                        ),
-                                      ),
-                                      const SizedBox(width: CivicTokens.spaceSm),
-                                      OutlinedButton(
-                                        onPressed: () => _cancelWatch(item),
-                                        child: Text(
-                                          'Batalkan',
-                                          style: TextStyle(
-                                            color: tokens.statusEmergencyText,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ],
-                            ),
+                        return _EmptyHouseCard(
+                          item: item,
+                          role: _role,
+                          currentUserId: _userId,
+                          tokens: tokens,
+                          onApprove: () => _runWatchAction(
+                            () => notifier.reviewEmptyHouseWatch(siteId: _siteId, watchId: item.id, approve: true, note: 'Disetujui pengurus sebagai prioritas patroli sementara.'),
+                            'Titip rumah kosong disetujui menjadi Pos Sementara Aktif.',
+                          ),
+                          onReject: () => _runWatchAction(
+                            () => notifier.reviewEmptyHouseWatch(siteId: _siteId, watchId: item.id, approve: false, note: 'Pengajuan ditolak pengurus.'),
+                            'Pengajuan titip rumah kosong ditolak.',
+                          ),
+                          onOfficerCheckin: () => _openOfficerCheckin(item),
+                          onMarkReturned: () => _runWatchAction(
+                            () => notifier.markResidentReturned(siteId: _siteId, watchId: item.id),
+                            'Status rumah kosong ditandai sudah kembali ke rumah.',
+                          ),
+                          onCancel: () => _runWatchAction(
+                            () => notifier.cancelEmptyHouseWatch(siteId: _siteId, watchId: item.id),
+                            'Pengajuan pantauan rumah dibatalkan.',
                           ),
                         );
                       },
@@ -275,6 +200,141 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
           ],
         );
       },
+    );
+  }
+}
+
+class _EmptyHouseCard extends ConsumerWidget {
+  const _EmptyHouseCard({
+    required this.item,
+    required this.role,
+    required this.currentUserId,
+    required this.tokens,
+    required this.onApprove,
+    required this.onReject,
+    required this.onOfficerCheckin,
+    required this.onMarkReturned,
+    required this.onCancel,
+  });
+
+  final EmptyHouseWatch item;
+  final SiteRole role;
+  final String currentUserId;
+  final CivicTokens tokens;
+  final VoidCallback onApprove;
+  final VoidCallback onReject;
+  final VoidCallback onOfficerCheckin;
+  final VoidCallback onMarkReturned;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final textTheme = Theme.of(context).textTheme;
+    final isOwn = item.residentId == currentUserId;
+    final showHistory = item.status == EmptyHouseStatus.active || item.status == EmptyHouseStatus.returned;
+    final checkinsAsync = showHistory ? ref.watch(emptyHouseCheckinsProvider(item.id)) : null;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.surfaceElevated,
+        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(CivicTokens.spaceLg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: CivicTokens.spaceSm,
+              runSpacing: CivicTokens.spaceXs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(item.houseLabel, style: textTheme.titleMedium),
+                StatusBadge.custom(label: item.status.labelId, icon: item.status.icon, tone: item.status.tone, compact: true),
+              ],
+            ),
+            if (role.isStaff && item.residentName != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(item.residentName!, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
+              ),
+            const SizedBox(height: CivicTokens.spaceSm),
+            ForensicStrip(
+              entries: [
+                ForensicEntry(label: 'Periode', value: '${formatIndonesianDate(item.startDate)} - ${formatIndonesianDate(item.endDate)}', icon: Icons.date_range_outlined),
+                ForensicEntry(label: 'Kontak Darurat', value: item.emergencyContact, icon: Icons.phone_outlined),
+              ],
+            ),
+            if (item.notes.trim().isNotEmpty) ...[
+              const SizedBox(height: CivicTokens.spaceSm),
+              Text(item.notes, style: textTheme.bodyMedium),
+            ],
+            if (item.reviewNote.trim().isNotEmpty) ...[
+              const SizedBox(height: CivicTokens.spaceXs),
+              Text('Catatan pengurus: ${item.reviewNote}', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
+            ],
+            if (checkinsAsync != null) ...[
+              const SizedBox(height: CivicTokens.spaceMd),
+              checkinsAsync.when(
+                loading: () => Text('Memuat riwayat pantauan petugas...', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
+                error: (_, _) => const SizedBox.shrink(),
+                data: (checkins) => DecoratedBox(
+                  decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(CivicTokens.radiusControl)),
+                  child: Padding(
+                    padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Riwayat Pantauan Petugas (${checkins.length})', style: textTheme.labelLarge),
+                        const SizedBox(height: CivicTokens.spaceXs),
+                        if (checkins.isEmpty)
+                          Text('Belum ada foto pemeriksaan dari petugas jaga.', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))
+                        else
+                          for (final entry in checkins.take(3))
+                            Padding(
+                              padding: const EdgeInsets.only(top: CivicTokens.spaceXs),
+                              child: Text(
+                                '${entry.officerName ?? 'Petugas Jaga'} · ${formatForensicWibDateTime(entry.capturedAtClient)} (${entry.distanceMeters.toStringAsFixed(0)} m)${entry.officerNote.trim().isNotEmpty ? ': ${entry.officerNote}' : ''}',
+                                style: textTheme.bodySmall,
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            if (role == SiteRole.admin && item.status == EmptyHouseStatus.pendingApproval) ...[
+              const SizedBox(height: CivicTokens.spaceMd),
+              Row(
+                children: [
+                  Expanded(child: FilledButton.icon(onPressed: onApprove, icon: const Icon(Icons.verified_outlined, size: 18), label: const Text('Setujui Pantauan'))),
+                  const SizedBox(width: CivicTokens.spaceSm),
+                  OutlinedButton(onPressed: onReject, child: Text('Tolak', style: TextStyle(color: tokens.statusEmergencyText))),
+                ],
+              ),
+            ],
+            if (role.isStaff && item.status == EmptyHouseStatus.active) ...[
+              const SizedBox(height: CivicTokens.spaceMd),
+              FilledButton.icon(onPressed: onOfficerCheckin, icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Ambil Foto Pemeriksaan Rumah')),
+            ],
+            if (isOwn && item.status == EmptyHouseStatus.active) ...[
+              const SizedBox(height: CivicTokens.spaceMd),
+              Wrap(
+                spacing: CivicTokens.spaceSm,
+                runSpacing: CivicTokens.spaceSm,
+                children: [
+                  FilledButton.icon(onPressed: onMarkReturned, icon: const Icon(Icons.check_circle_outline, size: 18), label: const Text('Saya Sudah Kembali ke Rumah')),
+                  OutlinedButton(onPressed: onCancel, child: Text('Batalkan', style: TextStyle(color: tokens.statusEmergencyText))),
+                ],
+              ),
+            ] else if (isOwn && item.status == EmptyHouseStatus.pendingApproval) ...[
+              const SizedBox(height: CivicTokens.spaceMd),
+              OutlinedButton(onPressed: onCancel, child: Text('Batalkan Pengajuan', style: TextStyle(color: tokens.statusEmergencyText))),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

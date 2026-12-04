@@ -6,6 +6,7 @@ import 'package:ronda_app/data/local/offline_database.dart';
 import 'package:ronda_app/data/local/offline_queue_dao.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
 import 'package:ronda_app/data/repositories/supabase_report_repository.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/repositories/report_repository.dart';
@@ -143,6 +144,41 @@ final emptyHouseWatchesProvider =
           ref.watch(reportRepositoryProvider).watchEmptyHouseWatches(siteId),
     );
 
+final emptyHouseCheckinsProvider =
+    FutureProvider.family<List<PatrolCheckin>, String>(
+      (ref, watchId) => ref
+          .watch(checkinRepositoryProvider)
+          .fetchEmptyHouseCheckins(watchId),
+    );
+
+/// V3 5+1 categories shown in Laporan Lingkungan forms and filters.
+const List<IncidentCategory> v3IncidentCategories = <IncidentCategory>[
+  IncidentCategory.utilitas,
+  IncidentCategory.gangguanKetertiban,
+  IncidentCategory.orangMencurigakan,
+  IncidentCategory.infrastrukturDrainase,
+  IncidentCategory.kebersihan,
+  IncidentCategory.lainnya,
+];
+
+/// Formats incident reporter identity respecting Anonymous mode for Residents vs Staff.
+String formatIncidentReporterLabel(
+  IncidentReport report, {
+  required SiteRole viewerRole,
+}) {
+  final rawName = report.reporterName?.trim() ?? '';
+  if (report.isAnonymous) {
+    if (!viewerRole.isStaff) {
+      return 'Warga (Anonim)';
+    }
+    if (rawName.isNotEmpty && rawName != 'Warga (Anonim)') {
+      return '$rawName (Anonim ke Warga)';
+    }
+    return 'Warga (Anonim)';
+  }
+  return rawName.isNotEmpty ? rawName : 'Warga Wilayah';
+}
+
 class ReportActionController extends Notifier<AsyncValue<void>> {
   @override
   AsyncValue<void> build() => const AsyncData(null);
@@ -167,6 +203,7 @@ class ReportActionController extends Notifier<AsyncValue<void>> {
     required String localPhotoPath,
     required double latitude,
     required double longitude,
+    bool isAnonymous = false,
   }) => _run(() async {
     final result = await ref
         .read(reportRepositoryProvider)
@@ -178,6 +215,7 @@ class ReportActionController extends Notifier<AsyncValue<void>> {
           localPhotoPath: localPhotoPath,
           latitude: latitude,
           longitude: longitude,
+          isAnonymous: isAnonymous,
         );
     ref.invalidate(incidentReportsProvider);
     return result;
@@ -246,6 +284,19 @@ class ReportActionController extends Notifier<AsyncValue<void>> {
     ref.invalidate(emptyHouseWatchesProvider(siteId));
     return result;
   });
+
+  Future<EmptyHouseWatch> reviewEmptyHouseWatch({
+    required String siteId,
+    required String watchId,
+    required bool approve,
+    String note = '',
+  }) => _run(() async {
+    final result = await ref
+        .read(reportRepositoryProvider)
+        .reviewEmptyHouseWatch(watchId: watchId, approve: approve, note: note);
+    ref.invalidate(emptyHouseWatchesProvider(siteId));
+    return result;
+  });
 }
 
 final reportActionControllerProvider =
@@ -255,27 +306,27 @@ final reportActionControllerProvider =
 
 extension IncidentCategoryMeta on IncidentCategory {
   String get labelId => switch (this) {
-    IncidentCategory.gangguanKetertiban => 'Gangguan Ketertiban',
-    IncidentCategory.orangMencurigakan => 'Orang Mencurigakan',
-    IncidentCategory.utilitas => 'Perbaikan Utilitas',
-    IncidentCategory.infrastrukturDrainase => 'Infrastruktur & Drainase',
+    IncidentCategory.utilitas => 'Lampu, Air & Internet',
+    IncidentCategory.gangguanKetertiban => 'Kerumunan & Ketertiban',
+    IncidentCategory.orangMencurigakan => 'Keamanan',
+    IncidentCategory.infrastrukturDrainase => 'Jalan & Saluran Air',
+    IncidentCategory.kebersihan => 'Kebersihan',
+    IncidentCategory.lainnya => 'Lainnya',
     IncidentCategory.kerusakanFasilitas => 'Kerusakan Fasilitas',
     IncidentCategory.lampuMati => 'Lampu Jalan Mati',
     IncidentCategory.vandalisme => 'Vandalisme',
-    IncidentCategory.kebersihan => 'Kebersihan Lingkungan',
-    IncidentCategory.lainnya => 'Lainnya',
   };
 
   IconData get icon => switch (this) {
+    IncidentCategory.utilitas => Icons.bolt_outlined,
     IncidentCategory.gangguanKetertiban => Icons.groups_outlined,
-    IncidentCategory.orangMencurigakan => Icons.person_search_outlined,
-    IncidentCategory.utilitas => Icons.electrical_services_outlined,
-    IncidentCategory.infrastrukturDrainase => Icons.water_damage_outlined,
+    IncidentCategory.orangMencurigakan => Icons.shield_outlined,
+    IncidentCategory.infrastrukturDrainase => Icons.water_drop_outlined,
+    IncidentCategory.kebersihan => Icons.cleaning_services_outlined,
+    IncidentCategory.lainnya => Icons.more_horiz_rounded,
     IncidentCategory.kerusakanFasilitas => Icons.handyman_outlined,
     IncidentCategory.lampuMati => Icons.lightbulb_outline,
     IncidentCategory.vandalisme => Icons.report_outlined,
-    IncidentCategory.kebersihan => Icons.cleaning_services_outlined,
-    IncidentCategory.lainnya => Icons.assignment_outlined,
   };
 }
 
@@ -304,9 +355,9 @@ extension IncidentStatusMeta on IncidentStatus {
 
 extension EmptyHouseStatusMeta on EmptyHouseStatus {
   String get labelId => switch (this) {
-    EmptyHouseStatus.pendingApproval => 'Menunggu Persetujuan',
-    EmptyHouseStatus.active => 'Pantauan Aktif',
-    EmptyHouseStatus.returned => 'Sudah Kembali',
+    EmptyHouseStatus.pendingApproval => 'Menunggu Persetujuan Pengurus',
+    EmptyHouseStatus.active => 'Pos Sementara Aktif',
+    EmptyHouseStatus.returned => 'Sudah Kembali ke Rumah',
     EmptyHouseStatus.cancelled => 'Dibatalkan',
     EmptyHouseStatus.rejected => 'Ditolak Pengurus',
   };

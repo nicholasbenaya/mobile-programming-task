@@ -175,6 +175,7 @@ class SosActionController extends Notifier<AsyncValue<void>> {
   Future<SosEvent> triggerSos({
     required String siteId,
     required SosCategory category,
+    SosTier tier = SosTier.regu,
     required double latitude,
     required double longitude,
     String addressNote = '',
@@ -186,11 +187,51 @@ class SosActionController extends Notifier<AsyncValue<void>> {
         .triggerSos(
           siteId: siteId,
           category: category,
+          tier: tier,
           latitude: latitude,
           longitude: longitude,
           addressNote: addressNote,
           note: note,
         ),
+  );
+
+  Future<SosEvent> triggerNearbySos({
+    required double latitude,
+    required double longitude,
+    SosCategory category = SosCategory.darurat,
+    SosTier tier = SosTier.regu,
+    String addressNote = '',
+    String note = '',
+  }) async {
+    state = const AsyncLoading();
+    try {
+      final result = await ref
+          .read(sosRepositoryProvider)
+          .triggerNearbySos(
+            latitude: latitude,
+            longitude: longitude,
+            category: category,
+            tier: tier,
+            addressNote: addressNote,
+            note: note,
+          );
+      state = const AsyncData(null);
+      return result;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      rethrow;
+    }
+  }
+
+  Future<SosEvent> broadcastSosToResidents({
+    required String siteId,
+    required String sosId,
+    int radiusMeters = 200,
+  }) => _run(
+    siteId,
+    () => ref
+        .read(sosRepositoryProvider)
+        .broadcastSosToResidents(sosId: sosId, radiusMeters: radiusMeters),
   );
 
   Future<SosEvent> acknowledgeSos({
@@ -254,13 +295,36 @@ extension SosCategoryMeta on SosCategory {
   };
 }
 
+extension SosTierMeta on SosTier {
+  String get labelId => switch (this) {
+    SosTier.regu => '1. Darurat Petugas Jaga',
+    SosTier.massal => '2. Darurat Massal Radius 200 m',
+  };
+
+  String get shortLabel => switch (this) {
+    SosTier.regu => 'Darurat Petugas Jaga',
+    SosTier.massal => 'Darurat Massal 200 m',
+  };
+
+  String get subtitleId => switch (this) {
+    SosTier.regu => 'Alarm berbunyi di perangkat petugas jaga dan pengurus wilayah.',
+    SosTier.massal =>
+      'Untuk kebakaran atau bahaya kritis, siarkan juga ke warga dalam radius 200 m.',
+  };
+
+  IconData get icon => switch (this) {
+    SosTier.regu => Icons.shield_outlined,
+    SosTier.massal => Icons.campaign_outlined,
+  };
+}
+
 extension SosStatusMeta on SosStatus {
   String get labelId => switch (this) {
     SosStatus.open => 'Menunggu Respons',
     SosStatus.acknowledged => 'Menuju Lokasi',
     SosStatus.onScene => 'Di Lokasi',
     SosStatus.resolved => 'Selesai',
-    SosStatus.cancelledFalseAlarm => 'Batal False Alarm',
+    SosStatus.cancelledFalseAlarm => 'Dibatalkan Pelapor',
   };
 
   IconData get icon => switch (this) {

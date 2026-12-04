@@ -14,7 +14,7 @@ import 'package:ronda_app/providers/sos_providers.dart';
 
 enum _OfficerSosSection { sos, profile }
 
-/// Officer SOS & Profil tab combining live SOS response queue, backup SOS trigger, and profile controls.
+/// Borderless V3 Officer SOS queue, 2-tier backup trigger, and profile switcher.
 class OfficerSosProfileTab extends ConsumerStatefulWidget {
   const OfficerSosProfileTab({
     super.key,
@@ -26,38 +26,36 @@ class OfficerSosProfileTab extends ConsumerStatefulWidget {
   final Duration holdDuration;
 
   @override
-  ConsumerState<OfficerSosProfileTab> createState() =>
-      _OfficerSosProfileTabState();
+  ConsumerState<OfficerSosProfileTab> createState() => _OfficerSosProfileTabState();
 }
 
 class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
   _OfficerSosSection _section = _OfficerSosSection.sos;
   SosCategory _category = SosCategory.darurat;
+  SosTier _tier = SosTier.regu;
   bool _isSubmitting = false;
 
   Future<void> _triggerBackupSos() async {
     final site = widget.activeMembership.site;
     final location = ref.read(liveLocationProvider).asData?.value;
-
     setState(() => _isSubmitting = true);
     try {
-      final created = await ref
-          .read(sosActionControllerProvider.notifier)
-          .triggerSos(
-            siteId: site.id,
-            category: _category,
-            latitude: location?.latitude ?? site.centerLat,
-            longitude: location?.longitude ?? site.centerLng,
-            addressNote: 'Bantuan Petugas Patroli',
-            note: 'Permintaan bantuan darurat dari petugas di lapangan.',
-          );
-      if (!mounted) return;
-      context.go(AppRoutes.sosDetail(created.id));
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppFailure.fromException(error).message)),
+      final created = await ref.read(sosActionControllerProvider.notifier).triggerSos(
+        siteId: site.id,
+        category: _category,
+        tier: _tier,
+        latitude: location?.latitude ?? site.centerLat,
+        longitude: location?.longitude ?? site.centerLng,
+        addressNote: 'Bantuan Petugas Patroli',
+        note: 'Permintaan bantuan darurat dari petugas di lapangan.',
       );
+      if (mounted) context.go(AppRoutes.sosDetail(created.id));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppFailure.fromException(error).message)),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -68,33 +66,22 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final site = widget.activeMembership.site;
-    final activeSos =
-        ref.watch(activeSosEventsProvider(site.id)).asData?.value ?? const [];
+    final activeSos = ref.watch(activeSosEventsProvider(site.id)).asData?.value ?? const [];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            border: Border(bottom: BorderSide(color: tokens.borderHairline)),
-          ),
+        ColoredBox(
+          color: tokens.surface,
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: CivicTokens.spaceLg,
-              vertical: CivicTokens.spaceSm,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: CivicTokens.spaceLg, vertical: CivicTokens.spaceSm),
             child: SegmentedButton<_OfficerSosSection>(
               showSelectedIcon: false,
               segments: [
                 ButtonSegment<_OfficerSosSection>(
                   value: _OfficerSosSection.sos,
                   icon: const Icon(Icons.emergency_share_outlined, size: 18),
-                  label: Text(
-                    activeSos.isEmpty
-                        ? 'Darurat SOS'
-                        : 'Darurat SOS (${activeSos.length})',
-                  ),
+                  label: Text(activeSos.isEmpty ? 'Panggilan Darurat' : 'Darurat (${activeSos.length})'),
                 ),
                 const ButtonSegment<_OfficerSosSection>(
                   value: _OfficerSosSection.profile,
@@ -103,42 +90,35 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
                 ),
               ],
               selected: <_OfficerSosSection>{_section},
-              onSelectionChanged: (selection) =>
-                  setState(() => _section = selection.first),
+              onSelectionChanged: (sel) => setState(() => _section = sel.first),
             ),
           ),
         ),
         Expanded(
           child: _section == _OfficerSosSection.profile
-              ? MemberProfilePanel(
-                  active: widget.activeMembership,
-                  allowUnitEdit: false,
-                )
+              ? MemberProfilePanel(active: widget.activeMembership, allowUnitEdit: false)
               : ListView(
                   padding: const EdgeInsets.all(CivicTokens.spaceLg),
                   children: [
-                    Text(
-                      'Antrean Darurat SOS (${activeSos.length})',
-                      style: textTheme.titleMedium,
-                    ),
+                    Text('Antrean Darurat Aktif (${activeSos.length})', style: textTheme.titleMedium),
                     const SizedBox(height: CivicTokens.spaceSm),
                     if (activeSos.isEmpty)
-                      Card(
+                      Material(
+                        color: tokens.surface,
+                        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
                         child: Padding(
                           padding: const EdgeInsets.all(CivicTokens.spaceMd),
                           child: Text(
-                            'Tidak ada insiden SOS aktif di wilayah saat ini.',
-                            style: textTheme.bodyMedium?.copyWith(
-                              color: tokens.inkSecondary,
-                            ),
+                            'Tidak ada panggilan darurat aktif di wilayah saat ini.',
+                            style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
                           ),
                         ),
                       )
                     else
-                      for (final sos in activeSos)
-                        Card(
+                      for (final sos in activeSos) ...[
+                        Material(
                           color: tokens.statusEmergencyTint,
-                          margin: const EdgeInsets.only(bottom: CivicTokens.spaceSm),
+                          borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
                           child: Padding(
                             padding: const EdgeInsets.all(CivicTokens.spaceMd),
                             child: Column(
@@ -166,8 +146,7 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
                                 ],
                                 const SizedBox(height: CivicTokens.spaceSm),
                                 FilledButton.icon(
-                                  onPressed: () =>
-                                      context.go(AppRoutes.sosDetail(sos.id)),
+                                  onPressed: () => context.go(AppRoutes.sosDetail(sos.id)),
                                   icon: const Icon(Icons.directions_run_rounded),
                                   label: const Text('Tanggapi / Buka Pelacak'),
                                 ),
@@ -175,14 +154,20 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
                             ),
                           ),
                         ),
+                        const SizedBox(height: CivicTokens.spaceSm),
+                      ],
                     const SizedBox(height: CivicTokens.spaceMd),
-                    Card(
+                    Material(
+                      color: tokens.surface,
+                      borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
                       child: Padding(
                         padding: const EdgeInsets.all(CivicTokens.spaceLg),
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Text(
-                              'Minta Bantuan Petugas Lain (SOS)',
+                              'Minta Bantuan Regu Lain (Darurat)',
+                              textAlign: TextAlign.center,
                               style: textTheme.titleMedium,
                             ),
                             const SizedBox(height: CivicTokens.spaceMd),
@@ -191,8 +176,10 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
                               holdDuration: widget.holdDuration,
                               isSubmitting: _isSubmitting,
                               selectedCategory: _category,
-                              onCategoryChanged: (c) =>
-                                  setState(() => _category = c),
+                              onCategoryChanged: (c) => setState(() => _category = c),
+                              selectedTier: _tier,
+                              onTierChanged: (t) => setState(() => _tier = t),
+                              showTierSelector: true,
                             ),
                           ],
                         ),

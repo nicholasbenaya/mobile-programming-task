@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -20,6 +18,7 @@ import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
 import 'package:ronda_app/presentation/shared/role_shell.dart';
+import 'package:ronda_app/presentation/sos/resident_home_sos_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
@@ -32,6 +31,8 @@ class _FakeSosRepository implements SosRepository {
 
   final List<SosEvent> _events;
   int triggerCalls = 0;
+  SosTier? lastTriggeredTier;
+  int broadcastCalls = 0;
   int ackCalls = 0;
   int onSceneCalls = 0;
   int resolveCalls = 0;
@@ -48,12 +49,16 @@ class _FakeSosRepository implements SosRepository {
     String note = '',
   }) async {
     triggerCalls += 1;
+    lastTriggeredTier = tier;
     final created = SosEvent(
       id: 'sos-new-$triggerCalls',
       siteId: siteId,
       reporterId: 'res-1',
       category: category,
       tier: tier,
+      broadcastRadiusMeters: 200,
+      broadcastToResidentsAt:
+          tier == SosTier.massal ? DateTime.utc(2026, 4, 21, 15, 0) : null,
       latitude: latitude,
       longitude: longitude,
       addressNote: addressNote,
@@ -89,6 +94,7 @@ class _FakeSosRepository implements SosRepository {
     required String sosId,
     int radiusMeters = 200,
   }) async {
+    broadcastCalls += 1;
     return _update(
       sosId,
       (e) => SosEvent(
@@ -138,6 +144,9 @@ class _FakeSosRepository implements SosRepository {
         siteId: e.siteId,
         reporterId: e.reporterId,
         category: e.category,
+        tier: e.tier,
+        broadcastRadiusMeters: e.broadcastRadiusMeters,
+        broadcastToResidentsAt: e.broadcastToResidentsAt,
         latitude: e.latitude,
         longitude: e.longitude,
         addressNote: e.addressNote,
@@ -163,6 +172,9 @@ class _FakeSosRepository implements SosRepository {
         siteId: e.siteId,
         reporterId: e.reporterId,
         category: e.category,
+        tier: e.tier,
+        broadcastRadiusMeters: e.broadcastRadiusMeters,
+        broadcastToResidentsAt: e.broadcastToResidentsAt,
         latitude: e.latitude,
         longitude: e.longitude,
         addressNote: e.addressNote,
@@ -193,6 +205,9 @@ class _FakeSosRepository implements SosRepository {
         siteId: e.siteId,
         reporterId: e.reporterId,
         category: e.category,
+        tier: e.tier,
+        broadcastRadiusMeters: e.broadcastRadiusMeters,
+        broadcastToResidentsAt: e.broadcastToResidentsAt,
         latitude: e.latitude,
         longitude: e.longitude,
         addressNote: e.addressNote,
@@ -224,6 +239,9 @@ class _FakeSosRepository implements SosRepository {
         siteId: e.siteId,
         reporterId: e.reporterId,
         category: e.category,
+        tier: e.tier,
+        broadcastRadiusMeters: e.broadcastRadiusMeters,
+        broadcastToResidentsAt: e.broadcastToResidentsAt,
         latitude: e.latitude,
         longitude: e.longitude,
         addressNote: e.addressNote,
@@ -307,6 +325,8 @@ SosEvent _activeSos() => SosEvent(
   siteId: 'site-1',
   reporterId: 'res-1',
   category: SosCategory.kebakaran,
+  tier: SosTier.regu,
+  broadcastRadiusMeters: 200,
   latitude: -6.2005,
   longitude: 106.8171,
   addressNote: 'Blok C4 No. 12',
@@ -317,42 +337,51 @@ SosEvent _activeSos() => SosEvent(
 );
 
 void main() {
-  test('PushNotificationService channel config, deep-link parsing, and headless init safety', () async {
-    final channel = PushNotificationService.buildSosAndroidChannel();
-    expect(channel.id, Env.sosNotificationChannelId);
-    expect(channel.importance, Importance.max);
-    expect(channel.playSound, isTrue);
+  test(
+    'PushNotificationService channel config, deep-link parsing, and headless init safety',
+    () async {
+      final channel = PushNotificationService.buildSosAndroidChannel();
+      expect(channel.id, Env.sosNotificationChannelId);
+      expect(channel.importance, Importance.max);
+      expect(channel.playSound, isTrue);
 
-    expect(resolveSosRouteFromData({'sos_id': 'sos-42'}), '/sos/sos-42');
-    expect(resolveSosRouteFromData({'sos_id': '  '}), isNull);
-    expect(resolveSosRouteFromPayload('sos-42'), '/sos/sos-42');
-    expect(resolveSosRouteFromPayload('/sos/sos-42'), '/sos/sos-42');
-    expect(resolveSosRouteFromPayload(null), isNull);
+      expect(resolveSosRouteFromData({'sos_id': 'sos-42'}), '/sos/sos-42');
+      expect(resolveSosRouteFromData({'sos_id': '  '}), isNull);
+      expect(resolveSosRouteFromPayload('sos-42'), '/sos/sos-42');
+      expect(resolveSosRouteFromPayload('/sos/sos-42'), '/sos/sos-42');
+      expect(resolveSosRouteFromPayload(null), isNull);
 
-    final service = PushNotificationService();
-    final ready = await service.initialize(
-      sosRepository: const UnconfiguredSosRepository(),
-      onOpenSosRoute: (_) {},
-    );
-    expect(ready, isFalse);
-    await service.dispose();
-  });
+      final service = PushNotificationService();
+      final ready = await service.initialize(
+        sosRepository: const UnconfiguredSosRepository(),
+        onOpenSosRoute: (_) {},
+      );
+      expect(ready, isFalse);
+      await service.dispose();
+    },
+  );
 
   testWidgets(
-    'SosHoldButton ignores short taps (< 3s) and activates only after full 3-second hold',
+    'V3 2-Tier SosHoldButton selects Tier 2 Massal, ignores short taps (< 3s), and activates only after 3s hold',
     (tester) async {
       var activations = 0;
-      var selected = SosCategory.darurat;
+      var selectedCategory = SosCategory.darurat;
+      var selectedTier = SosTier.regu;
 
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
           home: Scaffold(
-            body: StatefulBuilder(
-              builder: (context, setState) => Center(
-                child: SosHoldButton(
-                  selectedCategory: selected,
-                  onCategoryChanged: (c) => setState(() => selected = c),
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: StatefulBuilder(
+                builder: (context, setState) => SosHoldButton(
+                  selectedCategory: selectedCategory,
+                  onCategoryChanged: (c) =>
+                      setState(() => selectedCategory = c),
+                  selectedTier: selectedTier,
+                  onTierChanged: (t) => setState(() => selectedTier = t),
+                  showTierSelector: true,
                   onActivated: () => activations += 1,
                 ),
               ),
@@ -361,10 +390,16 @@ void main() {
         ),
       );
 
-      // Select Kebakaran category.
+      expect(find.text('1. Darurat Petugas Jaga'), findsOneWidget);
+      expect(find.text('2. Darurat Massal Radius 200 m'), findsOneWidget);
+
+      await tester.tap(find.text('2. Darurat Massal Radius 200 m'));
+      await tester.pumpAndSettle();
+      expect(selectedTier, SosTier.massal);
+
       await tester.tap(find.text('Kebakaran'));
       await tester.pumpAndSettle();
-      expect(selected, SosCategory.kebakaran);
+      expect(selectedCategory, SosCategory.kebakaran);
 
       // Short tap (1.5 seconds < 3 seconds) MUST NOT activate SOS.
       final center = tester.getCenter(find.text('SOS DARURAT'));
@@ -392,7 +427,32 @@ void main() {
   );
 
   testWidgets(
-    'Officer sees ActiveSosBanner, opens live tracker via /sos/:sosId, and completes Menuju Lokasi -> Di Lokasi -> Selesai in Dark Mode',
+    'Unregistered ResidentHomeSosScreen outside 1 km shows 110 / 112 emergency hotline guidance',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sosRepositoryProvider.overrideWithValue(_FakeSosRepository()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const Scaffold(
+              body: ResidentHomeSosScreen(activeMembership: null),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Emergency110GuidanceCard), findsOneWidget);
+      expect(find.text('110 · Kepolisian'), findsOneWidget);
+      expect(find.text('112 · Darurat Nasional'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Officer sees ActiveSosBanner, broadcasts 200 m resident alert, and completes Menuju Lokasi -> Di Lokasi -> Selesai in Dark Mode',
     (tester) async {
       final officerMembership = _membership(SiteRole.officer, 'off-1');
       final sosRepo = _FakeSosRepository(initialEvents: [_activeSos()]);
@@ -405,8 +465,10 @@ void main() {
           ),
           GoRoute(
             path: AppRoutes.sosDetailPattern,
-            builder: (_, state) =>
-                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+            builder: (_, state) => SosDetailTrackerScreen(
+              sosId: state.pathParameters['sosId']!,
+              nowProvider: () => DateTime.utc(2026, 4, 21, 15, 1, 20),
+            ),
           ),
         ],
       );
@@ -443,38 +505,67 @@ void main() {
       await tester.tap(find.text('Buka Pelacak'));
       await tester.pumpAndSettle();
 
-      // Live tracker opens and steps through response states.
       expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
       expect(find.text('Menunggu Respons'), findsOneWidget);
 
+      void clearTrackerSnacks() {
+        ScaffoldMessenger.of(
+          tester.element(find.byType(Scaffold).last),
+        ).clearSnackBars();
+      }
+
+      final trackerScrollable = find
+          .descendant(
+            of: find.byType(SosDetailTrackerScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      // Acknowledge -> Broadcast 200 m -> On Scene -> Resolve in top-to-bottom order.
       await tester.scrollUntilVisible(
-        find.text('Tanggapi (Menuju Lokasi)'),
+        find.text('Tanggapi & Menuju Lokasi'),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: trackerScrollable,
       );
-      await tester.tap(find.text('Tanggapi (Menuju Lokasi)'));
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 5));
+      await tester.tap(find.text('Tanggapi & Menuju Lokasi'));
+      await tester.pumpAndSettle();
       expect(sosRepo.ackCalls, 1);
       expect(find.text('Menuju Lokasi'), findsOneWidget);
 
-      await tester.scrollUntilVisible(
-        find.text('Tandai Di Lokasi'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Tandai Di Lokasi'));
+      clearTrackerSnacks();
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 5));
+      await tester.scrollUntilVisible(
+        find.text('Siarkan ke Warga 200 m'),
+        150,
+        scrollable: trackerScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Siarkan ke Warga 200 m'));
+      await tester.pumpAndSettle();
+      expect(sosRepo.broadcastCalls, 1);
+      expect(find.text('Siaran Warga 200 m Aktif'), findsOneWidget);
+
+      clearTrackerSnacks();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Tandai Saya Sudah di Lokasi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tandai Saya Sudah di Lokasi'));
+      await tester.pumpAndSettle();
       expect(sosRepo.onSceneCalls, 1);
       expect(find.text('Di Lokasi'), findsOneWidget);
 
+      clearTrackerSnacks();
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('Selesai'),
-        200,
-        scrollable: find.byType(Scrollable).first,
+        find.text('Selesaikan SOS'),
+        150,
+        scrollable: trackerScrollable,
       );
-      await tester.tap(find.text('Selesai'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Selesaikan SOS'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Selesaikan SOS'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField),
@@ -490,7 +581,7 @@ void main() {
   );
 
   testWidgets(
-    'Resident triggers 3s SOS on Beranda & SOS (390x844 Light), cancels false alarm, and PatrolMapCanvas renders active SOS marker',
+    'Resident triggers Tier 2 3s SOS on 390x844 Light, cancels call, and PatrolMapCanvas renders active SOS marker',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -517,7 +608,11 @@ void main() {
         routes: [
           GoRoute(
             path: AppRoutes.residentHome,
-            builder: (_, _) => const RoleShell(role: SiteRole.resident),
+            builder: (_, _) => Scaffold(
+              body: ResidentHomeSosScreen(
+                activeMembership: residentMembership,
+              ),
+            ),
           ),
           GoRoute(
             path: AppRoutes.sosDetailPattern,
@@ -560,18 +655,34 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Real patrol reassurance shown on Resident Beranda & SOS.
       expect(
         find.text('1 dari 1 pos patroli terverifikasi dalam 24 jam terakhir.'),
         findsOneWidget,
       );
 
-      // Hold 3 seconds to trigger SOS and navigate to tracker.
+      // Select Tier 2 Massal, then scroll the entire SOS button into view and hold 3 seconds.
+      final homeScrollable = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       await tester.scrollUntilVisible(
-        find.text('SOS DARURAT'),
+        find.text('2. Darurat Massal Radius 200 m'),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: homeScrollable,
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2. Darurat Massal Radius 200 m'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text(
+          'Ketukan singkat tidak akan memicu alarm. Tahan 3 detik saat kondisi darurat.',
+        ),
+        200,
+        scrollable: homeScrollable,
+      );
+      await tester.pumpAndSettle();
       final gesture = await tester.startGesture(
         tester.getCenter(find.text('SOS DARURAT')),
       );
@@ -581,15 +692,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(sosRepo.triggerCalls, 1);
+      expect(sosRepo.lastTriggeredTier, SosTier.massal);
       expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
 
-      // Resident cancels as False Alarm.
+      // Resident cancels call cleanly without jargon.
+      final cancelScrollable = find
+          .descendant(
+            of: find.byType(SosDetailTrackerScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       await tester.scrollUntilVisible(
-        find.text('Batal False Alarm'),
+        find.text('Batalkan Panggilan Darurat'),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: cancelScrollable,
       );
-      await tester.tap(find.text('Batal False Alarm'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Batalkan Panggilan Darurat'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField),
@@ -599,7 +718,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(sosRepo.cancelCalls, 1);
-      expect(find.text('Batal False Alarm'), findsOneWidget);
+      expect(find.text('Dibatalkan Pelapor'), findsOneWidget);
 
       // PatrolMapCanvas renders active SOS marker and fires onTapSos.
       SosEvent? tappedSos;

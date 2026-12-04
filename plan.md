@@ -205,6 +205,13 @@
 - **Description:** Pause for user review of Option A vs Option B from `P7-T01`. Apply any user-requested revisions and expand the chosen visual direction across all remaining screens of UC-01..UC-10 in Figma (Auth/Forgot Password, Create/Join Wilayah, Dual-GPS Forensic Check-In & QR Damaged flow, Admin Checkpoint Hybrid CRUD & QR Reprint, Multi-Officer 8h Schedule/Swap & 15-30m Buku Mutasi, 2-Tier Option C SOS & Live Tracker, Expanded Non-SOS Report + Anonymous mode, Admin-Approved Temporary Empty House Check-In). Wait for final user ACC before creating any Flutter/Supabase implementation tasks.
 - **Done when:** User explicitly approves (ACC) the complete 10-Use-Case Figma UI design and `ronda_app/DESIGN.md` is locked as the V2 source of truth.
 
+### `P7-T03` : V3 Figma Redesign (System Black/White + Ambient Mood Widgets + Shared Role Timeline)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P7-T02`
+- **Files:** `ronda_app/DESIGN.md` *(documentation & V3 Figma links ONLY; strictly zero edits to `lib/`, `test/`, or `supabase/`)*
+- **Description:** Rebuild the Figma UI in `3I5qfQoZaQdXxKrcr1hY4i` grounded in Page `17:2` (`Inspirations`): pure system Light (`#FFFFFF`) and Dark (`#000000` / `#09090B`) base canvases for all roles, borderless soft-tinted surfaces with generous whitespace (eliminating box-in-box 1px borders and internal developer jargon), Ambient Mood Hero Widgets (Daytime Sky 2h round, Peak Night `00:00-04:59` Indigo+Amber 1h round, Active SOS Crimson), uniform 4-tab Floating Pill Bottom Dock (`Beranda | Peta | Jadwal | Wilayah`), and a Shared Role Timeline with progressive role granularity (Warga aggregate transparency -> Petugas 1-thumb Scan + per-checkpoint checklist + Rumah Kosong -> Admin inline audit flags + minimalist compliance bar chart + dedicated Sortable Level-2 Audit Table `390px` & `1024px`). Build 5 V3 pages (`V3.0`..`V3.4`) verified via screenshots and wait for user feedback/ACC before any coding starts.
+- **Done when:** All 5 V3 Figma pages (`V3.0`..`V3.4`) are built in System Light & Dark, visually verified via screenshots (zero overlap/clipping, WCAG AA contrast, zero developer jargon, zero em dashes, zero decorative emojis), documented in `ronda_app/DESIGN.md` only, and PR is opened for user review.
+
 ---
 
 ## External Human Action Items (Expected via JSM HQ `ask_user`)

@@ -187,3 +187,31 @@ Every submitted check-in is evaluated automatically by deterministic rules (serv
 5. Triggering SOS from a resident device delivers a high-priority FCM alarm notification to officers even when the officer's app is in the background, tracks response status live, and escalates automatically if unacknowledged past SLA.
 6. Officers can swap shifts peer-to-peer on an interactive `table_calendar` schedule, log shift handover notes (Buku Mutasi), view resident Empty House pins (hidden from other residents), and process non-SOS reports.
 7. Admin can view real compliance metrics and export a monthly CSV/PDF patrol report.
+
+---
+
+## 7. V3 Approved Scope Refinements (Aligned with `FLOWCHART.md` & `DESIGN.md` Section 11)
+
+The following V3 product rules were clarified and approved across all 10 Use Cases (`UC-01` through `UC-10`) prior to V3 implementation:
+
+1. **Base UI = Beranda Warga & Overlapping Multi-Tenant Sites (Q1, Q2, Q3):**
+   - Authentication uses Supabase Auth built-in rate-limiting plus standard Forgot Password email reset.
+   - Immediately after login/registration, every user lands directly in the unified 4-tab **Beranda Warga** shell (no forced `/onboarding` dead-end).
+   - Unregistered users (`activeMembership == null`) keep access to a `<= 1 km` general nearby active-site map (strictly hiding internal checkpoints, officer identities, and empty houses) plus nearby emergency SOS (`<= 1 km` or `110/112` guidance), while Jadwal and Lapor prompt them to Join or Create a site.
+   - Sites do not draw rigid polygon boundaries; overlapping neighborhoods coexist cleanly via `site_id` isolation and point-radius checkpoints.
+   - Google Play Account Deletion Policy compliance: Profile/Wilayah includes a permanent **Hapus Akun Permanen** flow backed by server-side cleanup (`delete_my_account` RPC).
+2. **Collective Patrol Rounds (`2h` Normal / `1h` Peak Night) & Offline Reconciliation (Q4, Q5, Q6):**
+   - Patrol completion is tracked **collectively per crew** across round windows: default **2 hours** during normal hours (`05:00-23:59`) and automatically **1 hour** during peak night hours (`00:00-04:59`, matching Indonesian kentongan/pukul tiang tradition).
+   - Per-checkpoint fixed scan times are removed; all active checkpoints follow the collective round window.
+   - Missed windows are recorded immediately without retroactive backfill, while round assignment ALWAYS uses **`captured_at_client`** validated against OS **`monotonic_ms`** delta so an offline scan at `01:59` synced at `02:01` lands cleanly in `01:00-01:59` as `auto_verified` and reconciles any provisional `missed` state.
+   - Checkpoints generate their QR once permanently (Admin reprints PNG/PDF on wear; emergency revoke/regenerate remains available for leaks). Officers never view QR images on their phone; if a physical sticker is damaged, Officers within GPS radius can submit a photo via `QR_BYPASSED_DAMAGED` (`flagged_review`).
+   - Forensic verification records Dual-GPS (`qr_scanned` vs `photo_captured`, rejecting drift `> 30m` or `> 120s`), pre-compression EXIF metadata when present, anti-mock, and SHA-256 photo hash.
+3. **Continuous 8h Multi-Officer Shifts & 15-30m Buku Mutasi (Q5, Q7):**
+   - Shifts run continuously (e.g., 3 x 8h or overnight shift) with rotating crew rest and multi-officer assignment (`officersPerShift >= 2` in manual and Auto-Scheduler). Buku Mutasi handover notes are written during the final 15-30 minutes of each shift.
+4. **2-Tier Option C SOS (`Darurat Regu` vs `Darurat Massal`) (Q2, Q8):**
+   - Low-urgency SOS is removed (routed to Non-SOS Reports). Two explicit tiers: **Darurat Regu** (Security/Medical -> Staff FCM + live map pin) and **Darurat Massal** (Fire/Critical -> Staff + nearby residents within `150-200m`), plus automatic SLA escalation and manual Staff **"Siarkan ke Warga"** broadcast. Unregistered users within `<= 1 km` route to the nearest active site or receive `110/112` prompt.
+5. **Expanded Non-SOS Reports with Anonymous Mode & Admin-Approved Temporary Empty House Checkpoints (Q9, Q10):**
+   - Non-SOS categories include `Gangguan Ketertiban / Kerumunan`, `Orang Mencurigakan`, `Perbaikan Utilitas (WiFi/Listrik/Air/Lampu)`, `Infrastruktur & Drainase (Selokan/Jalan)`, `Kebersihan`, and `Lainnya`. Reports are visible site-wide to prevent duplicates, with an optional **`Sembunyikan Nama Saya` (Mode Anonim)** toggle that hides the reporter name from other residents while remaining visible to Staff.
+   - Empty House / Lapor Mudik requests start as `pending_approval` for Admin verification; once approved and within date range, they automatically become priority temporary patrol checkpoints (`<= 30m` live camera + GPS + anti-mock + SHA-256, no QR sticker required) hidden from other residents via RLS, and deactivate automatically when the resident marks **"Saya Sudah Kembali"**.
+6. **Shared Role Timeline, Visual Charts, Sortable Audit Table & On-Demand Export (Q11 & V3 UI):**
+   - All roles share one System Light (`#FFFFFF`) / System Dark (`#000000`) shell with a uniform 4-tab Floating Pill Dock (`Beranda | Peta | Jadwal | Wilayah`), Ambient Mood Hero Widgets, and progressive Shared Timeline granularity (Warga sees aggregate round status only; Petugas gets 1-thumb Scan + per-pos checklist; Admin gets inline audit flags, minimalist round compliance bar charts, full Sortable Level-2 Audit Table on Mobile `390px` & Tablet `1024px`, and both **Monthly** and **On-Demand** CSV/PDF export).

@@ -392,3 +392,41 @@ Supabase Edge Function secrets (configured in Supabase Dashboard / CLI, never in
 Android/iOS local Firebase files (gitignored; setup documented in `ronda_app/supabase/README.md` and requested via JSM HQ `ask_user` when needed):
 - `ronda_app/android/app/google-services.json`
 - `ronda_app/ios/Runner/GoogleService-Info.plist`
+
+---
+
+## 10. V3 Schema Migration (`0007_v3_domain_delta.sql`) & Contract Extensions
+
+All V3 database additions live in idempotent migration `ronda_app/supabase/migrations/0007_v3_domain_delta.sql` and preserve backward compatibility with `0001..0006`:
+
+### 10.1 Schema & Rule Additions (`0007_v3_domain_delta.sql`)
+1. **`sites` round window configuration:**
+   - `normal_round_minutes integer not null default 120 check (normal_round_minutes between 30 and 240)`
+   - `peak_night_start_hour integer not null default 0 check (peak_night_start_hour between 0 and 23)`
+   - `peak_night_end_hour integer not null default 5 check (peak_night_end_hour between 0 and 23)`
+   - `peak_round_minutes integer not null default 60 check (peak_round_minutes between 30 and 120)`
+2. **`patrol_checkins` Dual-GPS, EXIF, Damaged QR, Temporary Empty House & Monotonic Reconciliation:**
+   - Make `checkpoint_id` nullable when `empty_house_watch_id uuid references empty_house_watches(id) on delete set null` is provided, enforced by `check (checkpoint_id is not null or empty_house_watch_id is not null)`.
+   - Add columns: `qr_scanned_lat double precision`, `qr_scanned_lng double precision`, `qr_scanned_at timestamptz`, `qr_to_photo_distance_m double precision`, `qr_to_photo_seconds integer`, `is_qr_damaged_bypass boolean not null default false`, `monotonic_delta_ms bigint`, `device_rebooted boolean not null default false`, `exif_captured_at timestamptz`, `exif_lat double precision`, `exif_lng double precision`.
+   - Update `submit_patrol_checkin` RPC:
+     - Authoritative round timestamp uses `captured_at_client` validated against `now() - (monotonic_delta_ms || ' milliseconds')::interval`. If `abs(extract(epoch from (authoritative_ts - captured_at_client))) > 300` without `device_rebooted`, emit `CLOCK_TAMPER_DETECTED` (`auto_rejected`). If `device_rebooted = true` and sync delay `> 30 min`, keep in `captured_at_client` round with `OFFLINE_REBOOT_UNVERIFIED_CLOCK` (`flagged_review`).
+     - Support `is_qr_damaged_bypass = true` (soft flag `QR_BYPASSED_DAMAGED` -> `flagged_review`, requires in-radius GPS + live photo SHA-256).
+     - Enforce Dual-GPS drift: if `qr_to_photo_distance_m > 30` or `qr_to_photo_seconds > 120`, emit `QR_TO_PHOTO_DRIFT_EXCEEDED` (`auto_rejected`).
+     - Support `empty_house_watch_id` check-in (no QR required; requires approved active `empty_house_watches` row in `site_id` + Haversine distance `<= 30m` + live photo SHA-256).
+3. **`sos_events` 2-Tier Option C:**
+   - Add `tier text not null default 'regu' check (tier in ('regu','massal'))`, `broadcast_radius_m integer not null default 200`, `broadcast_to_residents_at timestamptz`.
+4. **`incident_reports` Expanded Categories & Anonymous Mode:**
+   - Expand `category` check constraint to allow `'gangguan_ketertiban'`, `'utilitas'`, `'infrastruktur_drainase'` alongside existing values.
+   - Add `is_anonymous boolean not null default false`. Provide resident-safe query masking (`reporter_name = 'Warga (Anonim)'` for `resident` callers when `is_anonymous = true`, while `admin` and `officer` still see the true reporter).
+5. **`empty_house_watches` Admin Approval Workflow:**
+   - Expand `status` check constraint to `('pending_approval','active','returned','cancelled','rejected')` with default `'pending_approval'`, plus `approved_by uuid references profiles(id)` and `approved_at timestamptz`.
+6. **New `SECURITY DEFINER` RPCs:**
+   - `find_nearby_public_sites(p_lat double precision, p_lng double precision, p_radius_m double precision default 1000)`: returns ONLY safe public site summaries (`id`, `name`, `site_type`, `center_lat`, `center_lng`, `default_geofence_m`, `distance_m`) for unregistered residents. Never returns checkpoints, officers, or empty houses.
+   - `trigger_nearby_sos(p_lat, p_lng, p_category, p_tier, p_address_note, p_note)`: routes an unregistered resident's SOS to the nearest active site within `<= 1000m` (raises `NO_NEARBY_SITE_110_112` when none exists).
+   - `broadcast_sos_to_residents(p_sos_id uuid, p_radius_m integer default 200)`: allows active site staff to escalate/broadcast an open SOS to site residents (`broadcast_to_residents_at = now()`).
+   - `review_empty_house_watch(p_watch_id uuid, p_approve boolean, p_note text default '')`: Admin-only approval/rejection transitioning `pending_approval` to `active` or `rejected`.
+   - `delete_my_account()`: Google Play Account Deletion Policy compliance; cleans up caller's `device_tokens`, memberships/profile references, and deletes the `auth.users` row atomically.
+
+### 10.2 Google Play Store Permissions Guardrail
+- `ronda_app/android/app/src/main/AndroidManifest.xml` MUST NOT request `ACCESS_BACKGROUND_LOCATION` or broad `READ_MEDIA_IMAGES`.
+- Location and Camera permissions are foreground-only and preceded by an in-app Prominent Disclosure explanation before triggering the OS permission prompt.

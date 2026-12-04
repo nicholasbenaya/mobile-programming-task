@@ -214,6 +214,60 @@
 
 ---
 
+## Phase 8: V3 Implementation, Shared Timeline Slicing & Play Store Gate (`P8`)
+
+> **Goal:** Implement the user-approved V3 Figma Design System (`DESIGN.md` Section 11, `V3.0`..`V3.4`) and all 10 finalized V3 Use Cases (`FLOWCHART.md`, `PRD.md` Section 7, `ARCHITECTURE.md` Section 10) plus Google Play Store compliance (Account Deletion, foreground-only permissions, `<= 25 MB` release APK).
+
+### `P8-T01` : V3 Domain Contracts, Patrol Round Engine (`2h / 1h Night`) & SQL Migration `0007`
+- **Role:** Back End (`Jim`)
+- **Needs:** None
+- **Files:** `ronda_app/supabase/migrations/0007_v3_domain_delta.sql`, `ronda_app/supabase/seed/demo_seed.sql`, `ronda_app/lib/domain/**`, `ronda_app/lib/data/repositories/**` *(compile-safe stubs only for newly added interface methods)*, `ronda_app/test/unit/domain/**`
+- **Description:** Author idempotent `0007_v3_domain_delta.sql`, add `PatrolRoundEngine` (`2h` normal / `1h` peak night `00:00-04:59` collective round buckets + `captured_at_client`/`monotonic_ms` reconciliation), extend models/enums/repositories backward-compatibly (`QR_BYPASSED_DAMAGED`, `QR_TO_PHOTO_DRIFT_EXCEEDED`, `CLOCK_TAMPER_DETECTED`, `OFFLINE_REBOOT_UNVERIFIED_CLOCK`, `SosTier`, `isAnonymous`, `EmptyHouseStatus.pendingApproval`, `CompliancePeriodRange`, `deleteMyAccount`, `findNearbyActiveSites`), and add full unit tests.
+
+### `P8-T02` : V3 System B/W Theme Tokens, Ambient Mood Hero Widgets & Uniform 4-Tab Floating Pill Dock
+- **Role:** Front End (`Dwight`)
+- **Needs:** None *(runs in parallel with `P8-T01`)*
+- **Files:** `ronda_app/lib/core/theme/**`, `ronda_app/lib/providers/theme_provider.dart`, `ronda_app/lib/presentation/shared/v3_*.dart`, `ronda_app/lib/presentation/shared/status_badge.dart`, `ronda_app/lib/presentation/shared/state_views.dart`, `ronda_app/lib/presentation/shared/forensic_strip.dart`, `ronda_app/test/widget/theme_and_shared_test.dart`
+- **Description:** Implement `V3.0` foundations: `#FFFFFF` Light / `#000000` OLED Dark system canvas, borderless `#F4F6F9` / `#14161C` cards, `V3AmbientHeroCard` (Daytime Sky, Peak Night Indigo+Amber, Active SOS Crimson), `V3FloatingPillDock` (4 uniform tabs), `V3BentoMetricTile`, and `V3RoundBarChart` (`CustomPainter`).
+
+### `P8-T03` : V3 Check-In Data Pipeline (Dual-GPS, EXIF, QR Damaged, Empty House Pos, `monotonic_ms` Sync) & Auth RPCs
+- **Role:** Back End (`Jim`)
+- **Needs:** `P8-T01`
+- **Files:** `ronda_app/lib/data/local/**`, `ronda_app/lib/data/remote/dto_mappers.dart`, `ronda_app/lib/data/services/forensic_photo_service.dart`, `ronda_app/lib/data/services/sync_worker.dart`, `ronda_app/lib/data/repositories/offline_checkin_repository.dart`, `ronda_app/lib/data/repositories/supabase_auth_site_repository.dart`, `ronda_app/test/unit/data/offline_checkin_queue_test.dart`, `ronda_app/test/unit/data/auth_site_repository_test.dart`
+- **Description:** Implement pure-Dart pre-compression JPEG EXIF reader, Dual-GPS capture, `QR_BYPASSED_DAMAGED`, no-QR `emptyHouseWatchId` check-in, SQLite v2 migration + `SyncWorker` `monotonic_ms` delta reconciliation (`01:59 -> 02:01`), and Auth RPCs (`sendPasswordResetEmail`, `deleteMyAccount`, `findNearbyActiveSites`).
+
+### `P8-T04` : V3 Slicing Part 1: Auth, Base Warga Unregistered/Active, Wilayah/Delete Account & Shared Role Timeline Home (`V3.1`)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P8-T01`, `P8-T02` *(runs in parallel with `P8-T03`)*
+- **Files:** `ronda_app/lib/core/router/app_router.dart`, `ronda_app/lib/providers/auth_site_providers.dart`, `ronda_app/lib/presentation/shared/role_shell.dart`, `ronda_app/lib/presentation/home/**`, `ronda_app/lib/presentation/auth/**`, `ronda_app/lib/presentation/admin/site_members_settings_screen.dart`, `ronda_app/test/widget/auth_onboarding_test.dart`
+- **Description:** Slice `V3.1` Shared Timeline Home (Unregistered, Warga Aktif aggregate-only, Petugas 1-thumb Scan + checklist, Admin inline audit + bar chart) inside the unified 4-tab `RoleShell` (`Beranda | Peta | Jadwal | Wilayah`), borderless Auth/Forgot Password/Join/Create Site, and Google Play **Hapus Akun Permanen** dialog.
+
+### `P8-T05` : V3 2-Tier Option C SOS Edge Functions, Anonymous Reports, Empty House Approval & On-Demand CSV/PDF Export
+- **Role:** Back End (`Jim`)
+- **Needs:** `P8-T03`
+- **Files:** `ronda_app/supabase/functions/dispatch-sos-alert/index.ts`, `ronda_app/supabase/functions/escalate-stale-sos/index.ts`, `ronda_app/lib/data/repositories/supabase_sos_repository.dart`, `ronda_app/lib/data/repositories/supabase_report_repository.dart`, `ronda_app/lib/data/repositories/supabase_schedule_repository.dart`, `ronda_app/lib/data/repositories/supabase_compliance_repository.dart`, `ronda_app/lib/core/utils/csv_exporter.dart`, `ronda_app/lib/data/services/pdf_report_generator.dart`, `ronda_app/test/unit/data/sos_and_report_repository_test.dart`, `ronda_app/test/unit/data/compliance_export_test.dart`, `ronda_app/test/unit/data/schedule_repository_test.dart`
+- **Description:** Update FCM Edge Functions & repositories for 2-tier Option C SOS (`regu` vs `massal` 200m + `broadcastSosToResidents` + `triggerNearbySos`), anonymous report masking, Admin approval for Empty House temporary checkpoints, multi-officer Auto-Scheduler, and On-Demand + Monthly CSV/PDF export with round compliance buckets.
+
+### `P8-T06` : V3 Slicing Part 2: Progressive Peta Tab, 3-Step Forensic/QR-Damaged Check-In & Sortable Admin Audit Table (`V3.2` & `V3.4`)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P8-T03`, `P8-T04` *(runs in parallel with `P8-T05`)*
+- **Files:** `ronda_app/lib/providers/map_checkpoint_providers.dart`, `ronda_app/lib/providers/checkin_providers.dart`, `ronda_app/lib/providers/audit_providers.dart`, `ronda_app/lib/providers/compliance_providers.dart`, `ronda_app/lib/presentation/map/**`, `ronda_app/lib/presentation/checkin/**`, `ronda_app/lib/presentation/admin/compliance_dashboard_screen.dart`, `ronda_app/lib/presentation/admin/export_report_sheet.dart`, `ronda_app/test/widget/patrol_map_test.dart`, `ronda_app/test/widget/forensic_checkin_flow_test.dart`, `ronda_app/test/widget/admin_audit_test.dart`, `ronda_app/test/widget/compliance_dashboard_test.dart`
+- **Description:** Slice `V3.2` progressive Peta (Unregistered `<= 1km` -> Warga -> Petugas + Rumah Kosong -> Admin Hybrid Pos CRUD without target scan hour + static QR poster), 3-step Check-In + `Laporkan Stiker QR Rusak / Hilang` + `Antrean Tanpa Sinyal` (`01:59 -> 02:01`), and `V3.4` Sortable Level-2 Audit Table (`390px` & `1024px` split view) + On-Demand/Monthly export sheet.
+
+### `P8-T07` : V3 Slicing Part 3: Jadwal Regu, Buku Mutasi 15-30m, 2-Tier SOS & Laporan Anonim / Rumah Kosong (`V3.3`)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P8-T05`, `P8-T06`
+- **Files:** `ronda_app/lib/providers/schedule_providers.dart`, `ronda_app/lib/providers/sos_providers.dart`, `ronda_app/lib/providers/report_providers.dart`, `ronda_app/lib/presentation/schedule/**`, `ronda_app/lib/presentation/sos/**`, `ronda_app/lib/presentation/reports/**`, `ronda_app/test/widget/schedule_and_handover_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`, `ronda_app/test/widget/reports_and_empty_house_test.dart`
+- **Description:** Slice `V3.3`: Jadwal Regu 8h x 3 + `2j/1j` indicator + multi-officer Auto-Scheduler + peer swap + 15-30m Buku Mutasi; 2-Tier SOS (`Darurat Petugas Jaga` vs `Darurat Massal 200m` + 3s hold + `110/112` fallback + `Siarkan ke Warga 200m`); 5-category Laporan Lingkungan + `Sembunyikan Nama Saya`; Titip Rumah Kosong (Admin approval, patrol photo log, `Saya Sudah Kembali`, and Petugas no-QR camera check-in).
+
+### `P8-T08` : V3 Final QA, Play Store Manifest/Disclosure Gate & Release APK/AAB Size Check
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P8-T07`
+- **Files:** `ronda_app/android/app/src/main/AndroidManifest.xml`, `ronda_app/README.md`, `ronda_app/supabase/README.md`, `ronda_app/lib/presentation/**`
+- **Description:** Verify Google Play Manifest compliance (no `ACCESS_BACKGROUND_LOCATION`, no `READ_MEDIA_IMAGES`), Prominent Disclosure dialog before Location/Camera OS prompts, `0007_v3_domain_delta.sql` documented in `supabase/README.md`, zero em dashes/jargon/emojis, full `flutter analyze` (0 issues), all unit & widget tests passing, and `arm64-v8a` release APK `<= 25 MB`.
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

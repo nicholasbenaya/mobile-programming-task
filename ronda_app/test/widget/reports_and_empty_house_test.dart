@@ -65,6 +65,7 @@ class _FakeReportRepository implements ReportRepository {
     required String localPhotoPath,
     required double latitude,
     required double longitude,
+    bool isAnonymous = false,
     String? clientEventId,
   }) async {
     submitReportCalls += 1;
@@ -163,6 +164,18 @@ class _FakeReportRepository implements ReportRepository {
   Future<EmptyHouseWatch> cancelEmptyHouseWatch(String watchId) async {
     cancelWatchCalls += 1;
     return _updateWatch(watchId, EmptyHouseStatus.cancelled);
+  }
+
+  @override
+  Future<EmptyHouseWatch> reviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    String note = '',
+  }) async {
+    return _updateWatch(
+      watchId,
+      approve ? EmptyHouseStatus.active : EmptyHouseStatus.rejected,
+    );
   }
 
   EmptyHouseWatch _updateWatch(String id, EmptyHouseStatus nextStatus) {

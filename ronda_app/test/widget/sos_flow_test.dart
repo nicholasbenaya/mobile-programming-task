@@ -41,6 +41,7 @@ class _FakeSosRepository implements SosRepository {
   Future<SosEvent> triggerSos({
     required String siteId,
     SosCategory category = SosCategory.darurat,
+    SosTier tier = SosTier.regu,
     required double latitude,
     required double longitude,
     String addressNote = '',
@@ -52,6 +53,7 @@ class _FakeSosRepository implements SosRepository {
       siteId: siteId,
       reporterId: 'res-1',
       category: category,
+      tier: tier,
       latitude: latitude,
       longitude: longitude,
       addressNote: addressNote,
@@ -62,6 +64,59 @@ class _FakeSosRepository implements SosRepository {
     );
     _events.insert(0, created);
     return created;
+  }
+
+  @override
+  Future<SosEvent> triggerNearbySos({
+    required double latitude,
+    required double longitude,
+    SosCategory category = SosCategory.darurat,
+    SosTier tier = SosTier.regu,
+    String addressNote = '',
+    String note = '',
+  }) => triggerSos(
+    siteId: 'site-1',
+    category: category,
+    tier: tier,
+    latitude: latitude,
+    longitude: longitude,
+    addressNote: addressNote,
+    note: note,
+  );
+
+  @override
+  Future<SosEvent> broadcastSosToResidents({
+    required String sosId,
+    int radiusMeters = 200,
+  }) async {
+    return _update(
+      sosId,
+      (e) => SosEvent(
+        id: e.id,
+        siteId: e.siteId,
+        reporterId: e.reporterId,
+        category: e.category,
+        tier: SosTier.massal,
+        broadcastRadiusMeters: radiusMeters,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 1),
+        latitude: e.latitude,
+        longitude: e.longitude,
+        addressNote: e.addressNote,
+        note: e.note,
+        status: e.status,
+        triggeredAt: e.triggeredAt,
+        escalatedAt: e.escalatedAt,
+        responderId: e.responderId,
+        acknowledgedAt: e.acknowledgedAt,
+        onSceneAt: e.onSceneAt,
+        resolvedAt: e.resolvedAt,
+        resolutionNote: e.resolutionNote,
+        resolutionPhotoPath: e.resolutionPhotoPath,
+        cancelReason: e.cancelReason,
+        reporterName: e.reporterName,
+        responderName: e.responderName,
+      ),
+    );
   }
 
   @override

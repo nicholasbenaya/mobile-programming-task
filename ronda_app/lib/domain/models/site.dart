@@ -16,6 +16,10 @@ class Site {
     required this.sosEscalationMinutes,
     required this.createdBy,
     required this.createdAt,
+    this.normalRoundMinutes = 120,
+    this.peakNightStartHour = 0,
+    this.peakNightEndHour = 5,
+    this.peakRoundMinutes = 60,
   });
 
   final String id;
@@ -28,6 +32,10 @@ class Site {
   final double centerLng;
   final int defaultGeofenceMeters;
   final int sosEscalationMinutes;
+  final int normalRoundMinutes;
+  final int peakNightStartHour;
+  final int peakNightEndHour;
+  final int peakRoundMinutes;
   final String createdBy;
   final DateTime createdAt;
 
@@ -41,6 +49,10 @@ class Site {
     double? centerLng,
     int? defaultGeofenceMeters,
     int? sosEscalationMinutes,
+    int? normalRoundMinutes,
+    int? peakNightStartHour,
+    int? peakNightEndHour,
+    int? peakRoundMinutes,
   }) {
     return Site(
       id: id,
@@ -54,6 +66,10 @@ class Site {
       defaultGeofenceMeters:
           defaultGeofenceMeters ?? this.defaultGeofenceMeters,
       sosEscalationMinutes: sosEscalationMinutes ?? this.sosEscalationMinutes,
+      normalRoundMinutes: normalRoundMinutes ?? this.normalRoundMinutes,
+      peakNightStartHour: peakNightStartHour ?? this.peakNightStartHour,
+      peakNightEndHour: peakNightEndHour ?? this.peakNightEndHour,
+      peakRoundMinutes: peakRoundMinutes ?? this.peakRoundMinutes,
       createdBy: createdBy,
       createdAt: createdAt,
     );
@@ -73,11 +89,15 @@ class Site {
           other.centerLng == centerLng &&
           other.defaultGeofenceMeters == defaultGeofenceMeters &&
           other.sosEscalationMinutes == sosEscalationMinutes &&
+          other.normalRoundMinutes == normalRoundMinutes &&
+          other.peakNightStartHour == peakNightStartHour &&
+          other.peakNightEndHour == peakNightEndHour &&
+          other.peakRoundMinutes == peakRoundMinutes &&
           other.createdBy == createdBy &&
           other.createdAt == createdAt;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         id,
         name,
         siteType,
@@ -88,8 +108,56 @@ class Site {
         centerLng,
         defaultGeofenceMeters,
         sosEscalationMinutes,
+        normalRoundMinutes,
+        peakNightStartHour,
+        peakNightEndHour,
+        peakRoundMinutes,
         createdBy,
         createdAt,
+      ]);
+}
+
+/// Safe public site summary returned by `find_nearby_public_sites` for unregistered residents.
+class NearbySiteSummary {
+  const NearbySiteSummary({
+    required this.id,
+    required this.name,
+    required this.siteType,
+    required this.centerLat,
+    required this.centerLng,
+    required this.defaultGeofenceMeters,
+    required this.distanceMeters,
+  });
+
+  final String id;
+  final String name;
+  final SiteType siteType;
+  final double centerLat;
+  final double centerLng;
+  final int defaultGeofenceMeters;
+  final double distanceMeters;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NearbySiteSummary &&
+          other.id == id &&
+          other.name == name &&
+          other.siteType == siteType &&
+          other.centerLat == centerLat &&
+          other.centerLng == centerLng &&
+          other.defaultGeofenceMeters == defaultGeofenceMeters &&
+          other.distanceMeters == distanceMeters;
+
+  @override
+  int get hashCode => Object.hash(
+        id,
+        name,
+        siteType,
+        centerLat,
+        centerLng,
+        defaultGeofenceMeters,
+        distanceMeters,
       );
 }
 

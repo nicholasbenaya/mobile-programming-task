@@ -72,6 +72,11 @@ class UnconfiguredCheckinRepository implements CheckinRepository {
   @override
   Future<List<CheckinAuditLog>> fetchCheckinAuditLogs(String checkinId) async =>
       const <CheckinAuditLog>[];
+
+  @override
+  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
+    String emptyHouseWatchId,
+  ) async => const <PatrolCheckin>[];
 }
 
 final forensicPhotoServiceProvider = Provider<ForensicPhotoService>(
@@ -211,6 +216,14 @@ extension CheckinFlagReasonLabels on CheckinFlagReason {
       'Sinkronisasi tertunda atau jam perangkat meleset',
     CheckinFlagReason.photoHashMissingOrMismatch =>
       'Integritas hash foto tidak valid',
+    CheckinFlagReason.qrBypassedDamaged =>
+      'Stiker QR rusak, verifikasi lewat foto langsung',
+    CheckinFlagReason.qrToPhotoDriftExceeded =>
+      'Lokasi atau waktu foto terlalu jauh dari pindai QR',
+    CheckinFlagReason.clockTamperDetected =>
+      'Ketidaksesuaian jam perangkat terdeteksi',
+    CheckinFlagReason.offlineRebootUnverifiedClock =>
+      'Perangkat sempat mati saat antre offline, perlu tinjauan',
   };
 }
 

@@ -19,4 +19,19 @@ abstract interface class ComplianceRepository {
     required int year,
     required int month,
   });
+
+  Future<MonthlyComplianceSummary> fetchPeriodSummary({
+    required String siteId,
+    required CompliancePeriodRange period,
+  });
+
+  Future<ExportFileResult> exportCheckinsCsvForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  });
+
+  Future<ExportFileResult> exportSummaryPdfForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  });
 }

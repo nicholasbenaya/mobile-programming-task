@@ -363,6 +363,31 @@ class SupabaseAuthSiteRepository implements AuthSiteRepository {
   }
 
   @override
+  Future<void> sendPasswordResetEmail({required String email}) async {
+    throw const ConfigurationFailure(
+      message: 'Layanan reset kata sandi akan diaktifkan pada tahap integrasi data V3.',
+      code: 'V3_AUTH_RESET_STUB',
+    );
+  }
+
+  @override
+  Future<void> deleteMyAccount() async {
+    throw const ConfigurationFailure(
+      message: 'Layanan penghapusan akun akan diaktifkan pada tahap integrasi data V3.',
+      code: 'V3_DELETE_ACCOUNT_STUB',
+    );
+  }
+
+  @override
+  Future<List<NearbySiteSummary>> findNearbyActiveSites({
+    required double latitude,
+    required double longitude,
+    double radiusMeters = 1000,
+  }) async {
+    return const <NearbySiteSummary>[];
+  }
+
+  @override
   Future<UserProfile?> fetchMyProfile() async {
     final user = _requireCurrentUser();
     try {
@@ -487,6 +512,10 @@ class SupabaseAuthSiteRepository implements AuthSiteRepository {
     double? centerLng,
     int? defaultGeofenceMeters,
     int? sosEscalationMinutes,
+    int? normalRoundMinutes,
+    int? peakNightStartHour,
+    int? peakNightEndHour,
+    int? peakRoundMinutes,
   }) async {
     _requireCurrentUser();
     final updates = <String, dynamic>{};
@@ -533,6 +562,42 @@ class SupabaseAuthSiteRepository implements AuthSiteRepository {
         );
       }
       updates['sos_escalation_minutes'] = sosEscalationMinutes;
+    }
+    if (normalRoundMinutes != null) {
+      if (normalRoundMinutes < 30 || normalRoundMinutes > 240) {
+        throw const ValidationFailure(
+          message: 'Durasi ronde normal harus di antara 30 hingga 240 menit.',
+          code: 'SITE_INVALID_NORMAL_ROUND',
+        );
+      }
+      updates['normal_round_minutes'] = normalRoundMinutes;
+    }
+    if (peakNightStartHour != null) {
+      if (peakNightStartHour < 0 || peakNightStartHour > 23) {
+        throw const ValidationFailure(
+          message: 'Jam mulai jam rawan harus di antara 0 hingga 23.',
+          code: 'SITE_INVALID_PEAK_START',
+        );
+      }
+      updates['peak_night_start_hour'] = peakNightStartHour;
+    }
+    if (peakNightEndHour != null) {
+      if (peakNightEndHour < 0 || peakNightEndHour > 23) {
+        throw const ValidationFailure(
+          message: 'Jam selesai jam rawan harus di antara 0 hingga 23.',
+          code: 'SITE_INVALID_PEAK_END',
+        );
+      }
+      updates['peak_night_end_hour'] = peakNightEndHour;
+    }
+    if (peakRoundMinutes != null) {
+      if (peakRoundMinutes < 30 || peakRoundMinutes > 120) {
+        throw const ValidationFailure(
+          message: 'Durasi ronde jam rawan harus di antara 30 hingga 120 menit.',
+          code: 'SITE_INVALID_PEAK_ROUND',
+        );
+      }
+      updates['peak_round_minutes'] = peakRoundMinutes;
     }
 
     if (updates.isEmpty) {

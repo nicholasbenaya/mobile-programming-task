@@ -6,7 +6,6 @@ class PatrolCheckin {
     required this.id,
     required this.clientEventId,
     required this.siteId,
-    required this.checkpointId,
     required this.officerId,
     required this.qrTokenVersionScanned,
     required this.photoPath,
@@ -24,7 +23,21 @@ class PatrolCheckin {
     required this.flagReasons,
     required this.effectiveStatus,
     required this.createdAt,
+    this.checkpointId = '',
+    this.emptyHouseWatchId,
+    this.emptyHouseLabel,
     this.scheduleId,
+    this.qrScannedLat,
+    this.qrScannedLng,
+    this.qrScannedAt,
+    this.qrToPhotoDistanceMeters,
+    this.qrToPhotoSeconds,
+    this.isQrDamagedBypass = false,
+    this.monotonicDeltaMs,
+    this.deviceRebooted = false,
+    this.exifCapturedAt,
+    this.exifLat,
+    this.exifLng,
     this.deviceModel,
     this.manualStatus,
     this.reviewedBy,
@@ -40,9 +53,22 @@ class PatrolCheckin {
   final String clientEventId;
   final String siteId;
   final String checkpointId;
+  final String? emptyHouseWatchId;
+  final String? emptyHouseLabel;
   final String? scheduleId;
   final String officerId;
   final int qrTokenVersionScanned;
+  final double? qrScannedLat;
+  final double? qrScannedLng;
+  final DateTime? qrScannedAt;
+  final double? qrToPhotoDistanceMeters;
+  final int? qrToPhotoSeconds;
+  final bool isQrDamagedBypass;
+  final int? monotonicDeltaMs;
+  final bool deviceRebooted;
+  final DateTime? exifCapturedAt;
+  final double? exifLat;
+  final double? exifLng;
   final String photoPath;
   final String photoSha256;
   final DateTime capturedAtClient;
@@ -69,6 +95,14 @@ class PatrolCheckin {
   final String? reviewerName;
 
   bool get isManuallyOverridden => manualStatus != null;
+  bool get isEmptyHouseCheckin =>
+      emptyHouseWatchId != null && emptyHouseWatchId!.isNotEmpty;
+  String? get checkpointIdOrNull => checkpointId.isEmpty ? null : checkpointId;
+  String get targetDisplayLabel =>
+      checkpointName ??
+      emptyHouseLabel ??
+      checkpointCode ??
+      (checkpointId.isNotEmpty ? checkpointId : (emptyHouseWatchId ?? ''));
 
   @override
   bool operator ==(Object other) =>
@@ -78,9 +112,21 @@ class PatrolCheckin {
           other.clientEventId == clientEventId &&
           other.siteId == siteId &&
           other.checkpointId == checkpointId &&
+          other.emptyHouseWatchId == emptyHouseWatchId &&
           other.scheduleId == scheduleId &&
           other.officerId == officerId &&
           other.qrTokenVersionScanned == qrTokenVersionScanned &&
+          other.qrScannedLat == qrScannedLat &&
+          other.qrScannedLng == qrScannedLng &&
+          other.qrScannedAt == qrScannedAt &&
+          other.qrToPhotoDistanceMeters == qrToPhotoDistanceMeters &&
+          other.qrToPhotoSeconds == qrToPhotoSeconds &&
+          other.isQrDamagedBypass == isQrDamagedBypass &&
+          other.monotonicDeltaMs == monotonicDeltaMs &&
+          other.deviceRebooted == deviceRebooted &&
+          other.exifCapturedAt == exifCapturedAt &&
+          other.exifLat == exifLat &&
+          other.exifLng == exifLng &&
           other.photoPath == photoPath &&
           other.photoSha256 == photoSha256 &&
           other.capturedAtClient == capturedAtClient &&
@@ -108,9 +154,21 @@ class PatrolCheckin {
         clientEventId,
         siteId,
         checkpointId,
+        emptyHouseWatchId,
         scheduleId,
         officerId,
         qrTokenVersionScanned,
+        qrScannedLat,
+        qrScannedLng,
+        qrScannedAt,
+        qrToPhotoDistanceMeters,
+        qrToPhotoSeconds,
+        isQrDamagedBypass,
+        monotonicDeltaMs,
+        deviceRebooted,
+        exifCapturedAt,
+        exifLat,
+        exifLng,
         photoPath,
         photoSha256,
         capturedAtClient,
@@ -193,8 +251,6 @@ class CheckinSubmissionDraft {
   const CheckinSubmissionDraft({
     required this.clientEventId,
     required this.siteId,
-    required this.checkpointId,
-    required this.qrRawPayload,
     required this.localPhotoPath,
     required this.photoSha256,
     required this.capturedAtClient,
@@ -203,6 +259,21 @@ class CheckinSubmissionDraft {
     required this.longitude,
     required this.accuracyMeters,
     required this.isMocked,
+    this.checkpointId = '',
+    this.emptyHouseWatchId,
+    this.qrRawPayload = '',
+    this.isQrDamagedBypass = false,
+    this.qrScannedLat,
+    this.qrScannedLng,
+    this.qrScannedAt,
+    this.qrScannedMonotonicMs,
+    this.qrToPhotoDistanceMeters,
+    this.qrToPhotoSeconds,
+    this.monotonicDeltaMs,
+    this.deviceRebooted = false,
+    this.exifCapturedAt,
+    this.exifLat,
+    this.exifLng,
     this.scheduleId,
     this.deviceModel,
     this.officerNote = '',
@@ -211,8 +282,21 @@ class CheckinSubmissionDraft {
   final String clientEventId;
   final String siteId;
   final String checkpointId;
+  final String? emptyHouseWatchId;
   final String? scheduleId;
   final String qrRawPayload;
+  final bool isQrDamagedBypass;
+  final double? qrScannedLat;
+  final double? qrScannedLng;
+  final DateTime? qrScannedAt;
+  final int? qrScannedMonotonicMs;
+  final double? qrToPhotoDistanceMeters;
+  final int? qrToPhotoSeconds;
+  final int? monotonicDeltaMs;
+  final bool deviceRebooted;
+  final DateTime? exifCapturedAt;
+  final double? exifLat;
+  final double? exifLng;
   final String localPhotoPath;
   final String photoSha256;
   final DateTime capturedAtClient;
@@ -223,6 +307,10 @@ class CheckinSubmissionDraft {
   final bool isMocked;
   final String? deviceModel;
   final String officerNote;
+
+  bool get isEmptyHouseCheckin =>
+      emptyHouseWatchId != null && emptyHouseWatchId!.isNotEmpty;
+  String? get checkpointIdOrNull => checkpointId.isEmpty ? null : checkpointId;
 }
 
 /// Local SQLite offline queue representation shown in Officer sync sheet.
@@ -230,12 +318,15 @@ class OfflineQueueItem {
   const OfflineQueueItem({
     required this.clientEventId,
     required this.siteId,
-    required this.checkpointId,
     required this.localPhotoPath,
     required this.photoSha256,
     required this.capturedAtClient,
     required this.syncState,
     required this.retryCount,
+    this.checkpointId = '',
+    this.emptyHouseWatchId,
+    this.isQrDamagedBypass = false,
+    this.deviceRebooted = false,
     this.lastError,
     this.checkpointName,
   });
@@ -243,6 +334,9 @@ class OfflineQueueItem {
   final String clientEventId;
   final String siteId;
   final String checkpointId;
+  final String? emptyHouseWatchId;
+  final bool isQrDamagedBypass;
+  final bool deviceRebooted;
   final String localPhotoPath;
   final String photoSha256;
   final DateTime capturedAtClient;
@@ -250,6 +344,9 @@ class OfflineQueueItem {
   final int retryCount;
   final String? lastError;
   final String? checkpointName;
+
+  bool get isEmptyHouseCheckin =>
+      emptyHouseWatchId != null && emptyHouseWatchId!.isNotEmpty;
 }
 
 /// Outcome returned by `CheckinRepository.submitCheckin`.
@@ -289,6 +386,7 @@ class AuditQueueFilter {
     this.manualStatus,
     this.officerId,
     this.checkpointId,
+    this.emptyHouseWatchId,
     this.fromDate,
     this.toDate,
     this.limit = 100,
@@ -299,6 +397,7 @@ class AuditQueueFilter {
   final ManualReviewStatus? manualStatus;
   final String? officerId;
   final String? checkpointId;
+  final String? emptyHouseWatchId;
   final DateTime? fromDate;
   final DateTime? toDate;
   final int limit;

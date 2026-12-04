@@ -502,6 +502,48 @@ class SupabaseComplianceRepository implements ComplianceRepository {
     }
   }
 
+  @override
+  Future<MonthlyComplianceSummary> fetchPeriodSummary({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) {
+    final targetYear = period.year ?? period.startUtc.year;
+    final targetMonth = period.month ?? period.startUtc.month;
+    return fetchMonthlySummary(
+      siteId: siteId,
+      year: targetYear,
+      month: targetMonth,
+    );
+  }
+
+  @override
+  Future<ExportFileResult> exportCheckinsCsvForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) {
+    final targetYear = period.year ?? period.startUtc.year;
+    final targetMonth = period.month ?? period.startUtc.month;
+    return exportCheckinsCsv(
+      siteId: siteId,
+      year: targetYear,
+      month: targetMonth,
+    );
+  }
+
+  @override
+  Future<ExportFileResult> exportSummaryPdfForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) {
+    final targetYear = period.year ?? period.startUtc.year;
+    final targetMonth = period.month ?? period.startUtc.month;
+    return exportMonthlySummaryPdf(
+      siteId: siteId,
+      year: targetYear,
+      month: targetMonth,
+    );
+  }
+
   Future<({MonthlyComplianceSummary summary, List<PatrolCheckin> checkins})>
       _loadMonthlyBundle({
     required String siteId,

@@ -253,6 +253,7 @@ class SupabaseSosRepository implements SosRepository {
   Future<SosEvent> triggerSos({
     required String siteId,
     SosCategory category = SosCategory.darurat,
+    SosTier tier = SosTier.regu,
     required double latitude,
     required double longitude,
     String addressNote = '',
@@ -298,6 +299,32 @@ class SupabaseSosRepository implements SosRepository {
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }
+  }
+
+  @override
+  Future<SosEvent> triggerNearbySos({
+    required double latitude,
+    required double longitude,
+    SosCategory category = SosCategory.darurat,
+    SosTier tier = SosTier.regu,
+    String addressNote = '',
+    String note = '',
+  }) async {
+    throw const ConfigurationFailure(
+      message: 'Layanan SOS wilayah terdekat akan diaktifkan pada tahap integrasi data V3.',
+      code: 'V3_NEARBY_SOS_STUB',
+    );
+  }
+
+  @override
+  Future<SosEvent> broadcastSosToResidents({
+    required String sosId,
+    int radiusMeters = 200,
+  }) async {
+    throw const ConfigurationFailure(
+      message: 'Layanan siaran SOS warga akan diaktifkan pada tahap integrasi data V3.',
+      code: 'V3_BROADCAST_SOS_STUB',
+    );
   }
 
   @override

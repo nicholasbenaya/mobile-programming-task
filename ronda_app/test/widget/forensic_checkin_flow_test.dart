@@ -157,6 +157,11 @@ class _FakeCheckinRepository implements CheckinRepository {
   @override
   Future<List<CheckinAuditLog>> fetchCheckinAuditLogs(String checkinId) async =>
       const <CheckinAuditLog>[];
+
+  @override
+  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
+    String emptyHouseWatchId,
+  ) async => const <PatrolCheckin>[];
 }
 
 class _StubCheckpointRepository implements CheckpointRepository {

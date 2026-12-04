@@ -24,10 +24,27 @@ class UnconfiguredSosRepository implements SosRepository {
   Future<SosEvent> triggerSos({
     required String siteId,
     SosCategory category = SosCategory.darurat,
+    SosTier tier = SosTier.regu,
     required double latitude,
     required double longitude,
     String addressNote = '',
     String note = '',
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<SosEvent> triggerNearbySos({
+    required double latitude,
+    required double longitude,
+    SosCategory category = SosCategory.darurat,
+    SosTier tier = SosTier.regu,
+    String addressNote = '',
+    String note = '',
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<SosEvent> broadcastSosToResidents({
+    required String sosId,
+    int radiusMeters = 200,
   }) => Future.error(_notConfiguredFailure);
 
   @override

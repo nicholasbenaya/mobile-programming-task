@@ -104,6 +104,23 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
   }
 
   @override
+  Future<void> sendPasswordResetEmail({required String email}) async {}
+
+  @override
+  Future<void> deleteMyAccount() async {
+    _currentUser = null;
+    _mySites.clear();
+    _authController.add(null);
+  }
+
+  @override
+  Future<List<NearbySiteSummary>> findNearbyActiveSites({
+    required double latitude,
+    required double longitude,
+    double radiusMeters = 1000,
+  }) async => const <NearbySiteSummary>[];
+
+  @override
   Future<UserProfile?> fetchMyProfile() async => _profile;
 
   @override
@@ -195,6 +212,10 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
     double? centerLng,
     int? defaultGeofenceMeters,
     int? sosEscalationMinutes,
+    int? normalRoundMinutes,
+    int? peakNightStartHour,
+    int? peakNightEndHour,
+    int? peakRoundMinutes,
   }) async {
     updateSettingsCalls++;
     final index = _mySites.indexWhere((e) => e.site.id == siteId);
@@ -207,6 +228,10 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
       centerLng: centerLng,
       defaultGeofenceMeters: defaultGeofenceMeters,
       sosEscalationMinutes: sosEscalationMinutes,
+      normalRoundMinutes: normalRoundMinutes,
+      peakNightStartHour: peakNightStartHour,
+      peakNightEndHour: peakNightEndHour,
+      peakRoundMinutes: peakRoundMinutes,
     );
     _mySites[index] = SiteMembershipWithSite(
       membership: _mySites[index].membership,

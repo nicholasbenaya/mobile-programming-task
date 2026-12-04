@@ -13,6 +13,9 @@ class SosEvent {
     required this.note,
     required this.status,
     required this.triggeredAt,
+    this.tier = SosTier.regu,
+    this.broadcastRadiusMeters = 200,
+    this.broadcastToResidentsAt,
     this.escalatedAt,
     this.responderId,
     this.acknowledgedAt,
@@ -29,6 +32,9 @@ class SosEvent {
   final String siteId;
   final String reporterId;
   final SosCategory category;
+  final SosTier tier;
+  final int broadcastRadiusMeters;
+  final DateTime? broadcastToResidentsAt;
   final double latitude;
   final double longitude;
   final String addressNote;
@@ -48,6 +54,8 @@ class SosEvent {
 
   bool get isEscalated => escalatedAt != null;
   bool get isActive => status.isActive;
+  bool get isBroadcastToResidents =>
+      tier.broadcastsToResidents || broadcastToResidentsAt != null;
 
   Duration? get responseDuration {
     if (acknowledgedAt == null) {
@@ -64,6 +72,9 @@ class SosEvent {
           other.siteId == siteId &&
           other.reporterId == reporterId &&
           other.category == category &&
+          other.tier == tier &&
+          other.broadcastRadiusMeters == broadcastRadiusMeters &&
+          other.broadcastToResidentsAt == broadcastToResidentsAt &&
           other.latitude == latitude &&
           other.longitude == longitude &&
           other.addressNote == addressNote &&
@@ -80,11 +91,14 @@ class SosEvent {
           other.cancelReason == cancelReason;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         id,
         siteId,
         reporterId,
         category,
+        tier,
+        broadcastRadiusMeters,
+        broadcastToResidentsAt,
         latitude,
         longitude,
         addressNote,
@@ -99,7 +113,7 @@ class SosEvent {
         resolutionNote,
         resolutionPhotoPath,
         cancelReason,
-      );
+      ]);
 }
 
 /// Domain entity for `device_tokens`.

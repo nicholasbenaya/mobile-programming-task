@@ -1,6 +1,6 @@
 -- demo_seed.sql
 -- DEV / TESTING ONLY: Idempotent Supabase demo setup for RondaDigital.
--- Run this in Supabase Dashboard -> SQL Editor AFTER migrations 0001..0006.
+-- Run this in Supabase Dashboard -> SQL Editor AFTER migrations 0001..0007.
 -- Safe to re-run multiple times. Remove all demo records with demo_cleanup.sql before production.
 --
 -- Provisioned RFC 2606 .test accounts (shared dev/testing password: RondaDemo123!):
@@ -34,6 +34,7 @@ DECLARE
   v_officer_id uuid;
   v_resident_id uuid;
   v_site_id uuid;
+  v_template_pagi_id uuid;
   v_template_sore_id uuid;
   v_template_malam_id uuid;
   v_identity_id uuid;
@@ -222,6 +223,10 @@ BEGIN
       center_lng,
       default_geofence_m,
       sos_escalation_minutes,
+      normal_round_minutes,
+      peak_night_start_hour,
+      peak_night_end_hour,
+      peak_round_minutes,
       created_by
     )
     VALUES (
@@ -235,6 +240,10 @@ BEGIN
       106.845600,
       30,
       3,
+      120,
+      0,
+      5,
+      60,
       v_admin_id
     )
     RETURNING id INTO v_site_id;
@@ -249,6 +258,10 @@ BEGIN
       center_lng = 106.845600,
       default_geofence_m = 30,
       sos_escalation_minutes = 3,
+      normal_round_minutes = 120,
+      peak_night_start_hour = 0,
+      peak_night_end_hour = 5,
+      peak_round_minutes = 60,
       created_by = v_admin_id
     WHERE id = v_site_id;
   END IF;
@@ -288,7 +301,7 @@ BEGIN
       106.845450,
       30,
       1,
-      '22:00',
+      NULL,
       true
     ),
     (
@@ -300,7 +313,7 @@ BEGIN
       106.845820,
       30,
       2,
-      '23:30',
+      NULL,
       true
     ),
     (
@@ -312,7 +325,7 @@ BEGIN
       106.845380,
       30,
       3,
-      '01:00',
+      NULL,
       true
     )
   ON CONFLICT (site_id, code) DO UPDATE
@@ -326,7 +339,42 @@ BEGIN
     target_time_local = EXCLUDED.target_time_local,
     is_active = true;
 
-  -- 5. Provision 2 shift templates (Shift Sore and Shift Malam).
+  -- 5. Provision 3 continuous 8-hour shift templates (Shift Pagi, Shift Sore, Shift Malam).
+  SELECT id
+  INTO v_template_pagi_id
+  FROM public.shift_templates
+  WHERE site_id = v_site_id
+    AND name = 'Shift Pagi'
+  LIMIT 1;
+
+  IF v_template_pagi_id IS NULL THEN
+    INSERT INTO public.shift_templates (
+      site_id,
+      name,
+      start_time,
+      end_time,
+      is_overnight,
+      is_active
+    )
+    VALUES (
+      v_site_id,
+      'Shift Pagi',
+      time '06:00:00',
+      time '14:00:00',
+      false,
+      true
+    )
+    RETURNING id INTO v_template_pagi_id;
+  ELSE
+    UPDATE public.shift_templates
+    SET
+      start_time = time '06:00:00',
+      end_time = time '14:00:00',
+      is_overnight = false,
+      is_active = true
+    WHERE id = v_template_pagi_id;
+  END IF;
+
   SELECT id
   INTO v_template_sore_id
   FROM public.shift_templates
@@ -346,7 +394,7 @@ BEGIN
     VALUES (
       v_site_id,
       'Shift Sore',
-      time '16:00:00',
+      time '14:00:00',
       time '22:00:00',
       false,
       true
@@ -355,7 +403,7 @@ BEGIN
   ELSE
     UPDATE public.shift_templates
     SET
-      start_time = time '16:00:00',
+      start_time = time '14:00:00',
       end_time = time '22:00:00',
       is_overnight = false,
       is_active = true

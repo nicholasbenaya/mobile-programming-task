@@ -92,6 +92,28 @@ class UnconfiguredComplianceRepository implements ComplianceRepository {
     required int year,
     required int month,
   }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<MonthlyComplianceSummary> fetchPeriodSummary({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) => fetchMonthlySummary(
+    siteId: siteId,
+    year: period.year ?? period.startUtc.year,
+    month: period.month ?? period.startUtc.month,
+  );
+
+  @override
+  Future<ExportFileResult> exportCheckinsCsvForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<ExportFileResult> exportSummaryPdfForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) => Future.error(_notConfiguredFailure);
 }
 
 final complianceRepositoryProvider = Provider<ComplianceRepository>((ref) {

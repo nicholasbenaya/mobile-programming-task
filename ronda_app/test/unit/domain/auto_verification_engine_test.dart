@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/services/auto_verification_engine.dart';
 import 'package:ronda_app/domain/services/qr_codec.dart';
@@ -56,8 +57,17 @@ void main() {
 
   AutoVerificationInput buildValidInput({
     Checkpoint? checkpoint,
+    EmptyHouseWatch? emptyHouseWatch,
     String? qrRawPayload,
     String? qrSecret = secret,
+    bool isQrDamagedBypass = false,
+    double? qrScannedLat,
+    double? qrScannedLng,
+    DateTime? qrScannedAt,
+    double? qrToPhotoDistanceMeters,
+    int? qrToPhotoSeconds,
+    int? monotonicDeltaMs,
+    bool deviceRebooted = false,
     double latitude = -7.2575,
     double longitude = 112.7521,
     double accuracyMeters = 10.0,
@@ -71,18 +81,29 @@ void main() {
     PatrolSchedule? activeSchedule,
     bool includeSchedule = true,
   }) {
-    final cp = checkpoint ?? buildCheckpoint();
+    final cp = emptyHouseWatch != null ? null : (checkpoint ?? buildCheckpoint());
     final qr = qrRawPayload ??
-        QrCodec.encode(
-          siteId: cp.siteId,
-          checkpointId: cp.id,
-          tokenVersion: cp.qrTokenVersion,
-          secret: secret,
-        );
+        (cp != null
+            ? QrCodec.encode(
+                siteId: cp.siteId,
+                checkpointId: cp.id,
+                tokenVersion: cp.qrTokenVersion,
+                secret: secret,
+              )
+            : '');
     return AutoVerificationInput(
       checkpoint: cp,
+      emptyHouseWatch: emptyHouseWatch,
       qrRawPayload: qr,
       qrSecret: qrSecret,
+      isQrDamagedBypass: isQrDamagedBypass,
+      qrScannedLat: qrScannedLat,
+      qrScannedLng: qrScannedLng,
+      qrScannedAt: qrScannedAt,
+      qrToPhotoDistanceMeters: qrToPhotoDistanceMeters,
+      qrToPhotoSeconds: qrToPhotoSeconds,
+      monotonicDeltaMs: monotonicDeltaMs,
+      deviceRebooted: deviceRebooted,
       latitude: latitude,
       longitude: longitude,
       accuracyMeters: accuracyMeters,
@@ -230,14 +251,14 @@ void main() {
       );
     });
 
-    test('flags outside shift window when schedule is missing, inactive, or outside hours', () {
+    test('does not emit OUTSIDE_SHIFT_WINDOW in V3 even when schedule is missing or outside hours', () {
       final noSchedule = AutoVerificationEngine.evaluate(
         buildValidInput(includeSchedule: false),
       );
-      expect(noSchedule.isFlaggedForReview, isTrue);
+      expect(noSchedule.isAutoVerified, isTrue);
       expect(
         noSchedule.flagReasons,
-        contains(CheckinFlagReason.outsideShiftWindow),
+        isNot(contains(CheckinFlagReason.outsideShiftWindow)),
       );
 
       final outsideTime = AutoVerificationEngine.evaluate(
@@ -246,22 +267,195 @@ void main() {
           evaluatedAtServer: shiftStart.subtract(const Duration(minutes: 9)),
         ),
       );
-      expect(outsideTime.isFlaggedForReview, isTrue);
+      expect(outsideTime.isAutoVerified, isTrue);
       expect(
         outsideTime.flagReasons,
-        contains(CheckinFlagReason.outsideShiftWindow),
+        isNot(contains(CheckinFlagReason.outsideShiftWindow)),
       );
+    });
 
-      final absentSchedule = AutoVerificationEngine.evaluate(
+    test('supports QR_BYPASSED_DAMAGED soft flag inside radius and rejects bypass outside radius', () {
+      final inRadiusBypass = AutoVerificationEngine.evaluate(
         buildValidInput(
-          activeSchedule: buildSchedule(status: ScheduleStatus.absent),
+          isQrDamagedBypass: true,
+          qrRawPayload: '',
         ),
       );
-      expect(absentSchedule.isFlaggedForReview, isTrue);
+      expect(inRadiusBypass.isFlaggedForReview, isTrue);
+      expect(inRadiusBypass.scannedTokenVersion, 0);
       expect(
-        absentSchedule.flagReasons,
-        contains(CheckinFlagReason.outsideShiftWindow),
+        inRadiusBypass.flagReasons,
+        equals([CheckinFlagReason.qrBypassedDamaged]),
       );
+
+      // +0.0005 deg lat is ~55.6m (> 30m radius).
+      final outsideRadiusBypass = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          isQrDamagedBypass: true,
+          qrRawPayload: '',
+          latitude: -7.2570,
+        ),
+      );
+      expect(outsideRadiusBypass.isAutoRejected, isTrue);
+      expect(
+        outsideRadiusBypass.flagReasons,
+        containsAll([
+          CheckinFlagReason.qrInvalidOrRevoked,
+          CheckinFlagReason.outsideGeofenceBorderline,
+        ]),
+      );
+    });
+
+    test('hard-fails Dual-GPS QR-to-photo drift above 30m or 120s and passes within limits', () {
+      final withinDrift = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          qrScannedLat: -7.2575,
+          qrScannedLng: 112.7521,
+          qrScannedAt: captureTime.subtract(const Duration(seconds: 45)),
+        ),
+      );
+      expect(withinDrift.isAutoVerified, isTrue);
+      expect(withinDrift.qrToPhotoSeconds, 45);
+
+      // ~55.6m movement between QR scan and photo capture.
+      final distanceDrift = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          qrScannedLat: -7.2570,
+          qrScannedLng: 112.7521,
+          qrScannedAt: captureTime.subtract(const Duration(seconds: 30)),
+        ),
+      );
+      expect(distanceDrift.isAutoRejected, isTrue);
+      expect(
+        distanceDrift.flagReasons,
+        contains(CheckinFlagReason.qrToPhotoDriftExceeded),
+      );
+
+      final timeDrift = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          qrScannedLat: -7.2575,
+          qrScannedLng: 112.7521,
+          qrScannedAt: captureTime.subtract(const Duration(seconds: 125)),
+        ),
+      );
+      expect(timeDrift.isAutoRejected, isTrue);
+      expect(
+        timeDrift.flagReasons,
+        contains(CheckinFlagReason.qrToPhotoDriftExceeded),
+      );
+    });
+
+    test('validates monotonic uptime clock delta and handles device reboot offline delay', () {
+      // Captured offline 2 hours ago, monotonic delta proves genuine capture time.
+      final validOfflineMonotonic = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          isOfflineSubmission: true,
+          capturedAtClient: captureTime,
+          evaluatedAtServer: captureTime.add(const Duration(hours: 2)),
+          monotonicDeltaMs: const Duration(hours: 2).inMilliseconds,
+        ),
+      );
+      expect(validOfflineMonotonic.isAutoVerified, isTrue);
+      expect(validOfflineMonotonic.flagReasons, isEmpty);
+
+      // Device clock backdated by 20 minutes while monotonic delta is only 1 minute.
+      final tamperedClock = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          isOfflineSubmission: true,
+          capturedAtClient: captureTime,
+          evaluatedAtServer: captureTime.add(const Duration(minutes: 20)),
+          monotonicDeltaMs: const Duration(minutes: 1).inMilliseconds,
+        ),
+      );
+      expect(tamperedClock.isAutoRejected, isTrue);
+      expect(
+        tamperedClock.flagReasons,
+        equals([CheckinFlagReason.clockTamperDetected]),
+      );
+
+      // Device rebooted while queued offline > 30m -> soft flag for manual review.
+      final rebootedLate = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          isOfflineSubmission: true,
+          deviceRebooted: true,
+          capturedAtClient: captureTime,
+          evaluatedAtServer: captureTime.add(const Duration(minutes: 45)),
+        ),
+      );
+      expect(rebootedLate.isFlaggedForReview, isTrue);
+      expect(
+        rebootedLate.flagReasons,
+        equals([CheckinFlagReason.offlineRebootUnverifiedClock]),
+      );
+
+      final rebootedQuick = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          isOfflineSubmission: true,
+          deviceRebooted: true,
+          capturedAtClient: captureTime,
+          evaluatedAtServer: captureTime.add(const Duration(minutes: 10)),
+        ),
+      );
+      expect(rebootedQuick.isAutoVerified, isTrue);
+    });
+
+    test('supports no-QR empty house watch check-ins within 30m and rejects outside 30m or unapproved', () {
+      final activeWatch = EmptyHouseWatch(
+        id: 'watch-1',
+        siteId: siteId,
+        residentId: 'res-1',
+        houseLabel: 'Blok A-12',
+        latitude: -7.2575,
+        longitude: 112.7521,
+        startDate: DateTime.utc(2026, 6, 1),
+        endDate: DateTime.utc(2026, 6, 5),
+        emergencyContact: '081234567890',
+        notes: '',
+        status: EmptyHouseStatus.active,
+        createdAt: DateTime.utc(2026, 5, 30),
+      );
+
+      final validHouseCheckin = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          emptyHouseWatch: activeWatch,
+          qrRawPayload: '',
+        ),
+      );
+      expect(validHouseCheckin.isAutoVerified, isTrue);
+      expect(validHouseCheckin.scannedTokenVersion, 0);
+
+      // ~55.6m away from empty house (> 30m limit).
+      final farHouseCheckin = AutoVerificationEngine.evaluate(
+        buildValidInput(
+          emptyHouseWatch: activeWatch,
+          qrRawPayload: '',
+          latitude: -7.2570,
+        ),
+      );
+      expect(farHouseCheckin.isAutoRejected, isTrue);
+      expect(
+        farHouseCheckin.flagReasons,
+        contains(CheckinFlagReason.outsideGeofenceExtreme),
+      );
+
+      final pendingWatch = EmptyHouseWatch(
+        id: 'watch-2',
+        siteId: siteId,
+        residentId: 'res-1',
+        houseLabel: 'Blok A-14',
+        latitude: -7.2575,
+        longitude: 112.7521,
+        startDate: DateTime.utc(2026, 6, 1),
+        endDate: DateTime.utc(2026, 6, 5),
+        emergencyContact: '081234567890',
+        notes: '',
+        status: EmptyHouseStatus.pendingApproval,
+        createdAt: DateTime.utc(2026, 5, 30),
+      );
+      final pendingResult = AutoVerificationEngine.evaluate(
+        buildValidInput(emptyHouseWatch: pendingWatch, qrRawPayload: ''),
+      );
+      expect(pendingResult.isAutoRejected, isTrue);
     });
 
     test('enforces online 5-min clock skew, offline 30-min sync delay, and future skew', () {
@@ -323,7 +517,8 @@ void main() {
         buildValidInput(
           isMocked: true,
           accuracyMeters: 60.0,
-          includeSchedule: false,
+          isQrDamagedBypass: true,
+          qrRawPayload: '',
         ),
       );
 
@@ -333,7 +528,7 @@ void main() {
         containsAll([
           CheckinFlagReason.mockGpsDetected,
           CheckinFlagReason.lowGpsAccuracy,
-          CheckinFlagReason.outsideShiftWindow,
+          CheckinFlagReason.qrBypassedDamaged,
         ]),
       );
     });

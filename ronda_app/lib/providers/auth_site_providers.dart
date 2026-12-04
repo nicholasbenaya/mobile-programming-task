@@ -45,6 +45,20 @@ class UnconfiguredAuthSiteRepository implements AuthSiteRepository {
   Future<void> signOut() async {}
 
   @override
+  Future<void> sendPasswordResetEmail({required String email}) =>
+      Future.error(_notConfiguredFailure);
+
+  @override
+  Future<void> deleteMyAccount() => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<List<NearbySiteSummary>> findNearbyActiveSites({
+    required double latitude,
+    required double longitude,
+    double radiusMeters = 1000,
+  }) async => const <NearbySiteSummary>[];
+
+  @override
   Future<UserProfile?> fetchMyProfile() async => null;
 
   @override
@@ -84,6 +98,10 @@ class UnconfiguredAuthSiteRepository implements AuthSiteRepository {
     double? centerLng,
     int? defaultGeofenceMeters,
     int? sosEscalationMinutes,
+    int? normalRoundMinutes,
+    int? peakNightStartHour,
+    int? peakNightEndHour,
+    int? peakRoundMinutes,
   }) => Future.error(_notConfiguredFailure);
 
   @override

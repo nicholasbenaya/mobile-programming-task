@@ -16,6 +16,7 @@ class IncidentReport {
     required this.createdAt,
     required this.updatedAt,
     this.clientEventId,
+    this.isAnonymous = false,
     this.handledBy,
     this.resolutionNote,
     this.reporterName,
@@ -33,6 +34,7 @@ class IncidentReport {
   final double latitude;
   final double longitude;
   final IncidentStatus status;
+  final bool isAnonymous;
   final String? handledBy;
   final String? resolutionNote;
   final DateTime createdAt;
@@ -55,13 +57,14 @@ class IncidentReport {
           other.latitude == latitude &&
           other.longitude == longitude &&
           other.status == status &&
+          other.isAnonymous == isAnonymous &&
           other.handledBy == handledBy &&
           other.resolutionNote == resolutionNote &&
           other.createdAt == createdAt &&
           other.updatedAt == updatedAt;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         id,
         clientEventId,
         siteId,
@@ -73,11 +76,12 @@ class IncidentReport {
         latitude,
         longitude,
         status,
+        isAnonymous,
         handledBy,
         resolutionNote,
         createdAt,
         updatedAt,
-      );
+      ]);
 }
 
 /// Filter options for non-SOS incident report streams.
@@ -106,6 +110,10 @@ class EmptyHouseWatch {
     required this.notes,
     required this.status,
     required this.createdAt,
+    this.approvedBy,
+    this.approvedAt,
+    this.reviewNote = '',
+    this.approvedByName,
     this.residentName,
   });
 
@@ -120,6 +128,10 @@ class EmptyHouseWatch {
   final String emergencyContact;
   final String notes;
   final EmptyHouseStatus status;
+  final String? approvedBy;
+  final DateTime? approvedAt;
+  final String reviewNote;
+  final String? approvedByName;
   final DateTime createdAt;
   final String? residentName;
 
@@ -148,10 +160,13 @@ class EmptyHouseWatch {
           other.emergencyContact == emergencyContact &&
           other.notes == notes &&
           other.status == status &&
+          other.approvedBy == approvedBy &&
+          other.approvedAt == approvedAt &&
+          other.reviewNote == reviewNote &&
           other.createdAt == createdAt;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
         id,
         siteId,
         residentId,
@@ -163,6 +178,9 @@ class EmptyHouseWatch {
         emergencyContact,
         notes,
         status,
+        approvedBy,
+        approvedAt,
+        reviewNote,
         createdAt,
-      );
+      ]);
 }

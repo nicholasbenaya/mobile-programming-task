@@ -34,4 +34,8 @@ abstract interface class CheckinRepository {
   });
 
   Future<List<CheckinAuditLog>> fetchCheckinAuditLogs(String checkinId);
+
+  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
+    String emptyHouseWatchId,
+  );
 }

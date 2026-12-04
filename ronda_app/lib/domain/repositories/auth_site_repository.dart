@@ -22,6 +22,16 @@ abstract interface class AuthSiteRepository {
 
   Future<void> signOut();
 
+  Future<void> sendPasswordResetEmail({required String email});
+
+  Future<void> deleteMyAccount();
+
+  Future<List<NearbySiteSummary>> findNearbyActiveSites({
+    required double latitude,
+    required double longitude,
+    double radiusMeters = 1000,
+  });
+
   Future<UserProfile?> fetchMyProfile();
 
   Future<UserProfile> updateMyProfile({
@@ -55,6 +65,10 @@ abstract interface class AuthSiteRepository {
     double? centerLng,
     int? defaultGeofenceMeters,
     int? sosEscalationMinutes,
+    int? normalRoundMinutes,
+    int? peakNightStartHour,
+    int? peakNightEndHour,
+    int? peakRoundMinutes,
   });
 
   Future<Site> regenerateInviteCode(String siteId);

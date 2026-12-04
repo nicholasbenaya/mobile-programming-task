@@ -89,6 +89,36 @@ class _FakeComplianceRepository implements ComplianceRepository {
       bytes: Uint8List.fromList('%PDF-1.4\n'.codeUnits),
     );
   }
+
+  @override
+  Future<MonthlyComplianceSummary> fetchPeriodSummary({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) => fetchMonthlySummary(
+    siteId: siteId,
+    year: period.year ?? period.startUtc.year,
+    month: period.month ?? period.startUtc.month,
+  );
+
+  @override
+  Future<ExportFileResult> exportCheckinsCsvForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) => exportCheckinsCsv(
+    siteId: siteId,
+    year: period.year ?? period.startUtc.year,
+    month: period.month ?? period.startUtc.month,
+  );
+
+  @override
+  Future<ExportFileResult> exportSummaryPdfForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) => exportMonthlySummaryPdf(
+    siteId: siteId,
+    year: period.year ?? period.startUtc.year,
+    month: period.month ?? period.startUtc.month,
+  );
 }
 
 class _FakeExportFileSharer implements ExportFileSharer {

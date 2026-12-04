@@ -16,6 +16,7 @@ abstract interface class ReportRepository {
     required String localPhotoPath,
     required double latitude,
     required double longitude,
+    bool isAnonymous = false,
     String? clientEventId,
   });
 
@@ -41,4 +42,10 @@ abstract interface class ReportRepository {
   Future<EmptyHouseWatch> markResidentReturned(String watchId);
 
   Future<EmptyHouseWatch> cancelEmptyHouseWatch(String watchId);
+
+  Future<EmptyHouseWatch> reviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    String note = '',
+  });
 }

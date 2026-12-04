@@ -530,4 +530,11 @@ class OfflineCheckinRepository implements CheckinRepository {
       throw mapSupabaseError(error, stackTrace);
     }
   }
+
+  @override
+  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
+    String emptyHouseWatchId,
+  ) async {
+    return const <PatrolCheckin>[];
+  }
 }

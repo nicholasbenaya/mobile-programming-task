@@ -37,6 +37,7 @@ class UnconfiguredReportRepository implements ReportRepository {
     required String localPhotoPath,
     required double latitude,
     required double longitude,
+    bool isAnonymous = false,
     String? clientEventId,
   }) => Future.error(_notConfiguredFailure);
 
@@ -70,6 +71,13 @@ class UnconfiguredReportRepository implements ReportRepository {
   @override
   Future<EmptyHouseWatch> cancelEmptyHouseWatch(String watchId) =>
       Future.error(_notConfiguredFailure);
+
+  @override
+  Future<EmptyHouseWatch> reviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    String note = '',
+  }) => Future.error(_notConfiguredFailure);
 }
 
 final reportRepositoryProvider = Provider<ReportRepository>((ref) {
@@ -247,7 +255,10 @@ final reportActionControllerProvider =
 
 extension IncidentCategoryMeta on IncidentCategory {
   String get labelId => switch (this) {
+    IncidentCategory.gangguanKetertiban => 'Gangguan Ketertiban',
     IncidentCategory.orangMencurigakan => 'Orang Mencurigakan',
+    IncidentCategory.utilitas => 'Perbaikan Utilitas',
+    IncidentCategory.infrastrukturDrainase => 'Infrastruktur & Drainase',
     IncidentCategory.kerusakanFasilitas => 'Kerusakan Fasilitas',
     IncidentCategory.lampuMati => 'Lampu Jalan Mati',
     IncidentCategory.vandalisme => 'Vandalisme',
@@ -256,7 +267,10 @@ extension IncidentCategoryMeta on IncidentCategory {
   };
 
   IconData get icon => switch (this) {
+    IncidentCategory.gangguanKetertiban => Icons.groups_outlined,
     IncidentCategory.orangMencurigakan => Icons.person_search_outlined,
+    IncidentCategory.utilitas => Icons.electrical_services_outlined,
+    IncidentCategory.infrastrukturDrainase => Icons.water_damage_outlined,
     IncidentCategory.kerusakanFasilitas => Icons.handyman_outlined,
     IncidentCategory.lampuMati => Icons.lightbulb_outline,
     IncidentCategory.vandalisme => Icons.report_outlined,
@@ -290,20 +304,26 @@ extension IncidentStatusMeta on IncidentStatus {
 
 extension EmptyHouseStatusMeta on EmptyHouseStatus {
   String get labelId => switch (this) {
+    EmptyHouseStatus.pendingApproval => 'Menunggu Persetujuan',
     EmptyHouseStatus.active => 'Pantauan Aktif',
     EmptyHouseStatus.returned => 'Sudah Kembali',
     EmptyHouseStatus.cancelled => 'Dibatalkan',
+    EmptyHouseStatus.rejected => 'Ditolak Pengurus',
   };
 
   IconData get icon => switch (this) {
+    EmptyHouseStatus.pendingApproval => Icons.hourglass_top_outlined,
     EmptyHouseStatus.active => Icons.home_work_outlined,
     EmptyHouseStatus.returned => Icons.check_circle_outline,
     EmptyHouseStatus.cancelled => Icons.cancel_outlined,
+    EmptyHouseStatus.rejected => Icons.block_outlined,
   };
 
   StatusTone get tone => switch (this) {
+    EmptyHouseStatus.pendingApproval => StatusTone.flagged,
     EmptyHouseStatus.active => StatusTone.flagged,
     EmptyHouseStatus.returned => StatusTone.verified,
     EmptyHouseStatus.cancelled => StatusTone.offline,
+    EmptyHouseStatus.rejected => StatusTone.rejected,
   };
 }

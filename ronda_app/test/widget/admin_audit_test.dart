@@ -171,6 +171,11 @@ class _FakeAuditCheckinRepository implements CheckinRepository {
   @override
   Future<SyncRunSummary> syncNow() async =>
       const SyncRunSummary(syncedCount: 0, failedCount: 0, remainingCount: 0);
+
+  @override
+  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
+    String emptyHouseWatchId,
+  ) async => const <PatrolCheckin>[];
 }
 
 Site _sampleSite() => Site(

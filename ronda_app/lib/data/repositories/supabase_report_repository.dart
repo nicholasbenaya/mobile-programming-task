@@ -357,6 +357,7 @@ class SupabaseReportRepository implements ReportRepository {
     required String localPhotoPath,
     required double latitude,
     required double longitude,
+    bool isAnonymous = false,
     String? clientEventId,
   }) async {
     final reporterId = _requireUserId();
@@ -618,6 +619,18 @@ class SupabaseReportRepository implements ReportRepository {
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }
+  }
+
+  @override
+  Future<EmptyHouseWatch> reviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    String note = '',
+  }) async {
+    throw const ConfigurationFailure(
+      message: 'Layanan tinjauan rumah kosong akan diaktifkan pada tahap integrasi data V3.',
+      code: 'V3_REVIEW_EMPTY_HOUSE_STUB',
+    );
   }
 
   Future<IncidentReport> _enqueueOfflineReport({

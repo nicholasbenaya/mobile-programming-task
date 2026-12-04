@@ -173,7 +173,14 @@ enum CheckinFlagReason {
   lowGpsAccuracy('LOW_GPS_ACCURACY', isHardFail: false),
   outsideShiftWindow('OUTSIDE_SHIFT_WINDOW', isHardFail: false),
   offlineDelayOrClockSkew('OFFLINE_DELAY_OR_CLOCK_SKEW', isHardFail: false),
-  photoHashMissingOrMismatch('PHOTO_HASH_MISSING_OR_MISMATCH', isHardFail: true);
+  photoHashMissingOrMismatch('PHOTO_HASH_MISSING_OR_MISMATCH', isHardFail: true),
+  qrBypassedDamaged('QR_BYPASSED_DAMAGED', isHardFail: false),
+  qrToPhotoDriftExceeded('QR_TO_PHOTO_DRIFT_EXCEEDED', isHardFail: true),
+  clockTamperDetected('CLOCK_TAMPER_DETECTED', isHardFail: true),
+  offlineRebootUnverifiedClock(
+    'OFFLINE_REBOOT_UNVERIFIED_CLOCK',
+    isHardFail: false,
+  );
 
   const CheckinFlagReason(this.value, {required this.isHardFail});
   final String value;
@@ -219,6 +226,22 @@ enum SosCategory {
       );
 }
 
+enum SosTier {
+  regu('regu'),
+  massal('massal');
+
+  const SosTier(this.value);
+  final String value;
+
+  bool get broadcastsToResidents => this == SosTier.massal;
+
+  static SosTier fromValue(String raw) => SosTier.values.firstWhere(
+        (e) => e.value == raw,
+        orElse: () =>
+            throw FormatException('Tingkat darurat SOS tidak dikenali: $raw'),
+      );
+}
+
 enum SosStatus {
   open('open'),
   acknowledged('acknowledged'),
@@ -241,7 +264,10 @@ enum SosStatus {
 }
 
 enum IncidentCategory {
+  gangguanKetertiban('gangguan_ketertiban'),
   orangMencurigakan('orang_mencurigakan'),
+  utilitas('utilitas'),
+  infrastrukturDrainase('infrastruktur_drainase'),
   kerusakanFasilitas('kerusakan_fasilitas'),
   lampuMati('lampu_mati'),
   vandalisme('vandalisme'),
@@ -277,12 +303,17 @@ enum IncidentStatus {
 }
 
 enum EmptyHouseStatus {
+  pendingApproval('pending_approval'),
   active('active'),
   returned('returned'),
-  cancelled('cancelled');
+  cancelled('cancelled'),
+  rejected('rejected');
 
   const EmptyHouseStatus(this.value);
   final String value;
+
+  bool get isPendingApproval => this == EmptyHouseStatus.pendingApproval;
+  bool get isActivePatrolTarget => this == EmptyHouseStatus.active;
 
   static EmptyHouseStatus fromValue(String raw) =>
       EmptyHouseStatus.values.firstWhere(

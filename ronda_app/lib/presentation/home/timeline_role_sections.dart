@@ -1,0 +1,369 @@
+import 'package:flutter/material.dart';
+import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
+import 'package:ronda_app/domain/models/checkpoint.dart';
+import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/services/patrol_round_engine.dart';
+import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/presentation/shared/v3_bento_metric_tile.dart';
+import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
+import 'package:ronda_app/providers/report_providers.dart';
+
+/// Compact pill shortcut descriptor shown near the top of `SharedTimelineHomeScreen`.
+@immutable
+class V3QuickPillAction {
+  const V3QuickPillAction({required this.label, required this.icon, required this.onTap});
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+}
+
+Widget _cardBox(CivicTokens t, {required Widget child, Color? color, EdgeInsetsGeometry? pad, VoidCallback? onTap}) {
+  final inner = Padding(padding: pad ?? const EdgeInsets.all(CivicTokens.spaceLg), child: child);
+  return Material(
+    color: color ?? t.surface,
+    borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+    clipBehavior: Clip.antiAlias,
+    child: onTap != null ? InkWell(onTap: onTap, child: inner) : inner,
+  );
+}
+
+/// Borderless quick-action pill strip for 1-tap access to sub-views and tabs.
+class V3QuickActionPillRow extends StatelessWidget {
+  const V3QuickActionPillRow({super.key, required this.actions});
+  final List<V3QuickPillAction> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
+    final radius = BorderRadius.circular(CivicTokens.radiusFull);
+    return Wrap(
+      spacing: CivicTokens.spaceSm,
+      runSpacing: CivicTokens.spaceSm,
+      children: [
+        for (final a in actions)
+          Material(
+            color: tokens.surface,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: a.onTap,
+              borderRadius: radius,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: CivicTokens.minCompactTapTarget),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: CivicTokens.spaceMd, vertical: 9),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(a.icon, size: 16, color: tokens.inkPrimary),
+                      const SizedBox(width: 6),
+                      Text(a.label, style: textTheme.labelSmall?.copyWith(color: tokens.inkPrimary, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Resident aggregate-only Bento tiles, collective round timeline, and community reports.
+/// Strictly NEVER exposes individual checkpoint scan times or unverified checkpoint gaps.
+class ResidentAggregateTimelineSection extends StatelessWidget {
+  const ResidentAggregateTimelineSection({
+    super.key,
+    required this.rounds,
+    required this.ownEmptyHouse,
+    required this.reports,
+    required this.onOpenEmptyHouseForm,
+    required this.onOpenCreateReport,
+  });
+
+  final List<PatrolRoundEvaluation> rounds;
+  final EmptyHouseWatch? ownEmptyHouse;
+  final List<IncidentReport> reports;
+  final VoidCallback onOpenEmptyHouseForm;
+  final VoidCallback onOpenCreateReport;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
+    final safeRounds = rounds.where((r) => r.status == PatrolRoundStatus.completed).length;
+    final houseVal = switch (ownEmptyHouse?.status) {
+      EmptyHouseStatus.active => 'Dipantau',
+      EmptyHouseStatus.pendingApproval => 'Menunggu',
+      _ => 'Aktifkan',
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: V3BentoMetricTile(value: '$safeRounds/${rounds.length}', label: 'Ronde Aman', subtitle: 'Ringkasan kolektif hari ini', leadingIcon: Icons.verified_user_outlined)),
+            const SizedBox(width: CivicTokens.spaceMd),
+            Expanded(child: V3BentoMetricTile(value: houseVal, label: 'Rumah Saya', subtitle: ownEmptyHouse?.houseLabel ?? 'Titip rumah saat mudik', leadingIcon: Icons.home_work_outlined, onTap: onOpenEmptyHouseForm)),
+          ],
+        ),
+        const SizedBox(height: CivicTokens.spaceXl),
+        Text('Lini Masa Ronde Wilayah', style: textTheme.titleLarge),
+        const SizedBox(height: CivicTokens.spaceSm),
+        for (final eval in rounds.reversed.take(3)) ...[_AggregateRoundCard(evaluation: eval), const SizedBox(height: CivicTokens.spaceSm)],
+        const SizedBox(height: CivicTokens.spaceLg),
+        Row(
+          children: [
+            Expanded(child: Text('Laporan Lingkungan', style: textTheme.titleLarge)),
+            TextButton.icon(onPressed: onOpenCreateReport, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Buat Laporan')),
+          ],
+        ),
+        if (reports.isEmpty)
+          _cardBox(tokens, child: Text('Belum ada laporan warga terbaru. Laporkan gangguan fasilitas atau lingkungan kapan saja.', style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary)))
+        else
+          for (final r in reports.take(3)) ...[
+            _cardBox(
+              tokens,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(r.category.icon, size: 20, color: tokens.brandPrimary),
+                  const SizedBox(width: CivicTokens.spaceMd),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(r.title, style: textTheme.titleMedium),
+                        Text(
+                          'Dilaporkan oleh ${r.isAnonymous ? 'Warga (Anonim)' : ((r.reporterName?.trim().isNotEmpty ?? false) ? r.reporterName!.trim() : 'Warga Wilayah')}',
+                          style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: CivicTokens.spaceSm),
+                  StatusBadge.custom(label: r.status.labelId, icon: r.status.icon, tone: r.status.tone, compact: true),
+                ],
+              ),
+            ),
+            const SizedBox(height: CivicTokens.spaceSm),
+          ],
+      ],
+    );
+  }
+}
+
+/// Officer Bento metrics, subtle offline queue pill, and expanded collective checklist.
+class OfficerChecklistTimelineSection extends StatelessWidget {
+  const OfficerChecklistTimelineSection({
+    super.key,
+    required this.currentRound,
+    required this.checkpoints,
+    required this.activeEmptyHouses,
+    required this.pendingOfflineCount,
+    required this.unreadHandoverCount,
+    required this.onOpenOfflineQueue,
+    required this.onScanCheckpoint,
+    required this.onOpenReports,
+    required this.onOpenSchedule,
+  });
+
+  final PatrolRoundEvaluation currentRound;
+  final List<Checkpoint> checkpoints;
+  final List<EmptyHouseWatch> activeEmptyHouses;
+  final int pendingOfflineCount;
+  final int unreadHandoverCount;
+  final VoidCallback onOpenOfflineQueue;
+  final ValueChanged<Checkpoint> onScanCheckpoint;
+  final VoidCallback onOpenReports;
+  final VoidCallback onOpenSchedule;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (pendingOfflineCount > 0) ...[
+          _cardBox(
+            tokens,
+            color: tokens.statusFlaggedTint,
+            pad: const EdgeInsets.all(CivicTokens.spaceMd),
+            onTap: onOpenOfflineQueue,
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off_outlined, size: 18, color: tokens.statusFlagged),
+                const SizedBox(width: CivicTokens.spaceSm),
+                Expanded(child: Text('$pendingOfflineCount check-in tersimpan tanpa sinyal. Ketuk untuk lihat antrean.', style: textTheme.bodySmall?.copyWith(color: tokens.statusFlagged, fontWeight: FontWeight.w600))),
+                Icon(Icons.chevron_right_rounded, color: tokens.statusFlagged),
+              ],
+            ),
+          ),
+          const SizedBox(height: CivicTokens.spaceMd),
+        ],
+        Row(
+          children: [
+            Expanded(child: V3BentoMetricTile(value: '${activeEmptyHouses.length}', label: 'Rumah Kosong', subtitle: 'Prioritas foto tanpa QR', leadingIcon: Icons.home_work_outlined, onTap: onOpenReports)),
+            const SizedBox(width: CivicTokens.spaceMd),
+            Expanded(child: V3BentoMetricTile(value: '$unreadHandoverCount', label: 'Buku Mutasi', subtitle: 'Serah terima regu jaga', leadingIcon: Icons.menu_book_outlined, onTap: onOpenSchedule)),
+          ],
+        ),
+        const SizedBox(height: CivicTokens.spaceXl),
+        Text('Daftar Pos Ronde ${currentRound.window.displayRangeLabel}', style: textTheme.titleLarge),
+        const SizedBox(height: CivicTokens.spaceSm),
+        if (checkpoints.isEmpty)
+          _cardBox(tokens, child: Text('Belum ada pos patroli aktif. Hubungi pengurus wilayah untuk menambahkan pos.', style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary)))
+        else
+          for (final cp in checkpoints) ...[
+            _cardBox(
+              tokens,
+              pad: const EdgeInsets.symmetric(horizontal: CivicTokens.spaceLg, vertical: CivicTokens.spaceMd),
+              child: Row(
+                children: [
+                  Icon(
+                    currentRound.verifiedCheckpointIds.contains(cp.id) ? Icons.check_circle_rounded : (currentRound.flaggedCheckpointIds.contains(cp.id) ? Icons.warning_amber_rounded : Icons.radio_button_unchecked_rounded),
+                    size: 20,
+                    color: currentRound.verifiedCheckpointIds.contains(cp.id) ? tokens.statusVerified : (currentRound.flaggedCheckpointIds.contains(cp.id) ? tokens.statusFlagged : tokens.inkSecondary),
+                  ),
+                  const SizedBox(width: CivicTokens.spaceMd),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(cp.name, style: textTheme.titleMedium), Text(cp.code, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))])),
+                  if (currentRound.verifiedCheckpointIds.contains(cp.id))
+                    const StatusBadge.custom(label: 'Selesai', icon: Icons.check_circle_outline, tone: StatusTone.verified, compact: true)
+                  else
+                    TextButton(onPressed: () => onScanCheckpoint(cp), child: const Text('Pindai')),
+                ],
+              ),
+            ),
+            const SizedBox(height: CivicTokens.spaceSm),
+          ],
+        for (final w in activeEmptyHouses.take(3)) ...[
+          _cardBox(
+            tokens,
+            pad: const EdgeInsets.symmetric(horizontal: CivicTokens.spaceSm),
+            child: ListTile(
+              leading: Icon(Icons.home_work_outlined, color: tokens.brandPrimary),
+              title: Text(w.houseLabel),
+              subtitle: const Text('Prioritas cek foto tanpa QR'),
+              trailing: StatusBadge.custom(
+                label: currentRound.verifiedEmptyHouseIds.contains(w.id) ? 'Selesai' : 'Prioritas',
+                icon: currentRound.verifiedEmptyHouseIds.contains(w.id) ? Icons.check_circle_outline : Icons.camera_alt_outlined,
+                tone: currentRound.verifiedEmptyHouseIds.contains(w.id) ? StatusTone.verified : StatusTone.flagged,
+                compact: true,
+              ),
+              onTap: onOpenReports,
+            ),
+          ),
+          const SizedBox(height: CivicTokens.spaceSm),
+        ],
+      ],
+    );
+  }
+}
+
+/// Admin inline audit items, pending Member/Mudik approval card, and minimalist round bar chart.
+class AdminAuditTimelineSection extends StatelessWidget {
+  const AdminAuditTimelineSection({
+    super.key,
+    required this.flaggedCheckins,
+    required this.rounds,
+    required this.pendingMembersCount,
+    required this.pendingEmptyHouses,
+    required this.onOpenCheckinDetail,
+    required this.onOpenWilayahTab,
+    required this.onReviewEmptyHouse,
+  });
+
+  final List<PatrolCheckin> flaggedCheckins;
+  final List<PatrolRoundEvaluation> rounds;
+  final int pendingMembersCount;
+  final List<EmptyHouseWatch> pendingEmptyHouses;
+  final ValueChanged<PatrolCheckin> onOpenCheckinDetail;
+  final VoidCallback onOpenWilayahTab;
+  final void Function(EmptyHouseWatch watch, bool approve) onReviewEmptyHouse;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
+    final buckets = rounds
+        .map((e) => V3RoundBarBucket(label: e.window.shortLabel, complianceRatio: e.completionRate ?? 0.0, isActive: e.status == PatrolRoundStatus.inProgress, isPeakNight: e.window.isPeakNight))
+        .toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (flaggedCheckins.isNotEmpty) ...[
+          Text('Tinjauan Audit Terbaru', style: textTheme.titleLarge),
+          const SizedBox(height: CivicTokens.spaceSm),
+          for (final item in flaggedCheckins.take(3)) ...[
+            _cardBox(
+              tokens,
+              onTap: () => onOpenCheckinDetail(item),
+              child: Row(
+                children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(item.officerName ?? 'Petugas Patroli', style: textTheme.titleMedium), Text(item.targetDisplayLabel, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))])),
+                  const StatusBadge.custom(label: 'Perlu Tinjauan', icon: Icons.warning_amber_rounded, tone: StatusTone.flagged, compact: true),
+                ],
+              ),
+            ),
+            const SizedBox(height: CivicTokens.spaceSm),
+          ],
+          const SizedBox(height: CivicTokens.spaceMd),
+        ],
+        if (pendingMembersCount > 0 || pendingEmptyHouses.isNotEmpty) ...[
+          _cardBox(
+            tokens,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Menunggu Persetujuan', style: textTheme.titleMedium),
+                if (pendingMembersCount > 0)
+                  Row(children: [Expanded(child: Text('$pendingMembersCount permohonan anggota baru')), TextButton(onPressed: onOpenWilayahTab, child: const Text('Kelola'))]),
+                for (final w in pendingEmptyHouses.take(2))
+                  Row(children: [Expanded(child: Text('Titip Rumah: ${w.houseLabel}')), TextButton(onPressed: () => onReviewEmptyHouse(w, false), child: const Text('Tolak')), FilledButton(onPressed: () => onReviewEmptyHouse(w, true), child: const Text('Setujui'))]),
+              ],
+            ),
+          ),
+          const SizedBox(height: CivicTokens.spaceLg),
+        ],
+        V3RoundBarChart(buckets: buckets, title: 'Kepatuhan per Ronde', subtitle: '2j Normal · 1j Rawan'),
+        const SizedBox(height: CivicTokens.spaceLg),
+        Text('Lini Masa Ronde Wilayah', style: textTheme.titleLarge),
+        const SizedBox(height: CivicTokens.spaceSm),
+        for (final eval in rounds.reversed.take(4)) ...[_AggregateRoundCard(evaluation: eval), const SizedBox(height: CivicTokens.spaceSm)],
+      ],
+    );
+  }
+}
+
+class _AggregateRoundCard extends StatelessWidget {
+  const _AggregateRoundCard({required this.evaluation});
+  final PatrolRoundEvaluation evaluation;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
+    final (label, icon, tone, summary) = switch (evaluation.status) {
+      PatrolRoundStatus.completed => ('Aman', Icons.check_circle_outline, StatusTone.verified, evaluation.totalTargetCount == 0 ? 'Ronde tercatat selesai tanpa kendala.' : '${evaluation.verifiedTargetCount}/${evaluation.totalTargetCount} titik terpantau aman.'),
+      PatrolRoundStatus.inProgress => ('Berlangsung', Icons.timelapse_rounded, StatusTone.flagged, 'Regu patroli sedang bertugas pada jadwal ronde ini.'),
+      PatrolRoundStatus.missed => ('Belum Lengkap', Icons.warning_amber_rounded, StatusTone.rejected, '${evaluation.verifiedTargetCount}/${evaluation.totalTargetCount} titik tercatat selesai pada ronde ini.'),
+      PatrolRoundStatus.upcoming => ('Mendatang', Icons.schedule_outlined, StatusTone.offline, 'Ronde patroli terjadwal berikutnya.'),
+    };
+    return _cardBox(
+      tokens,
+      child: Row(
+        children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Ronde ${evaluation.window.displayRangeLabel}', style: textTheme.titleMedium), Text(summary, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))])),
+          const SizedBox(width: CivicTokens.spaceSm),
+          StatusBadge.custom(label: label, icon: icon, tone: tone, compact: true),
+        ],
+      ),
+    );
+  }
+}

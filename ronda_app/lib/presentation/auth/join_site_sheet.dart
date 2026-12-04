@@ -6,7 +6,7 @@ import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// Bottom sheet allowing a user to join an existing site using an 8-character invite code.
+/// V3 borderless bottom sheet allowing a user to join an existing site using an invite code.
 class JoinSiteSheet extends ConsumerStatefulWidget {
   const JoinSiteSheet({super.key});
 
@@ -50,11 +50,19 @@ class _JoinSiteSheetState extends ConsumerState<JoinSiteSheet> {
         return;
       }
 
+      final messenger = ScaffoldMessenger.maybeOf(context);
       Navigator.of(context).pop();
       if (membership.isActive) {
         context.go(AppRoutes.homeForRole(membership.role));
       } else {
-        context.go(AppRoutes.pendingApproval);
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Permohonan bergabung berhasil dikirim dan menunggu persetujuan pengurus.',
+            ),
+          ),
+        );
+        context.go(AppRoutes.residentHome);
       }
     } catch (error) {
       if (!mounted) {
@@ -109,8 +117,10 @@ class _JoinSiteSheetState extends ConsumerState<JoinSiteSheet> {
               ),
               const SizedBox(height: CivicTokens.spaceXs),
               Text(
-                'Masukkan kode undangan 8 karakter yang dibagikan oleh Admin Wilayah.',
-                style: textTheme.bodyMedium,
+                'Masukkan kode undangan 8 karakter yang dibagikan oleh pengurus wilayah Anda.',
+                style: textTheme.bodyMedium?.copyWith(
+                  color: tokens.inkSecondary,
+                ),
               ),
               if (_errorMessage != null) ...[
                 const SizedBox(height: CivicTokens.spaceMd),
@@ -138,7 +148,7 @@ class _JoinSiteSheetState extends ConsumerState<JoinSiteSheet> {
                 enabled: !_isSubmitting,
                 textCapitalization: TextCapitalization.characters,
                 textInputAction: TextInputAction.next,
-                style: tokens.forensicMono.copyWith(fontSize: 15),
+                style: textTheme.titleMedium?.copyWith(letterSpacing: 1.5),
                 decoration: const InputDecoration(
                   labelText: 'Kode Undangan',
                   hintText: 'Contoh: RD8K2M9A',

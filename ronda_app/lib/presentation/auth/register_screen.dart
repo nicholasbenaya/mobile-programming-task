@@ -6,7 +6,7 @@ import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// Account registration screen collecting full name, WhatsApp number, email, and password.
+/// V3 borderless account registration screen leading directly into Base Warga.
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
 
@@ -88,7 +88,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
-              child: Card(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+                ),
                 child: Padding(
                   padding: const EdgeInsets.all(CivicTokens.spaceXl),
                   child: Form(
@@ -99,8 +103,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         Text('Identitas Pengguna', style: textTheme.titleLarge),
                         const SizedBox(height: CivicTokens.spaceXs),
                         Text(
-                          'Satu akun dapat digunakan untuk membuat wilayah baru atau bergabung ke beberapa wilayah.',
-                          style: textTheme.bodyMedium,
+                          'Setelah mendaftar, Anda langsung masuk ke Beranda Warga dan dapat bergabung atau membuat wilayah kapan saja.',
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
                         ),
                         if (_errorMessage != null) ...[
                           const SizedBox(height: CivicTokens.spaceMd),
@@ -109,11 +115,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                               color: tokens.statusEmergencyTint,
                               borderRadius: BorderRadius.circular(
                                 CivicTokens.radiusControl,
-                              ),
-                              border: Border.all(
-                                color: tokens.statusEmergencyText.withValues(
-                                  alpha: 0.4,
-                                ),
                               ),
                             ),
                             child: Padding(

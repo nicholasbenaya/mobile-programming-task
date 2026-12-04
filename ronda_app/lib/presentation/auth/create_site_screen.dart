@@ -7,10 +7,9 @@ import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
-import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// Create new multi-tenant site screen with interactive OpenStreetMap center picker.
+/// V3 borderless point-center + radius site creation screen (zero polygons, overlapping sites allowed).
 class CreateSiteScreen extends ConsumerStatefulWidget {
   const CreateSiteScreen({super.key});
 
@@ -110,11 +109,6 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
                           borderRadius: BorderRadius.circular(
                             CivicTokens.radiusControl,
                           ),
-                          border: Border.all(
-                            color: tokens.statusEmergencyText.withValues(
-                              alpha: 0.4,
-                            ),
-                          ),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(CivicTokens.spaceMd),
@@ -128,80 +122,43 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
                       ),
                       const SizedBox(height: CivicTokens.spaceLg),
                     ],
-                    Card(
+                    DecoratedBox(
+                      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(CivicTokens.radiusCard)),
                       child: Padding(
                         padding: const EdgeInsets.all(CivicTokens.spaceLg),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              'Informasi Wilayah',
-                              style: textTheme.titleLarge,
-                            ),
+                            Text('Informasi Wilayah', style: textTheme.titleLarge),
                             const SizedBox(height: CivicTokens.spaceMd),
                             TextFormField(
                               controller: _nameController,
                               enabled: !_isSubmitting,
                               textCapitalization: TextCapitalization.words,
-                              decoration: const InputDecoration(
-                                labelText: 'Nama Wilayah',
-                                hintText: 'Contoh: Perumahan Melati Asri',
-                              ),
-                              validator: (value) {
-                                if ((value ?? '').trim().length < 3) {
-                                  return 'Nama wilayah minimal 3 karakter.';
-                                }
-                                return null;
-                              },
+                              decoration: const InputDecoration(labelText: 'Nama Wilayah', hintText: 'Contoh: Perumahan Melati Asri'),
+                              validator: (v) => (v ?? '').trim().length < 3 ? 'Nama wilayah minimal 3 karakter.' : null,
                             ),
                             const SizedBox(height: CivicTokens.spaceMd),
                             DropdownButtonFormField<SiteType>(
                               initialValue: _siteType,
                               isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Jenis Wilayah',
-                              ),
-                              items: SiteType.values
-                                  .map(
-                                    (type) => DropdownMenuItem<SiteType>(
-                                      value: type,
-                                      child: Text(type.labelId),
-                                    ),
-                                  )
-                                  .toList(growable: false),
-                              onChanged: _isSubmitting
-                                  ? null
-                                  : (value) {
-                                      if (value != null) {
-                                        setState(() => _siteType = value);
-                                      }
-                                    },
+                              decoration: const InputDecoration(labelText: 'Jenis Wilayah'),
+                              items: SiteType.values.map((t) => DropdownMenuItem<SiteType>(value: t, child: Text(t.labelId))).toList(growable: false),
+                              onChanged: _isSubmitting ? null : (v) => v != null ? setState(() => _siteType = v) : null,
                             ),
                             const SizedBox(height: CivicTokens.spaceMd),
                             TextFormField(
                               controller: _addressController,
                               enabled: !_isSubmitting,
                               maxLines: 2,
-                              decoration: const InputDecoration(
-                                labelText: 'Ringkasan Alamat (Opsional)',
-                                hintText: 'Kecamatan, kota, atau patokan utama',
-                              ),
+                              decoration: const InputDecoration(labelText: 'Ringkasan Alamat (Opsional)', hintText: 'Kecamatan, kota, atau patokan utama'),
                             ),
                             const SizedBox(height: CivicTokens.spaceLg),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    'Radius Geofence Bawaan',
-                                    style: textTheme.titleMedium,
-                                  ),
-                                ),
-                                const SizedBox(width: CivicTokens.spaceSm),
-                                Text(
-                                  '${_geofenceMeters.round()} m',
-                                  style: tokens.forensicMono,
-                                ),
+                                Expanded(child: Text('Radius Jangkauan Pos Bawaan', style: textTheme.titleMedium)),
+                                Text('${_geofenceMeters.round()} m', style: textTheme.titleMedium),
                               ],
                             ),
                             Slider(
@@ -210,17 +167,20 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
                               max: 200,
                               divisions: 38,
                               label: '${_geofenceMeters.round()} m',
-                              onChanged: _isSubmitting
-                                  ? null
-                                  : (value) =>
-                                        setState(() => _geofenceMeters = value),
+                              onChanged: _isSubmitting ? null : (v) => setState(() => _geofenceMeters = v),
                             ),
                           ],
                         ),
                       ),
                     ),
                     const SizedBox(height: CivicTokens.spaceLg),
-                    Card(
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: tokens.surface,
+                        borderRadius: BorderRadius.circular(
+                          CivicTokens.radiusCard,
+                        ),
+                      ),
                       child: Padding(
                         padding: const EdgeInsets.all(CivicTokens.spaceLg),
                         child: Column(
@@ -232,8 +192,10 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
                             ),
                             const SizedBox(height: CivicTokens.spaceXs),
                             Text(
-                              'Ketuk peta untuk menentukan titik pusat wilayah dan batas radius patroli.',
-                              style: textTheme.bodyMedium,
+                              'Ketuk peta untuk memilih satu titik pusat dan radius tanpa menggambar poligon. Wilayah bertetangga tetap didukung.',
+                              style: textTheme.bodyMedium?.copyWith(
+                                color: tokens.inkSecondary,
+                              ),
                             ),
                             const SizedBox(height: CivicTokens.spaceMd),
                             ClipRRect(
@@ -245,9 +207,6 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
                                     color: tokens.surfaceSubtle,
-                                    border: Border.all(
-                                      color: tokens.borderHairline,
-                                    ),
                                   ),
                                   child: FlutterMap(
                                     mapController: _mapController,
@@ -301,22 +260,36 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
                               ),
                             ),
                             const SizedBox(height: CivicTokens.spaceMd),
-                            ForensicStrip(
-                              entries: [
-                                ForensicEntry(
-                                  label: 'Koordinat Pusat',
-                                  value: ForensicStrip.formatCoordinates(
-                                    _center.latitude,
-                                    _center.longitude,
-                                  ),
-                                  icon: Icons.my_location_outlined,
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: tokens.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(
+                                  CivicTokens.radiusControl,
                                 ),
-                                ForensicEntry(
-                                  label: 'Radius Geofence',
-                                  value: '${_geofenceMeters.round()} m',
-                                  icon: Icons.radar_outlined,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(
+                                  CivicTokens.spaceMd,
                                 ),
-                              ],
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.my_location_outlined,
+                                      size: 18,
+                                      color: tokens.inkSecondary,
+                                    ),
+                                    const SizedBox(width: CivicTokens.spaceSm),
+                                    Expanded(
+                                      child: Text(
+                                        'Titik pusat: ${_center.latitude.toStringAsFixed(5)}, ${_center.longitude.toStringAsFixed(5)} · Radius ${_geofenceMeters.round()} m',
+                                        style: textTheme.bodySmall?.copyWith(
+                                          color: tokens.inkSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ],
                         ),

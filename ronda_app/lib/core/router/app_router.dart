@@ -45,7 +45,9 @@ class _RouterRefreshNotifier extends ChangeNotifier {
   final Ref _ref;
 }
 
-/// Pure redirect resolver enforcing auth, active-site, pending-approval, and RBAC guards.
+/// Pure redirect resolver enforcing auth, Base Warga landing, and RBAC guards.
+/// Authenticated users with no active site land directly in Base Warga (`/resident`)
+/// instead of a dead-end onboarding or pending-approval wall.
 String? resolveAppRedirect({
   required String location,
   required bool isAuthLoading,
@@ -73,22 +75,20 @@ String? resolveAppRedirect({
 
   final destinationForUser = activeMembership != null
       ? AppRoutes.homeForRole(activeMembership.membership.role)
-      : (hasPendingMembership ? AppRoutes.pendingApproval : AppRoutes.onboarding);
+      : AppRoutes.residentHome;
 
   if (location == AppRoutes.root || isAuthRoute) {
     return destinationForUser;
   }
 
-  // Always allow authenticated users to switch, create, or join sites.
+  // Always allow authenticated users to switch, create, or join sites explicitly.
   if (location == AppRoutes.onboarding || location == AppRoutes.createSite) {
     return null;
   }
 
+  // Pending status is shown as a live banner inside Base Warga, never a blocking wall.
   if (location == AppRoutes.pendingApproval) {
-    if (activeMembership != null) {
-      return AppRoutes.homeForRole(activeMembership.membership.role);
-    }
-    return hasPendingMembership ? null : AppRoutes.onboarding;
+    return destinationForUser;
   }
 
   if (location.startsWith('/sos/')) {
@@ -101,7 +101,7 @@ String? resolveAppRedirect({
       location == AppRoutes.residentHome;
   if (isRoleRoute) {
     if (activeMembership == null) {
-      return destinationForUser;
+      return location == AppRoutes.residentHome ? null : AppRoutes.residentHome;
     }
     final expectedHome = AppRoutes.homeForRole(activeMembership.membership.role);
     if (location != expectedHome) {
@@ -197,7 +197,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             'Halaman yang diminta tidak tersedia di aplikasi RondaDigital.',
         icon: Icons.wrong_location_outlined,
         actionLabel: 'Kembali ke Beranda',
-        onAction: () => context.go(AppRoutes.onboarding),
+        onAction: () => context.go(AppRoutes.residentHome),
       ),
     ),
   );

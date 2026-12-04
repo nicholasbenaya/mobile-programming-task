@@ -25,6 +25,16 @@ abstract interface class AuthSiteDataSource {
 
   Future<void> signOut();
 
+  Future<void> resetPasswordForEmail(String email);
+
+  Future<void> rpcDeleteMyAccount();
+
+  Future<List<Map<String, dynamic>>> rpcFindNearbyPublicSites({
+    required double latitude,
+    required double longitude,
+    required double radiusMeters,
+  });
+
   Future<Map<String, dynamic>?> fetchProfileRow(String userId);
 
   Future<Map<String, dynamic>> upsertProfileRow({
@@ -133,6 +143,33 @@ class _SupabaseAuthSiteDataSource implements AuthSiteDataSource {
 
   @override
   Future<void> signOut() => _client.auth.signOut();
+
+  @override
+  Future<void> resetPasswordForEmail(String email) {
+    return _client.auth.resetPasswordForEmail(email);
+  }
+
+  @override
+  Future<void> rpcDeleteMyAccount() async {
+    await _client.rpc('delete_my_account');
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> rpcFindNearbyPublicSites({
+    required double latitude,
+    required double longitude,
+    required double radiusMeters,
+  }) async {
+    final rows = await _client.rpc(
+      'find_nearby_public_sites',
+      params: <String, dynamic>{
+        'p_lat': latitude,
+        'p_lng': longitude,
+        'p_radius_m': radiusMeters,
+      },
+    );
+    return List<Map<String, dynamic>>.from(rows as List);
+  }
 
   @override
   Future<Map<String, dynamic>?> fetchProfileRow(String userId) {
@@ -364,18 +401,35 @@ class SupabaseAuthSiteRepository implements AuthSiteRepository {
 
   @override
   Future<void> sendPasswordResetEmail({required String email}) async {
-    throw const ConfigurationFailure(
-      message: 'Layanan reset kata sandi akan diaktifkan pada tahap integrasi data V3.',
-      code: 'V3_AUTH_RESET_STUB',
-    );
+    final normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail.isEmpty || !normalizedEmail.contains('@')) {
+      throw const ValidationFailure(
+        message: 'Masukkan alamat email yang valid untuk reset kata sandi.',
+        code: 'AUTH_INVALID_EMAIL',
+      );
+    }
+
+    try {
+      await _dataSource.resetPasswordForEmail(normalizedEmail);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
   }
 
   @override
   Future<void> deleteMyAccount() async {
-    throw const ConfigurationFailure(
-      message: 'Layanan penghapusan akun akan diaktifkan pada tahap integrasi data V3.',
-      code: 'V3_DELETE_ACCOUNT_STUB',
-    );
+    _requireCurrentUser();
+    try {
+      await _dataSource.rpcDeleteMyAccount();
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+
+    try {
+      await _dataSource.signOut();
+    } catch (_) {
+      // Account row is already deleted server-side; ignore post-delete signOut session errors.
+    }
   }
 
   @override
@@ -384,7 +438,32 @@ class SupabaseAuthSiteRepository implements AuthSiteRepository {
     required double longitude,
     double radiusMeters = 1000,
   }) async {
-    return const <NearbySiteSummary>[];
+    _requireCurrentUser();
+    if (!latitude.isFinite ||
+        latitude < -90 ||
+        latitude > 90 ||
+        !longitude.isFinite ||
+        longitude < -180 ||
+        longitude > 180) {
+      throw const ValidationFailure(
+        message: 'Koordinat lokasi tidak valid untuk pencarian wilayah terdekat.',
+        code: 'SITE_INVALID_COORDS',
+      );
+    }
+
+    final clampedRadius = radiusMeters.clamp(50.0, 5000.0);
+    try {
+      final rows = await _dataSource.rpcFindNearbyPublicSites(
+        latitude: latitude,
+        longitude: longitude,
+        radiusMeters: clampedRadius,
+      );
+      return rows
+          .map(DtoMappers.nearbySiteSummaryFromMap)
+          .toList(growable: false);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
   }
 
   @override

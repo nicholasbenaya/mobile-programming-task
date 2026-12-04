@@ -23,8 +23,24 @@ abstract final class DtoMappers {
       centerLng: _reqDouble(map, 'center_lng'),
       defaultGeofenceMeters: _reqInt(map, 'default_geofence_m'),
       sosEscalationMinutes: _reqInt(map, 'sos_escalation_minutes'),
+      normalRoundMinutes: _optInt(map, 'normal_round_minutes') ?? 120,
+      peakNightStartHour: _optInt(map, 'peak_night_start_hour') ?? 0,
+      peakNightEndHour: _optInt(map, 'peak_night_end_hour') ?? 5,
+      peakRoundMinutes: _optInt(map, 'peak_round_minutes') ?? 60,
       createdBy: _reqString(map, 'created_by'),
       createdAt: _reqDateTime(map, 'created_at'),
+    );
+  }
+
+  static NearbySiteSummary nearbySiteSummaryFromMap(Map<String, dynamic> map) {
+    return NearbySiteSummary(
+      id: _reqString(map, 'id'),
+      name: _reqString(map, 'name'),
+      siteType: SiteType.fromValue(_reqString(map, 'site_type')),
+      centerLat: _reqDouble(map, 'center_lat'),
+      centerLng: _reqDouble(map, 'center_lng'),
+      defaultGeofenceMeters: _optInt(map, 'default_geofence_m') ?? 30,
+      distanceMeters: _optDouble(map, 'distance_m') ?? 0.0,
     );
   }
 
@@ -205,16 +221,40 @@ abstract final class DtoMappers {
     }
 
     final checkpointMap = _asMap(map['checkpoints']);
+    final emptyHouseMap = _asMap(map['empty_house_watches']);
     final officerMap = _asMap(map['officer']) ?? _asMap(map['profiles']);
+
+    final checkpointId = _optString(map, 'checkpoint_id') ?? '';
+    final emptyHouseWatchId = _optString(map, 'empty_house_watch_id');
+    if (checkpointId.isEmpty &&
+        (emptyHouseWatchId == null || emptyHouseWatchId.isEmpty)) {
+      throw const FormatException(
+        'Kolom wajib checkpoint_id atau empty_house_watch_id harus terisi.',
+      );
+    }
 
     return PatrolCheckin(
       id: _reqString(map, 'id'),
       clientEventId: _reqString(map, 'client_event_id'),
       siteId: _reqString(map, 'site_id'),
-      checkpointId: _reqString(map, 'checkpoint_id'),
+      checkpointId: checkpointId,
+      emptyHouseWatchId: emptyHouseWatchId,
+      emptyHouseLabel: _optString(map, 'empty_house_label') ??
+          _optString(emptyHouseMap, 'house_label'),
       scheduleId: _optString(map, 'schedule_id'),
       officerId: _reqString(map, 'officer_id'),
-      qrTokenVersionScanned: _reqInt(map, 'qr_token_version_scanned'),
+      qrTokenVersionScanned: _optInt(map, 'qr_token_version_scanned') ?? 0,
+      qrScannedLat: _optDouble(map, 'qr_scanned_lat'),
+      qrScannedLng: _optDouble(map, 'qr_scanned_lng'),
+      qrScannedAt: _optDateTime(map, 'qr_scanned_at'),
+      qrToPhotoDistanceMeters: _optDouble(map, 'qr_to_photo_distance_m'),
+      qrToPhotoSeconds: _optInt(map, 'qr_to_photo_seconds'),
+      isQrDamagedBypass: _optBool(map, 'is_qr_damaged_bypass') ?? false,
+      monotonicDeltaMs: _optInt(map, 'monotonic_delta_ms'),
+      deviceRebooted: _optBool(map, 'device_rebooted') ?? false,
+      exifCapturedAt: _optDateTime(map, 'exif_captured_at'),
+      exifLat: _optDouble(map, 'exif_lat'),
+      exifLng: _optDouble(map, 'exif_lng'),
       photoPath: _reqString(map, 'photo_path'),
       photoSha256: _optString(map, 'photo_sha256') ?? '',
       capturedAtClient: _reqDateTime(map, 'captured_at_client'),
@@ -259,11 +299,17 @@ abstract final class DtoMappers {
   }
 
   static SosEvent sosEventFromMap(Map<String, dynamic> map) {
+    final rawTier = _optString(map, 'tier');
     return SosEvent(
       id: _reqString(map, 'id'),
       siteId: _reqString(map, 'site_id'),
       reporterId: _reqString(map, 'reporter_id'),
       category: SosCategory.fromValue(_reqString(map, 'category')),
+      tier: rawTier != null && rawTier.isNotEmpty
+          ? SosTier.fromValue(rawTier)
+          : SosTier.regu,
+      broadcastRadiusMeters: _optInt(map, 'broadcast_radius_m') ?? 200,
+      broadcastToResidentsAt: _optDateTime(map, 'broadcast_to_residents_at'),
       latitude: _reqDouble(map, 'latitude'),
       longitude: _reqDouble(map, 'longitude'),
       addressNote: _optString(map, 'address_note') ?? '',
@@ -306,6 +352,7 @@ abstract final class DtoMappers {
       latitude: _reqDouble(map, 'latitude'),
       longitude: _reqDouble(map, 'longitude'),
       status: IncidentStatus.fromValue(_reqString(map, 'status')),
+      isAnonymous: _optBool(map, 'is_anonymous') ?? false,
       handledBy: _optString(map, 'handled_by'),
       resolutionNote: _optString(map, 'resolution_note'),
       createdAt: _reqDateTime(map, 'created_at'),
@@ -328,6 +375,10 @@ abstract final class DtoMappers {
       emergencyContact: _reqString(map, 'emergency_contact'),
       notes: _optString(map, 'notes') ?? '',
       status: EmptyHouseStatus.fromValue(_reqString(map, 'status')),
+      approvedBy: _optString(map, 'approved_by'),
+      approvedAt: _optDateTime(map, 'approved_at'),
+      reviewNote: _optString(map, 'review_note') ?? '',
+      approvedByName: _optString(map, 'approved_by_name'),
       createdAt: _reqDateTime(map, 'created_at'),
       residentName: _optString(map, 'resident_name'),
     );
@@ -363,17 +414,25 @@ abstract final class DtoMappers {
   }
 
   static double _reqDouble(Map<String, dynamic> map, String key) {
+    final parsed = _optDouble(map, key);
+    if (parsed != null) {
+      return parsed;
+    }
+    throw FormatException('Kolom desimal $key tidak valid.');
+  }
+
+  static double? _optDouble(Map<String, dynamic> map, String key) {
     final value = map[key];
+    if (value == null) {
+      return null;
+    }
     if (value is num) {
       return value.toDouble();
     }
     if (value is String) {
-      final parsed = double.tryParse(value);
-      if (parsed != null) {
-        return parsed;
-      }
+      return double.tryParse(value);
     }
-    throw FormatException('Kolom desimal $key tidak valid.');
+    return null;
   }
 
   static int _reqInt(Map<String, dynamic> map, String key) {

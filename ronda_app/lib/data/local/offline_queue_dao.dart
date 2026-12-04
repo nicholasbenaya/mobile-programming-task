@@ -10,9 +10,7 @@ class QueuedCheckinRecord {
   const QueuedCheckinRecord({
     required this.clientEventId,
     required this.siteId,
-    required this.checkpointId,
     required this.officerId,
-    required this.qrRawPayload,
     required this.localPhotoPath,
     required this.photoSha256,
     required this.capturedAtClient,
@@ -25,23 +23,51 @@ class QueuedCheckinRecord {
     required this.syncState,
     required this.retryCount,
     required this.createdAt,
+    this.checkpointId = '',
+    this.emptyHouseWatchId,
+    this.qrRawPayload = '',
+    this.isQrDamagedBypass = false,
+    this.qrScannedLat,
+    this.qrScannedLng,
+    this.qrScannedAt,
+    this.qrToPhotoDistanceMeters,
+    this.qrToPhotoSeconds,
+    int? capturedMonotonicMs,
+    this.monotonicSessionId,
+    this.deviceRebooted = false,
+    this.exifCapturedAt,
+    this.exifLat,
+    this.exifLng,
     this.scheduleId,
     this.deviceModel,
     this.checkpointName,
     this.nextRetryAt,
     this.lastError,
-  });
+  }) : capturedMonotonicMs = capturedMonotonicMs ?? monotonicMs;
 
   final String clientEventId;
   final String siteId;
   final String checkpointId;
+  final String? emptyHouseWatchId;
   final String? scheduleId;
   final String officerId;
   final String qrRawPayload;
+  final bool isQrDamagedBypass;
+  final double? qrScannedLat;
+  final double? qrScannedLng;
+  final DateTime? qrScannedAt;
+  final double? qrToPhotoDistanceMeters;
+  final int? qrToPhotoSeconds;
   final String localPhotoPath;
   final String photoSha256;
   final DateTime capturedAtClient;
   final int monotonicMs;
+  final int capturedMonotonicMs;
+  final String? monotonicSessionId;
+  final bool deviceRebooted;
+  final DateTime? exifCapturedAt;
+  final double? exifLat;
+  final double? exifLng;
   final double latitude;
   final double longitude;
   final double accuracyMeters;
@@ -55,6 +81,9 @@ class QueuedCheckinRecord {
   final String? lastError;
   final DateTime createdAt;
 
+  bool get isEmptyHouseCheckin =>
+      emptyHouseWatchId != null && emptyHouseWatchId!.isNotEmpty;
+
   String get storagePhotoPath =>
       '$siteId/checkins/$officerId/$clientEventId.jpg';
 
@@ -63,6 +92,9 @@ class QueuedCheckinRecord {
       clientEventId: clientEventId,
       siteId: siteId,
       checkpointId: checkpointId,
+      emptyHouseWatchId: emptyHouseWatchId,
+      isQrDamagedBypass: isQrDamagedBypass,
+      deviceRebooted: deviceRebooted,
       localPhotoPath: localPhotoPath,
       photoSha256: photoSha256,
       capturedAtClient: capturedAtClient,
@@ -80,18 +112,32 @@ class QueuedCheckinRecord {
     bool clearNextRetryAt = false,
     String? lastError,
     bool clearLastError = false,
+    bool? deviceRebooted,
   }) {
     return QueuedCheckinRecord(
       clientEventId: clientEventId,
       siteId: siteId,
       checkpointId: checkpointId,
+      emptyHouseWatchId: emptyHouseWatchId,
       scheduleId: scheduleId,
       officerId: officerId,
       qrRawPayload: qrRawPayload,
+      isQrDamagedBypass: isQrDamagedBypass,
+      qrScannedLat: qrScannedLat,
+      qrScannedLng: qrScannedLng,
+      qrScannedAt: qrScannedAt,
+      qrToPhotoDistanceMeters: qrToPhotoDistanceMeters,
+      qrToPhotoSeconds: qrToPhotoSeconds,
       localPhotoPath: localPhotoPath,
       photoSha256: photoSha256,
       capturedAtClient: capturedAtClient,
       monotonicMs: monotonicMs,
+      capturedMonotonicMs: capturedMonotonicMs,
+      monotonicSessionId: monotonicSessionId,
+      deviceRebooted: deviceRebooted ?? this.deviceRebooted,
+      exifCapturedAt: exifCapturedAt,
+      exifLat: exifLat,
+      exifLng: exifLng,
       latitude: latitude,
       longitude: longitude,
       accuracyMeters: accuracyMeters,
@@ -113,13 +159,26 @@ class QueuedCheckinRecord {
       'client_event_id': clientEventId,
       'site_id': siteId,
       'checkpoint_id': checkpointId,
+      'empty_house_watch_id': emptyHouseWatchId,
       'schedule_id': scheduleId,
       'officer_id': officerId,
       'qr_raw_payload': qrRawPayload,
+      'is_qr_damaged_bypass': isQrDamagedBypass ? 1 : 0,
+      'qr_scanned_lat': qrScannedLat,
+      'qr_scanned_lng': qrScannedLng,
+      'qr_scanned_at': qrScannedAt?.toUtc().toIso8601String(),
+      'qr_to_photo_distance_m': qrToPhotoDistanceMeters,
+      'qr_to_photo_seconds': qrToPhotoSeconds,
       'local_photo_path': localPhotoPath,
       'photo_sha256': photoSha256,
       'captured_at_client': capturedAtClient.toUtc().toIso8601String(),
       'monotonic_ms': monotonicMs,
+      'captured_monotonic_ms': capturedMonotonicMs,
+      'monotonic_session_id': monotonicSessionId,
+      'device_rebooted': deviceRebooted ? 1 : 0,
+      'exif_captured_at': exifCapturedAt?.toUtc().toIso8601String(),
+      'exif_lat': exifLat,
+      'exif_lng': exifLng,
       'latitude': latitude,
       'longitude': longitude,
       'accuracy_m': accuracyMeters,
@@ -137,17 +196,41 @@ class QueuedCheckinRecord {
 
   static QueuedCheckinRecord fromMap(Map<String, Object?> map) {
     final rawNextRetry = map['next_retry_at'] as String?;
+    final rawQrScannedAt = map['qr_scanned_at'] as String?;
+    final rawExifCapturedAt = map['exif_captured_at'] as String?;
+    final monotonic = (map['monotonic_ms'] as num).toInt();
+    final capturedMonotonic =
+        (map['captured_monotonic_ms'] as num?)?.toInt() ?? monotonic;
+
     return QueuedCheckinRecord(
       clientEventId: map['client_event_id'] as String,
       siteId: map['site_id'] as String,
-      checkpointId: map['checkpoint_id'] as String,
+      checkpointId: (map['checkpoint_id'] as String?) ?? '',
+      emptyHouseWatchId: map['empty_house_watch_id'] as String?,
       scheduleId: map['schedule_id'] as String?,
       officerId: map['officer_id'] as String,
-      qrRawPayload: map['qr_raw_payload'] as String,
+      qrRawPayload: (map['qr_raw_payload'] as String?) ?? '',
+      isQrDamagedBypass:
+          ((map['is_qr_damaged_bypass'] as num?)?.toInt() ?? 0) == 1,
+      qrScannedLat: (map['qr_scanned_lat'] as num?)?.toDouble(),
+      qrScannedLng: (map['qr_scanned_lng'] as num?)?.toDouble(),
+      qrScannedAt:
+          rawQrScannedAt != null ? DateTime.tryParse(rawQrScannedAt) : null,
+      qrToPhotoDistanceMeters:
+          (map['qr_to_photo_distance_m'] as num?)?.toDouble(),
+      qrToPhotoSeconds: (map['qr_to_photo_seconds'] as num?)?.toInt(),
       localPhotoPath: map['local_photo_path'] as String,
       photoSha256: map['photo_sha256'] as String,
       capturedAtClient: DateTime.parse(map['captured_at_client'] as String),
-      monotonicMs: (map['monotonic_ms'] as num).toInt(),
+      monotonicMs: monotonic,
+      capturedMonotonicMs: capturedMonotonic,
+      monotonicSessionId: map['monotonic_session_id'] as String?,
+      deviceRebooted: ((map['device_rebooted'] as num?)?.toInt() ?? 0) == 1,
+      exifCapturedAt: rawExifCapturedAt != null
+          ? DateTime.tryParse(rawExifCapturedAt)
+          : null,
+      exifLat: (map['exif_lat'] as num?)?.toDouble(),
+      exifLng: (map['exif_lng'] as num?)?.toDouble(),
       latitude: (map['latitude'] as num).toDouble(),
       longitude: (map['longitude'] as num).toDouble(),
       accuracyMeters: (map['accuracy_m'] as num).toDouble(),

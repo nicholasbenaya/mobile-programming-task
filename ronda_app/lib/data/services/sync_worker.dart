@@ -7,8 +7,10 @@ import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/local/offline_queue_dao.dart';
 import 'package:ronda_app/data/remote/dto_mappers.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
+import 'package:ronda_app/data/services/forensic_photo_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Connectivity abstraction for automatic sync triggering on network restoration.
@@ -104,10 +106,15 @@ class SyncWorker {
     LocalPhotoReader? photoReader,
     LocalPhotoDeleter? photoDeleter,
     DateTime Function()? clock,
+    int Function()? monotonicClockMs,
+    String? monotonicSessionId,
   })  : _connectivityMonitor = connectivityMonitor ?? ConnectivityPlusMonitor(),
         _photoReader = photoReader ?? _defaultReadFile,
         _photoDeleter = photoDeleter ?? _defaultDeleteFile,
-        _clock = clock ?? _defaultUtcClock;
+        _clock = clock ?? _defaultUtcClock,
+        _monotonicClockMs = monotonicClockMs ?? MonotonicUptimeClock.nowMs,
+        _monotonicSessionId = monotonicSessionId ??
+            (monotonicClockMs == null ? MonotonicUptimeClock.sessionId : null);
 
   final OfflineQueueStore _queueStore;
   final CheckinRemoteUploader _uploader;
@@ -115,6 +122,8 @@ class SyncWorker {
   final LocalPhotoReader _photoReader;
   final LocalPhotoDeleter _photoDeleter;
   final DateTime Function() _clock;
+  final int Function() _monotonicClockMs;
+  final String? _monotonicSessionId;
 
   StreamSubscription<bool>? _connectivitySubscription;
   Future<SyncRunSummary>? _activeRun;
@@ -155,6 +164,25 @@ class SyncWorker {
       return const Duration(seconds: 45);
     }
     return const Duration(minutes: 5);
+  }
+
+  /// Computes authoritative monotonic delta or flags device reboot when monotonic clock resets.
+  static ({int? monotonicDeltaMs, bool deviceRebooted})
+      resolveMonotonicSubmission({
+    required QueuedCheckinRecord item,
+    required int currentMonotonicMs,
+    String? currentSessionId,
+  }) {
+    final sessionMismatch = item.monotonicSessionId != null &&
+        currentSessionId != null &&
+        item.monotonicSessionId != currentSessionId;
+    final rawDeltaMs = currentMonotonicMs - item.capturedMonotonicMs;
+    final rebootDetected =
+        item.deviceRebooted || sessionMismatch || rawDeltaMs < 0;
+    if (rebootDetected) {
+      return (monotonicDeltaMs: null, deviceRebooted: true);
+    }
+    return (monotonicDeltaMs: rawDeltaMs, deviceRebooted: false);
   }
 
   /// Starts watching connectivity changes and flushes queued records automatically when online.
@@ -222,12 +250,53 @@ class SyncWorker {
           syncState: OfflineSyncState.submitting,
         );
 
+        final monotonicState = resolveMonotonicSubmission(
+          item: item,
+          currentMonotonicMs: _monotonicClockMs(),
+          currentSessionId: _monotonicSessionId,
+        );
+
+        final qrToPhotoDistance = item.qrToPhotoDistanceMeters ??
+            (item.qrScannedLat != null && item.qrScannedLng != null
+                ? HaversineCalculator.distanceMeters(
+                    lat1: item.qrScannedLat!,
+                    lng1: item.qrScannedLng!,
+                    lat2: item.latitude,
+                    lng2: item.longitude,
+                  )
+                : null);
+        final qrToPhotoSeconds = item.qrToPhotoSeconds ??
+            (item.qrScannedAt != null
+                ? item.capturedAtClient
+                    .toUtc()
+                    .difference(item.qrScannedAt!.toUtc())
+                    .inSeconds
+                    .abs()
+                : null);
+
         await _uploader.submitCheckinRpc(<String, dynamic>{
           'client_event_id': item.clientEventId,
           'site_id': item.siteId,
-          'checkpoint_id': item.checkpointId,
+          'checkpoint_id':
+              item.checkpointId.isEmpty ? null : item.checkpointId,
+          if (item.isEmptyHouseCheckin)
+            'empty_house_watch_id': item.emptyHouseWatchId,
           if (item.scheduleId != null) 'schedule_id': item.scheduleId,
           'qr_raw_payload': item.qrRawPayload,
+          'is_qr_damaged_bypass': item.isQrDamagedBypass,
+          if (item.qrScannedLat != null) 'qr_scanned_lat': item.qrScannedLat,
+          if (item.qrScannedLng != null) 'qr_scanned_lng': item.qrScannedLng,
+          if (item.qrScannedAt != null)
+            'qr_scanned_at': item.qrScannedAt!.toUtc().toIso8601String(),
+          'qr_to_photo_distance_m': ?qrToPhotoDistance,
+          'qr_to_photo_seconds': ?qrToPhotoSeconds,
+          if (monotonicState.monotonicDeltaMs != null)
+            'monotonic_delta_ms': monotonicState.monotonicDeltaMs,
+          'device_rebooted': monotonicState.deviceRebooted,
+          if (item.exifCapturedAt != null)
+            'exif_captured_at': item.exifCapturedAt!.toUtc().toIso8601String(),
+          if (item.exifLat != null) 'exif_lat': item.exifLat,
+          if (item.exifLng != null) 'exif_lng': item.exifLng,
           'photo_path': storagePath,
           'photo_sha256': item.photoSha256,
           'captured_at_client': item.capturedAtClient.toUtc().toIso8601String(),

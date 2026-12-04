@@ -9,11 +9,27 @@ class OfflineDatabase {
   });
 
   static const String databaseFileName = 'rondadigital_offline.db';
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
 
   static const String checkinQueueTable = 'offline_checkin_queue';
   static const String reportQueueTable = 'offline_report_queue';
   static const String handoverQueueTable = 'offline_handover_queue';
+
+  static const Map<String, String> _v2CheckinColumns = <String, String>{
+    'empty_house_watch_id': 'TEXT',
+    'is_qr_damaged_bypass': 'INTEGER NOT NULL DEFAULT 0',
+    'qr_scanned_lat': 'REAL',
+    'qr_scanned_lng': 'REAL',
+    'qr_scanned_at': 'TEXT',
+    'qr_to_photo_distance_m': 'REAL',
+    'qr_to_photo_seconds': 'INTEGER',
+    'captured_monotonic_ms': 'INTEGER',
+    'monotonic_session_id': 'TEXT',
+    'device_rebooted': 'INTEGER NOT NULL DEFAULT 0',
+    'exif_captured_at': 'TEXT',
+    'exif_lat': 'REAL',
+    'exif_lng': 'REAL',
+  };
 
   final String? _customDatabasePath;
   final DatabaseFactory? _databaseFactory;
@@ -39,6 +55,7 @@ class OfflineDatabase {
         options: OpenDatabaseOptions(
           version: schemaVersion,
           onCreate: createSchema,
+          onUpgrade: upgradeSchema,
         ),
       );
     }
@@ -46,6 +63,7 @@ class OfflineDatabase {
       dbPath,
       version: schemaVersion,
       onCreate: createSchema,
+      onUpgrade: upgradeSchema,
     );
   }
 
@@ -54,14 +72,27 @@ class OfflineDatabase {
       CREATE TABLE IF NOT EXISTS $checkinQueueTable (
         client_event_id TEXT PRIMARY KEY,
         site_id TEXT NOT NULL,
-        checkpoint_id TEXT NOT NULL,
+        checkpoint_id TEXT NOT NULL DEFAULT '',
+        empty_house_watch_id TEXT,
         schedule_id TEXT,
         officer_id TEXT NOT NULL,
-        qr_raw_payload TEXT NOT NULL,
+        qr_raw_payload TEXT NOT NULL DEFAULT '',
+        is_qr_damaged_bypass INTEGER NOT NULL DEFAULT 0,
+        qr_scanned_lat REAL,
+        qr_scanned_lng REAL,
+        qr_scanned_at TEXT,
+        qr_to_photo_distance_m REAL,
+        qr_to_photo_seconds INTEGER,
         local_photo_path TEXT NOT NULL,
         photo_sha256 TEXT NOT NULL,
         captured_at_client TEXT NOT NULL,
         monotonic_ms INTEGER NOT NULL,
+        captured_monotonic_ms INTEGER,
+        monotonic_session_id TEXT,
+        device_rebooted INTEGER NOT NULL DEFAULT 0,
+        exif_captured_at TEXT,
+        exif_lat REAL,
+        exif_lng REAL,
         latitude REAL NOT NULL,
         longitude REAL NOT NULL,
         accuracy_m REAL NOT NULL,
@@ -127,6 +158,36 @@ class OfflineDatabase {
       CREATE INDEX IF NOT EXISTS idx_offline_handover_site_state
       ON $handoverQueueTable (site_id, sync_state, created_at)
     ''');
+  }
+
+  /// Idempotent SQLite migration using `PRAGMA table_info` so older OS SQLite builds
+  /// without `ADD COLUMN IF NOT EXISTS` upgrade cleanly.
+  static Future<void> upgradeSchema(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 2) {
+      final infoRows = await db.rawQuery('PRAGMA table_info($checkinQueueTable)');
+      final existingColumns = <String>{
+        for (final row in infoRows)
+          if (row['name'] is String) (row['name'] as String).toLowerCase(),
+      };
+
+      for (final entry in _v2CheckinColumns.entries) {
+        if (!existingColumns.contains(entry.key.toLowerCase())) {
+          await db.execute(
+            'ALTER TABLE $checkinQueueTable ADD COLUMN ${entry.key} ${entry.value}',
+          );
+        }
+      }
+
+      await db.execute(
+        'UPDATE $checkinQueueTable '
+        'SET captured_monotonic_ms = monotonic_ms '
+        'WHERE captured_monotonic_ms IS NULL',
+      );
+    }
   }
 
   Future<void> close() async {

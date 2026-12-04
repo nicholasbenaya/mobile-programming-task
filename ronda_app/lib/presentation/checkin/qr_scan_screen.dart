@@ -10,6 +10,7 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:ronda_app/domain/services/qr_codec.dart';
 import 'package:ronda_app/presentation/checkin/forensic_camera_screen.dart';
+import 'package:ronda_app/presentation/shared/permission_disclosure_dialog.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
@@ -32,6 +33,8 @@ class QrScanScreen extends ConsumerStatefulWidget {
 
 class _QrScanScreenState extends ConsumerState<QrScanScreen> {
   MobileScannerController? _controller;
+  bool _scannerAuthorized = false;
+  bool _disclosureDeclined = false;
   bool _torchEnabled = false;
   bool _isProcessing = false;
   String? _validationError;
@@ -39,12 +42,33 @@ class _QrScanScreenState extends ConsumerState<QrScanScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.scannerBuilder == null) {
-      _controller = MobileScannerController(
+    if (widget.scannerBuilder != null) {
+      _scannerAuthorized = true;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _initScannerWithDisclosure());
+    }
+  }
+
+  Future<void> _initScannerWithDisclosure() async {
+    if (!mounted) return;
+    final ok = await ensurePermissionDisclosureAccepted(
+      context,
+      ref,
+      kind: PermissionDisclosureKind.cameraAndLocation,
+    );
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _disclosureDeclined = true);
+      return;
+    }
+    setState(() {
+      _disclosureDeclined = false;
+      _controller ??= MobileScannerController(
         detectionSpeed: DetectionSpeed.normal,
         formats: const <BarcodeFormat>[BarcodeFormat.qrCode],
       );
-    }
+      _scannerAuthorized = true;
+    });
   }
 
   @override
@@ -219,7 +243,7 @@ class _QrScanScreenState extends ConsumerState<QrScanScreen> {
                 children: [
                   if (widget.scannerBuilder != null)
                     widget.scannerBuilder!(context, _handleDecodedRaw, _torchEnabled)
-                  else
+                  else if (_scannerAuthorized && _controller != null)
                     MobileScanner(
                       controller: _controller,
                       onDetect: (capture) {
@@ -231,6 +255,33 @@ class _QrScanScreenState extends ConsumerState<QrScanScreen> {
                           }
                         }
                       },
+                    )
+                  else
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(CivicTokens.spaceXl),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.verified_user_outlined, size: 40, color: tokens.brandPrimary),
+                            const SizedBox(height: CivicTokens.spaceSm),
+                            Text(
+                              _disclosureDeclined
+                                  ? 'Izin kamera & lokasi diperlukan untuk memindai stiker QR pos patroli.'
+                                  : 'Menyiapkan kamera pemindai QR...',
+                              textAlign: TextAlign.center,
+                              style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
+                            ),
+                            if (_disclosureDeclined) ...[
+                              const SizedBox(height: CivicTokens.spaceMd),
+                              FilledButton(
+                                onPressed: _initScannerWithDisclosure,
+                                child: const Text('Tinjau Izin Kamera & Lokasi'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   IgnorePointer(
                     child: Center(

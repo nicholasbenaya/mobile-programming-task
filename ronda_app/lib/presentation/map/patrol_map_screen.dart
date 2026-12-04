@@ -21,6 +21,7 @@ import 'package:ronda_app/presentation/map/checkpoint_editor_sheet.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
 import 'package:ronda_app/presentation/map/patrol_map_widgets.dart';
 import 'package:ronda_app/presentation/map/qr_poster_screen.dart';
+import 'package:ronda_app/presentation/shared/permission_disclosure_dialog.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
@@ -70,30 +71,29 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
           ),
   );
 
+  Future<void> _retryLocationWithDisclosure() async {
+    if (!await ensurePermissionDisclosureAccepted(context, ref, kind: PermissionDisclosureKind.location) || !mounted) return;
+    ref.invalidate(liveLocationProvider);
+  }
+
   Future<void> _launchQrCheckin({required Site site, required List<Checkpoint> checkpoints, Checkpoint? expected}) async {
+    if (!await ensurePermissionDisclosureAccepted(context, ref, kind: PermissionDisclosureKind.cameraAndLocation) || !mounted) return;
     final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
       MaterialPageRoute<CheckinSubmitOutcome>(
         builder: (_) => QrScanScreen(site: site, checkpoints: checkpoints, expectedCheckpoint: expected, scannerBuilder: widget.qrScannerBuilder),
       ),
     );
     if (!mounted || outcome == null) return;
-    _showSnack(
-      outcome.isQueuedOffline
-          ? 'Pemeriksaan tersimpan di antrean tanpa sinyal. Akan dikirim otomatis saat terhubung.'
-          : 'Pemeriksaan pos berhasil dikirim dan tercatat.',
-    );
+    _showSnack(outcome.isQueuedOffline ? 'Pemeriksaan tersimpan di antrean tanpa sinyal. Akan dikirim otomatis saat terhubung.' : 'Pemeriksaan pos berhasil dikirim dan tercatat.');
   }
 
   Future<void> _launchEmptyHouseCheckin(Site site, EmptyHouseWatch watch) async {
+    if (!await ensurePermissionDisclosureAccepted(context, ref, kind: PermissionDisclosureKind.cameraAndLocation) || !mounted) return;
     final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
       MaterialPageRoute<CheckinSubmitOutcome>(builder: (_) => ForensicCameraScreen(site: site, emptyHouseWatch: watch)),
     );
     if (!mounted || outcome == null) return;
-    _showSnack(
-      outcome.isQueuedOffline
-          ? 'Foto pemeriksaan rumah tersimpan di antrean tanpa sinyal.'
-          : 'Pemeriksaan rumah kosong berhasil tercatat.',
-    );
+    _showSnack(outcome.isQueuedOffline ? 'Foto pemeriksaan rumah tersimpan di antrean tanpa sinyal.' : 'Pemeriksaan rumah kosong berhasil tercatat.');
   }
 
   Future<void> _openEditorSheet({required Site site, required LatLng point, required int nextSortOrder, Checkpoint? existing}) async {
@@ -208,7 +208,7 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
           verifiedCount: nearbySites.length,
           summaryLabelOverride: '${nearbySites.length} Wilayah Aktif (<= 1 km)',
           locationAsync: _resolveLocationPill(locAsync),
-          onRetryLocation: () => ref.invalidate(liveLocationProvider),
+          onRetryLocation: _retryLocationWithDisclosure,
         ),
         Expanded(
           child: PatrolMapCanvas(siteId: 'public', role: SiteRole.resident, mapController: _mapController, initialCenter: center, enableTiles: enableTiles, checkpoints: const <Checkpoint>[], summaryById: const <String, CheckpointPatrolSummary>{}, isAdminPlacing: false, userLocation: userLocation, publicNearbySites: nearbySites, onTapMap: (_) {}, onTapCheckpoint: (_) {}, onRecenter: () => _recenterMap(userLocation, center), onAdminAddAction: () {}),
@@ -313,7 +313,7 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
               activeCount: activeCheckpoints.length,
               verifiedCount: verifiedCount,
               locationAsync: _resolveLocationPill(locationAsync),
-              onRetryLocation: () => ref.invalidate(liveLocationProvider),
+              onRetryLocation: _retryLocationWithDisclosure,
               isAdminPlacing: _isAdminPlacing,
               onCancelAdminPlacing: () => setState(() => _isAdminPlacing = false),
               onUseMyLocation: _isAdminPlacing

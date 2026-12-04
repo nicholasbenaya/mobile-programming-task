@@ -57,32 +57,40 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ColoredBox(
-          color: tokens.surface,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: CivicTokens.spaceLg,
-              vertical: CivicTokens.spaceSm,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            CivicTokens.spaceLg,
+            CivicTokens.spaceSm,
+            CivicTokens.spaceLg,
+            CivicTokens.spaceXs,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.surfaceElevated,
+              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
             ),
-            child: SegmentedButton<_ScheduleHubSection>(
-              showSelectedIcon: false,
-              segments: [
-                const ButtonSegment<_ScheduleHubSection>(
-                  value: _ScheduleHubSection.calendar,
-                  icon: Icon(Icons.calendar_month_outlined, size: 18),
-                  label: Text('Jadwal Regu'),
-                ),
-                ButtonSegment<_ScheduleHubSection>(
-                  value: _ScheduleHubSection.handover,
-                  icon: const Icon(Icons.menu_book_outlined, size: 18),
-                  label: Text(
-                    unreadCount > 0 ? 'Buku Mutasi ($unreadCount)' : 'Buku Mutasi',
+            child: Padding(
+              padding: const EdgeInsets.all(CivicTokens.spaceXs),
+              child: SegmentedButton<_ScheduleHubSection>(
+                showSelectedIcon: false,
+                segments: [
+                  const ButtonSegment<_ScheduleHubSection>(
+                    value: _ScheduleHubSection.calendar,
+                    icon: Icon(Icons.calendar_month_outlined, size: 18),
+                    label: Text('Jadwal Regu'),
                   ),
-                ),
-              ],
-              selected: <_ScheduleHubSection>{_section},
-              onSelectionChanged: (selection) =>
-                  setState(() => _section = selection.first),
+                  ButtonSegment<_ScheduleHubSection>(
+                    value: _ScheduleHubSection.handover,
+                    icon: const Icon(Icons.menu_book_outlined, size: 18),
+                    label: Text(
+                      unreadCount > 0 ? 'Buku Mutasi ($unreadCount)' : 'Buku Mutasi',
+                    ),
+                  ),
+                ],
+                selected: <_ScheduleHubSection>{_section},
+                onSelectionChanged: (selection) =>
+                    setState(() => _section = selection.first),
+              ),
             ),
           ),
         ),

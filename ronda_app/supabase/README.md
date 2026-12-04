@@ -1,6 +1,6 @@
 # Supabase Backend Setup & Migrations (`ronda_app/supabase/`)
 
-This folder holds the idempotent PostgreSQL schema migrations, Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and upcoming Phase 5 Edge Functions for **RondaDigital**.
+This folder holds the idempotent PostgreSQL schema migrations (`0001..0007`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
 
 Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or `GoogleService-Info.plist` to Git.
 
@@ -12,6 +12,13 @@ Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or
 4. `migrations/0004_schedule_swap_handover.sql`: `shift_templates`, `patrol_schedules` (with overlap collision trigger and FK back-link from `patrol_checkins`), `shift_swaps` (single-pending unique index + 3-hour expiry trigger), `shift_handovers` (Buku Mutasi), and atomic `accept_shift_swap` RPC.
 5. `migrations/0005_sos_reports_empty_house.sql`: `sos_events` (with 30-second anti-spam trigger), `incident_reports`, privacy-scoped `empty_house_watches` (other residents always see 0 rows), and `device_tokens`.
 6. `migrations/0006_storage_and_realtime.sql`: Private `patrol-evidence` storage bucket (2 MB limit), path-scoped storage RLS (`<site_id>/<folder>/<auth.uid()>/<uuid>.jpg`), and `supabase_realtime` publication enrollment.
+7. `migrations/0007_v3_domain_delta.sql`: V3 domain delta adding:
+   - Collective patrol round settings on `sites` (`normal_round_minutes` default `120`, `peak_night_start_hour` default `0`, `peak_night_end_hour` default `5` representing `00:00 - 04:59 WIB`, `peak_round_minutes` default `60`).
+   - Admin approval workflow on `empty_house_watches` (`pending_approval`, `active`, `returned`, `cancelled`, `rejected`, `approved_by`, `approved_at`, `review_note`) plus `review_empty_house_watch` RPC.
+   - Nullable `checkpoint_id` + `empty_house_watch_id` on `patrol_checkins` for temporary no-QR Empty House check-ins, plus Dual-GPS (`qr_scanned_lat`, `qr_scanned_lng`, `qr_scanned_at`, `qr_to_photo_distance_m`, `qr_to_photo_seconds`), `is_qr_damaged_bypass`, `monotonic_delta_ms`, `device_rebooted`, and pre-compression EXIF columns (`exif_captured_at`, `exif_lat`, `exif_lng`).
+   - 2-Tier SOS columns on `sos_events` (`tier`: `regu` / `massal`, `broadcast_radius_m` default `200`, `broadcast_to_residents_at`) plus `find_nearby_public_sites`, `trigger_nearby_sos`, and `broadcast_sos_to_residents` RPCs.
+   - Anonymous reporting on `incident_reports` (`is_anonymous`, `incident_reports_feed` view, `resolve_incident_reporter_name`, `mask_incident_reporter_id`) so residents see `Warga (Anonim)` while Admin/Officer retain reporter identity for verification.
+   - Updated `submit_patrol_checkin` RPC and Google Play compliant permanent account deletion RPC (`delete_my_account`).
 
 ## 2. Applying Migrations to Your Supabase Project
 
@@ -28,12 +35,12 @@ supabase db push
 ### Option B: Supabase Dashboard SQL Editor
 
 1. Open your Supabase project Dashboard and go to **SQL Editor**.
-2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0006_storage_and_realtime.sql`.
+2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0007_v3_domain_delta.sql`.
 3. All migrations are idempotent and safe to re-run if interrupted.
 
 ## 3. Post-Migration Verification Queries
 
-Run these checks in the Supabase SQL Editor after applying `0001..0006`:
+Run these checks in the Supabase SQL Editor after applying `0001..0007`:
 
 ```sql
 -- 1. Confirm all 14 application tables exist with RLS enabled.
@@ -48,16 +55,23 @@ WHERE schemaname = 'public'
   )
 ORDER BY tablename;
 
--- 2. Confirm private patrol-evidence bucket exists (public = false).
+-- 2. Confirm public/anonymized views exist.
+SELECT table_name
+FROM information_schema.views
+WHERE table_schema = 'public'
+  AND table_name IN ('checkpoints_public', 'incident_reports_feed')
+ORDER BY table_name;
+
+-- 3. Confirm private patrol-evidence bucket exists (public = false).
 SELECT id, public, file_size_limit FROM storage.buckets WHERE id = 'patrol-evidence';
 
--- 3. Confirm operational tables are enrolled in supabase_realtime.
+-- 4. Confirm operational tables are enrolled in supabase_realtime.
 SELECT tablename
 FROM pg_publication_tables
 WHERE pubname = 'supabase_realtime' AND schemaname = 'public'
 ORDER BY tablename;
 
--- 4. Confirm authoritative RPCs exist.
+-- 5. Confirm authoritative core + V3 RPCs exist.
 SELECT routine_name
 FROM information_schema.routines
 WHERE routine_schema = 'public'
@@ -68,7 +82,14 @@ WHERE routine_schema = 'public'
     'regenerate_checkpoint_qr',
     'submit_patrol_checkin',
     'review_patrol_checkin',
-    'accept_shift_swap'
+    'accept_shift_swap',
+    'resolve_incident_reporter_name',
+    'mask_incident_reporter_id',
+    'find_nearby_public_sites',
+    'trigger_nearby_sos',
+    'broadcast_sos_to_residents',
+    'review_empty_house_watch',
+    'delete_my_account'
   )
 ORDER BY routine_name;
 ```
@@ -88,15 +109,30 @@ flutter run --dart-define-from-file=.env.local
 
 When running inside JSM HQ, add `SUPABASE_URL` and `SUPABASE_ANON_KEY` under **Settings -> Sandbox -> App variables**.
 
-## 5. Edge Functions & FCM Secrets
+## 5. Edge Functions & Redeploy Steps (V3 2-Tier SOS)
 
-`functions/dispatch-sos-alert/` and `functions/escalate-stale-sos/` require setting the following Supabase Edge Function secrets (never placed in Flutter client code):
-- `FIREBASE_PROJECT_ID`
-- `FIREBASE_SERVICE_ACCOUNT_JSON`
+Both SOS Edge Functions (`functions/dispatch-sos-alert/` and `functions/escalate-stale-sos/`) support V3 2-Tier SOS (`regu` to on-duty officers + admins, `massal` and `broadcast_sos_to_residents` adding resident FCM push within the configured 200 m radius).
+
+Set server-only Firebase credentials in Supabase Secrets (never place these in Flutter client code):
+
+```bash
+supabase secrets set FIREBASE_PROJECT_ID=<YOUR_FIREBASE_PROJECT_ID>
+supabase secrets set FIREBASE_SERVICE_ACCOUNT_JSON='<SERVICE_ACCOUNT_JSON>'
+```
+
+Redeploy both Edge Functions from `ronda_app/` after applying `0007_v3_domain_delta.sql`:
+
+```bash
+cd ronda_app
+supabase functions deploy dispatch-sos-alert
+supabase functions deploy escalate-stale-sos
+```
+
+Ensure `escalate-stale-sos` remains scheduled every 1 minute via Supabase Cron so unacknowledged SOS events escalate past each site's `sos_escalation_minutes` SLA.
 
 ## 6. Demo / Testing Seed (Dev & QA Only)
 
-To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0006` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
+To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0007` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
 
 1. Open `ronda_app/supabase/seed/demo_seed.sql` and run it in **SQL Editor**.
    - Safe to re-run multiple times.

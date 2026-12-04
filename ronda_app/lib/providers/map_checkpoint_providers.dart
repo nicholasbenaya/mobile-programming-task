@@ -6,10 +6,13 @@ import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
 import 'package:ronda_app/data/repositories/supabase_checkpoint_repository.dart';
 import 'package:ronda_app/data/services/location_service.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
+import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/repositories/checkpoint_repository.dart';
 import 'package:ronda_app/presentation/map/qr_poster_exporter.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/checkin_providers.dart';
 
 /// Non-color-only checkpoint status categories matching PRD FR-MAP-01.
 enum CheckpointVisualStatus {
@@ -50,18 +53,19 @@ extension CheckpointVisualStatusMeta on CheckpointVisualStatus {
 CheckpointVisualStatus resolveCheckpointVisualStatus({
   required Checkpoint checkpoint,
   CheckpointPatrolSummary? summary,
+  bool isVerifiedInCurrentRound = false,
   DateTime? now,
 }) {
   if (!checkpoint.isActive) {
     return CheckpointVisualStatus.inactive;
   }
-  if (summary != null && summary.verifiedCount > 0) {
+  if (isVerifiedInCurrentRound || (summary != null && summary.verifiedCount > 0)) {
     return CheckpointVisualStatus.verified;
   }
 
   final rawTarget = checkpoint.targetTimeLocal?.trim();
   if (rawTarget == null || rawTarget.isEmpty) {
-    return CheckpointVisualStatus.upcoming;
+    return CheckpointVisualStatus.activeWindow;
   }
 
   final parts = rawTarget.split(':');
@@ -86,6 +90,23 @@ CheckpointVisualStatus resolveCheckpointVisualStatus({
     return CheckpointVisualStatus.missed;
   }
   return CheckpointVisualStatus.upcoming;
+}
+
+/// Returns human-friendly collective round status label for V3 map pins and list cards.
+String collectiveCheckpointStatusLabel(
+  CheckpointVisualStatus status, {
+  required SiteRole role,
+  required bool verifiedInCurrentRound,
+}) {
+  if (status == CheckpointVisualStatus.verified &&
+      verifiedInCurrentRound &&
+      role == SiteRole.officer) {
+    return 'Selesai oleh rekan';
+  }
+  if (status == CheckpointVisualStatus.activeWindow) {
+    return 'Aktif';
+  }
+  return status.labelId;
 }
 
 /// Safe fallback repository when Supabase runtime config is absent (e.g., offline widget tests).
@@ -191,6 +212,15 @@ final sitePatrolSummaryProvider =
       return <String, CheckpointPatrolSummary>{
         for (final item in items) item.checkpointId: item,
       };
+    });
+
+/// Streams recent site check-ins (Staff only) for live collective round status on the V3 map.
+final mapShiftCheckinsProvider =
+    StreamProvider.family<List<PatrolCheckin>, String>((ref, siteId) {
+      final since = DateTime.now().toUtc().subtract(const Duration(hours: 12));
+      return ref
+          .watch(checkinRepositoryProvider)
+          .watchShiftCheckins(siteId: siteId, since: since);
     });
 
 /// Streams live GPS location while gracefully handling missing platform plugins or denied GPS.

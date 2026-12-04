@@ -17,6 +17,61 @@ enum AuditFilterPreset {
   final String labelId;
 }
 
+/// Sortable columns for V3 Level-2 Admin Audit Table (`DESIGN.md` Section 11.4 / V3.4).
+enum AuditSortColumn {
+  flag('Kendala/Flag'),
+  time('Waktu'),
+  checkpoint('Titik Pos'),
+  officer('Petugas');
+
+  const AuditSortColumn(this.labelId);
+  final String labelId;
+}
+
+/// Deterministically sorts audit check-ins by [column] and direction.
+List<PatrolCheckin> sortAuditCheckins(
+  List<PatrolCheckin> items, {
+  required AuditSortColumn column,
+  required bool ascending,
+}) {
+  int severityRank(PatrolCheckin c) {
+    if (c.effectiveStatus.isRejected) return 0;
+    if (c.effectiveStatus.needsReview || c.flagReasons.isNotEmpty) return 1;
+    return 2;
+  }
+
+  final sorted = List<PatrolCheckin>.from(items);
+  sorted.sort((a, b) {
+    final primary = switch (column) {
+      AuditSortColumn.flag => severityRank(a).compareTo(severityRank(b)),
+      AuditSortColumn.time => a.capturedAtClient.compareTo(b.capturedAtClient),
+      AuditSortColumn.checkpoint => '${a.checkpointCode ?? ''} ${a.targetDisplayLabel}'
+          .trim()
+          .toLowerCase()
+          .compareTo(
+            '${b.checkpointCode ?? ''} ${b.targetDisplayLabel}'
+                .trim()
+                .toLowerCase(),
+          ),
+      AuditSortColumn.officer => (a.officerName ?? '')
+          .toLowerCase()
+          .compareTo((b.officerName ?? '').toLowerCase()),
+    };
+    final ordered = ascending ? primary : -primary;
+    if (ordered != 0) return ordered;
+    return b.capturedAtClient.compareTo(a.capturedAtClient);
+  });
+  return sorted;
+}
+
+/// Human-friendly flag summary defaulting to `'Tanpa Kendala'` when no integrity flags exist.
+String primaryFlagLabelForCheckin(PatrolCheckin checkin) {
+  if (checkin.flagReasons.isEmpty) {
+    return 'Tanpa Kendala';
+  }
+  return checkin.flagReasons.map((r) => r.labelId).join(', ');
+}
+
 /// Immutable query key for [auditQueueProvider].
 class AuditQueryParams {
   const AuditQueryParams({
@@ -191,6 +246,16 @@ extension AuditActionLabels on AuditAction {
 
 /// Builds the full monospaced forensic metadata rows displayed in Admin Evidence Inspection.
 List<ForensicEntry> buildForensicEntriesForCheckin(PatrolCheckin checkin) {
+  final hasDualGps =
+      checkin.qrToPhotoDistanceMeters != null ||
+      checkin.qrToPhotoSeconds != null ||
+      (checkin.qrScannedLat != null && checkin.qrScannedLng != null);
+  final driftDist = checkin.qrToPhotoDistanceMeters;
+  final driftSec = checkin.qrToPhotoSeconds;
+  final driftAlert =
+      (driftDist != null && driftDist > 30.0) ||
+      (driftSec != null && driftSec > 120);
+
   return <ForensicEntry>[
     ForensicEntry(
       label: 'Waktu Foto (Perangkat)',
@@ -201,7 +266,7 @@ List<ForensicEntry> buildForensicEntriesForCheckin(PatrolCheckin checkin) {
       value: formatForensicWibDateTime(checkin.syncedAtServer),
     ),
     ForensicEntry(
-      label: 'Koordinat',
+      label: 'Koordinat Kamera',
       value: ForensicStrip.formatCoordinates(checkin.latitude, checkin.longitude),
     ),
     ForensicEntry(
@@ -214,13 +279,39 @@ List<ForensicEntry> buildForensicEntriesForCheckin(PatrolCheckin checkin) {
       isAlert: checkin.accuracyMeters > 35.0,
     ),
     ForensicEntry(
+      label: 'Verifikasi QR',
+      value: checkin.isEmptyHouseCheckin
+          ? 'Rumah Kosong (Foto Langsung)'
+          : (checkin.isQrDamagedBypass
+                ? 'Stiker QR Rusak (Foto Langsung)'
+                : 'Stiker QR v${checkin.qrTokenVersionScanned}'),
+      isAlert: checkin.isQrDamagedBypass,
+    ),
+    if (hasDualGps)
+      ForensicEntry(
+        label: 'Pergeseran QR ke Foto',
+        value:
+            '${driftDist != null ? '${driftDist.toStringAsFixed(1)} m' : '-'} · ${driftSec != null ? '$driftSec dtk' : '-'}',
+        isAlert: driftAlert,
+      ),
+    if (checkin.exifCapturedAt != null || checkin.exifLat != null)
+      ForensicEntry(
+        label: 'Metadata EXIF Kamera',
+        value: [
+          if (checkin.exifCapturedAt != null)
+            formatForensicWibDateTime(checkin.exifCapturedAt!),
+          if (checkin.exifLat != null && checkin.exifLng != null)
+            ForensicStrip.formatCoordinates(checkin.exifLat!, checkin.exifLng!),
+        ].join(' · '),
+      ),
+    ForensicEntry(
       label: 'Deteksi Fake GPS',
       value: checkin.isMocked ? 'Terdeteksi Mock' : 'GPS Asli',
       isAlert: checkin.isMocked,
     ),
     ForensicEntry(
       label: 'Mode Pengiriman',
-      value: checkin.isOfflineSubmission ? 'Offline (Antrean)' : 'Online',
+      value: checkin.isOfflineSubmission ? 'Tanpa Sinyal (Antrean)' : 'Langsung',
     ),
     ForensicEntry(
       label: 'Integritas Foto (SHA-256)',

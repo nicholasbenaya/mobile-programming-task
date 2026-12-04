@@ -3,10 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
-import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
-/// Admin modal sheet to create a new checkpoint at a tapped map coordinate or edit an existing one.
+/// V3 Hybrid Pos CRUD modal sheet (map tap OR "Pakai Lokasi Saya", zero fixed target scan hour).
 class CheckpointEditorSheet extends ConsumerStatefulWidget {
   const CheckpointEditorSheet({
     super.key,
@@ -37,8 +36,10 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
   late final TextEditingController _descController;
   late final TextEditingController _radiusController;
   late final TextEditingController _orderController;
-  late final TextEditingController _targetTimeController;
+  late double _latitude;
+  late double _longitude;
   bool _isSubmitting = false;
+  bool _isFetchingLocation = false;
   String? _errorMessage;
 
   bool get _isEditing => widget.existing != null;
@@ -47,8 +48,12 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
   void initState() {
     super.initState();
     final cp = widget.existing;
+    _latitude = widget.initialLatitude;
+    _longitude = widget.initialLongitude;
     _codeController = TextEditingController(
-      text: cp?.code ?? 'POS-${(widget.nextSortOrder + 1).toString().padLeft(2, '0')}',
+      text:
+          cp?.code ??
+          'POS-${(widget.nextSortOrder + 1).toString().padLeft(2, '0')}',
     );
     _nameController = TextEditingController(text: cp?.name ?? '');
     _descController = TextEditingController(text: cp?.description ?? '');
@@ -57,9 +62,6 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
     );
     _orderController = TextEditingController(
       text: (cp?.sortOrder ?? widget.nextSortOrder).toString(),
-    );
-    _targetTimeController = TextEditingController(
-      text: cp?.targetTimeLocal ?? '',
     );
   }
 
@@ -70,15 +72,34 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
     _descController.dispose();
     _radiusController.dispose();
     _orderController.dispose();
-    _targetTimeController.dispose();
     super.dispose();
+  }
+
+  Future<void> _useCurrentLocation() async {
+    setState(() {
+      _isFetchingLocation = true;
+      _errorMessage = null;
+    });
+    try {
+      final cached = ref.read(liveLocationProvider).asData?.value;
+      final reading =
+          cached ?? await ref.read(locationServiceProvider).getCurrentReading();
+      if (!mounted) return;
+      setState(() {
+        _latitude = reading.latitude;
+        _longitude = reading.longitude;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _errorMessage = AppFailure.fromException(error).message);
+    } finally {
+      if (mounted) setState(() => _isFetchingLocation = false);
+    }
   }
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
-    if (!(_formKey.currentState?.validate() ?? false)) {
-      return;
-    }
+    if (!(_formKey.currentState?.validate() ?? false)) return;
 
     setState(() {
       _isSubmitting = true;
@@ -90,7 +111,6 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
     final description = _descController.text.trim();
     final radius = int.parse(_radiusController.text.trim());
     final sortOrder = int.tryParse(_orderController.text.trim()) ?? 0;
-    final targetTime = _targetTimeController.text.trim();
 
     try {
       final controller = ref.read(checkpointActionControllerProvider.notifier);
@@ -101,12 +121,11 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
           code: code,
           name: name,
           description: description,
-          latitude: widget.initialLatitude,
-          longitude: widget.initialLongitude,
+          latitude: _latitude,
+          longitude: _longitude,
           radiusMeters: radius,
           sortOrder: sortOrder,
-          targetTimeLocal: targetTime.isEmpty ? null : targetTime,
-          clearTargetTimeLocal: targetTime.isEmpty,
+          clearTargetTimeLocal: true,
         );
       } else {
         saved = await controller.createCheckpoint(
@@ -114,29 +133,19 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
           code: code,
           name: name,
           description: description,
-          latitude: widget.initialLatitude,
-          longitude: widget.initialLongitude,
+          latitude: _latitude,
+          longitude: _longitude,
           radiusMeters: radius,
           sortOrder: sortOrder,
-          targetTimeLocal: targetTime.isEmpty ? null : targetTime,
         );
       }
-
-      if (!mounted) {
-        return;
-      }
-      Navigator.of(context).pop(saved);
+      if (mounted) Navigator.of(context).pop(saved);
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _errorMessage = AppFailure.fromException(error).message;
-      });
-    } finally {
       if (mounted) {
-        setState(() => _isSubmitting = false);
+        setState(() => _errorMessage = AppFailure.fromException(error).message);
       }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -178,26 +187,51 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
                 ],
               ),
               const SizedBox(height: CivicTokens.spaceSm),
-              ForensicStrip(
-                entries: [
-                  ForensicEntry(
-                    label: 'Koordinat Pos',
-                    value: ForensicStrip.formatCoordinates(
-                      widget.initialLatitude,
-                      widget.initialLongitude,
-                    ),
-                    icon: Icons.my_location_outlined,
+              Material(
+                color: tokens.surface,
+                borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+                child: Padding(
+                  padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.my_location_outlined,
+                        size: 18,
+                        color: tokens.inkSecondary,
+                      ),
+                      const SizedBox(width: CivicTokens.spaceSm),
+                      Expanded(
+                        child: Text(
+                          '${_latitude.toStringAsFixed(5)}, ${_longitude.toStringAsFixed(5)}',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: (_isSubmitting || _isFetchingLocation)
+                            ? null
+                            : _useCurrentLocation,
+                        icon: const Icon(Icons.gps_fixed_rounded, size: 16),
+                        label: const Text('Pakai Lokasi Saya'),
+                      ),
+                    ],
                   ),
-                ],
+                ),
+              ),
+              const SizedBox(height: CivicTokens.spaceXs),
+              Text(
+                'Seluruh pos mengikuti jadwal ronde kolektif wilayah (2 jam normal, 1 jam rawan).',
+                style: textTheme.bodySmall?.copyWith(
+                  color: tokens.inkSecondary,
+                ),
               ),
               if (_errorMessage != null) ...[
                 const SizedBox(height: CivicTokens.spaceMd),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tokens.statusEmergencyTint,
-                    borderRadius: BorderRadius.circular(
-                      CivicTokens.radiusControl,
-                    ),
+                Material(
+                  color: tokens.statusEmergencyTint,
+                  borderRadius: BorderRadius.circular(
+                    CivicTokens.radiusControl,
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(CivicTokens.spaceMd),
@@ -223,14 +257,12 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
                         labelText: 'Kode Pos',
                         hintText: 'POS-01',
                       ),
-                      validator: (value) => (value ?? '').trim().isEmpty
-                          ? 'Kode wajib diisi.'
-                          : null,
+                      validator: (v) =>
+                          (v ?? '').trim().isEmpty ? 'Kode wajib diisi.' : null,
                     ),
                   ),
                   const SizedBox(width: CivicTokens.spaceMd),
                   Expanded(
-                    flex: 1,
                     child: TextFormField(
                       controller: _orderController,
                       enabled: !_isSubmitting,
@@ -249,7 +281,7 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
                   labelText: 'Nama Pos Patroli',
                   hintText: 'Contoh: Pos Gerbang Utama',
                 ),
-                validator: (value) => (value ?? '').trim().length < 2
+                validator: (v) => (v ?? '').trim().length < 2
                     ? 'Nama pos minimal 2 karakter.'
                     : null,
               ),
@@ -264,50 +296,21 @@ class _CheckpointEditorSheetState extends ConsumerState<CheckpointEditorSheet> {
                 ),
               ),
               const SizedBox(height: CivicTokens.spaceMd),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _radiusController,
-                      enabled: !_isSubmitting,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Radius (m)',
-                        helperText: '10 sampai 200',
-                      ),
-                      validator: (value) {
-                        final parsed = int.tryParse((value ?? '').trim());
-                        if (parsed == null || parsed < 10 || parsed > 200) {
-                          return '10 sampai 200 m';
-                        }
-                        return null;
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: CivicTokens.spaceMd),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _targetTimeController,
-                      enabled: !_isSubmitting,
-                      decoration: const InputDecoration(
-                        labelText: 'Target Jam',
-                        hintText: '22:30',
-                        helperText: 'Format HH:mm',
-                      ),
-                      validator: (value) {
-                        final text = (value ?? '').trim();
-                        if (text.isEmpty) {
-                          return null;
-                        }
-                        final regex = RegExp(r'^([01][0-9]|2[0-3]):[0-5][0-9]$');
-                        if (!regex.hasMatch(text)) {
-                          return 'Gunakan HH:mm';
-                        }
-                        return null;
-                      },
-                    ),
-                  ),
-                ],
+              TextFormField(
+                controller: _radiusController,
+                enabled: !_isSubmitting,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Radius Jangkauan Pos (m)',
+                  helperText: '10 sampai 200 meter',
+                ),
+                validator: (v) {
+                  final parsed = int.tryParse((v ?? '').trim());
+                  if (parsed == null || parsed < 10 || parsed > 200) {
+                    return '10 sampai 200 m';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: CivicTokens.spaceXl),
               FilledButton(

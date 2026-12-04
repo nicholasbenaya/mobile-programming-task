@@ -6,7 +6,7 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 
-/// Mandatory audit-note dialog/sheet for Admin manual check-in override (min 5 chars).
+/// Mandatory audit-note dialog (`>= 5` chars) for Admin approval or rejection of an inspection.
 class ManualReviewDialog extends ConsumerStatefulWidget {
   const ManualReviewDialog({
     super.key,
@@ -41,9 +41,7 @@ class _ManualReviewDialogState extends ConsumerState<ManualReviewDialog> {
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
-    if (!(_formKey.currentState?.validate() ?? false)) {
-      return;
-    }
+    if (!(_formKey.currentState?.validate() ?? false)) return;
 
     setState(() {
       _isSubmitting = true;
@@ -59,21 +57,13 @@ class _ManualReviewDialogState extends ConsumerState<ManualReviewDialog> {
             decision: widget.decision,
             reviewNote: _noteController.text,
           );
-      if (!mounted) {
-        return;
-      }
-      Navigator.of(context).pop(updated);
+      if (mounted) Navigator.of(context).pop(updated);
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _errorMessage = AppFailure.fromException(error).message;
-      });
-    } finally {
       if (mounted) {
-        setState(() => _isSubmitting = false);
+        setState(() => _errorMessage = AppFailure.fromException(error).message);
       }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -84,7 +74,7 @@ class _ManualReviewDialogState extends ConsumerState<ManualReviewDialog> {
 
     return AlertDialog(
       title: Text(
-        _isApprove ? 'Setujui Manual (Override)' : 'Tolak Manual Check-In',
+        _isApprove ? 'Setujui Pemeriksaan' : 'Tolak Pemeriksaan',
       ),
       content: SingleChildScrollView(
         child: Form(
@@ -105,19 +95,15 @@ class _ManualReviewDialogState extends ConsumerState<ManualReviewDialog> {
               const SizedBox(height: CivicTokens.spaceSm),
               Text(
                 _isApprove
-                    ? 'Keputusan ini akan menyetujui check-in ${widget.checkpointLabel} dan dicatat permanen pada log audit.'
-                    : 'Keputusan ini akan menolak check-in ${widget.checkpointLabel} dan dicatat permanen pada log audit.',
+                    ? 'Keputusan ini menyetujui pemeriksaan ${widget.checkpointLabel} dan dicatat permanen pada riwayat audit.'
+                    : 'Keputusan ini menolak pemeriksaan ${widget.checkpointLabel} dan dicatat permanen pada riwayat audit.',
                 style: textTheme.bodyMedium,
               ),
               if (_errorMessage != null) ...[
                 const SizedBox(height: CivicTokens.spaceMd),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tokens.statusEmergencyTint,
-                    borderRadius: BorderRadius.circular(
-                      CivicTokens.radiusControl,
-                    ),
-                  ),
+                Material(
+                  color: tokens.statusEmergencyTint,
+                  borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
                   child: Padding(
                     padding: const EdgeInsets.all(CivicTokens.spaceSm),
                     child: Text(
@@ -138,7 +124,7 @@ class _ManualReviewDialogState extends ConsumerState<ManualReviewDialog> {
                 decoration: const InputDecoration(
                   labelText: 'Catatan Audit (Wajib)',
                   hintText:
-                      'Contoh: Foto jelas menunjukkan Pos 2, GPS meleset karena hujan deras',
+                      'Contoh: Foto jelas menunjukkan Pos 2, sinyal GPS sempat lemah karena hujan',
                   helperText: 'Minimal 5 karakter',
                 ),
                 validator: (value) {

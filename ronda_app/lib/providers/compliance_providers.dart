@@ -168,6 +168,29 @@ final monthlyComplianceProvider =
           ),
     );
 
+typedef ComplianceRangeQuery = ({String siteId, CompliancePeriodRange period});
+
+final periodComplianceProvider =
+    FutureProvider.family<MonthlyComplianceSummary, ComplianceRangeQuery>((
+      ref,
+      query,
+    ) {
+      final repo = ref.watch(complianceRepositoryProvider);
+      if (query.period.preset == CompliancePeriodPreset.monthly &&
+          query.period.year != null &&
+          query.period.month != null) {
+        return repo.fetchMonthlySummary(
+          siteId: query.siteId,
+          year: query.period.year!,
+          month: query.period.month!,
+        );
+      }
+      return repo.fetchPeriodSummary(
+        siteId: query.siteId,
+        period: query.period,
+      );
+    });
+
 class ComplianceExportController extends Notifier<AsyncValue<void>> {
   @override
   AsyncValue<void> build() => const AsyncData(null);
@@ -197,6 +220,54 @@ class ComplianceExportController extends Notifier<AsyncValue<void>> {
     subject: 'Ringkasan Kepatuhan PDF $siteName ($month/$year)',
     text: 'Laporan kepatuhan patroli bulanan $siteName periode $month/$year.',
   );
+
+  Future<ExportFileResult> exportCsvForPeriod({
+    required String siteId,
+    required String siteName,
+    required CompliancePeriodRange period,
+  }) {
+    if (period.preset == CompliancePeriodPreset.monthly &&
+        period.year != null &&
+        period.month != null) {
+      return exportCsv(
+        siteId: siteId,
+        siteName: siteName,
+        year: period.year!,
+        month: period.month!,
+      );
+    }
+    return _runExport(
+      fetchFile: () => ref
+          .read(complianceRepositoryProvider)
+          .exportCheckinsCsvForPeriod(siteId: siteId, period: period),
+      subject: 'Rekap CSV Check-In $siteName (${period.label})',
+      text: 'Data check-in patroli $siteName periode ${period.label}.',
+    );
+  }
+
+  Future<ExportFileResult> exportPdfForPeriod({
+    required String siteId,
+    required String siteName,
+    required CompliancePeriodRange period,
+  }) {
+    if (period.preset == CompliancePeriodPreset.monthly &&
+        period.year != null &&
+        period.month != null) {
+      return exportPdf(
+        siteId: siteId,
+        siteName: siteName,
+        year: period.year!,
+        month: period.month!,
+      );
+    }
+    return _runExport(
+      fetchFile: () => ref
+          .read(complianceRepositoryProvider)
+          .exportSummaryPdfForPeriod(siteId: siteId, period: period),
+      subject: 'Ringkasan Kepatuhan PDF $siteName (${period.label})',
+      text: 'Laporan kepatuhan patroli $siteName periode ${period.label}.',
+    );
+  }
 
   Future<ExportFileResult> _runExport({
     required Future<ExportFileResult> Function() fetchFile,

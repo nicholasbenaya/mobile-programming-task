@@ -6,10 +6,12 @@ import 'package:ronda_app/domain/models/compliance.dart';
 import 'package:ronda_app/presentation/admin/export_report_sheet.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/presentation/shared/v3_bento_metric_tile.dart';
+import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
 import 'package:ronda_app/providers/compliance_providers.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
 
-/// Admin Compliance Dashboard wired strictly to real persisted [ComplianceRepository] metrics.
+/// Borderless V3 Admin Compliance Dashboard with V3RoundBarChart and Bulanan/On-Demand export.
 class ComplianceDashboardScreen extends ConsumerStatefulWidget {
   const ComplianceDashboardScreen({
     super.key,
@@ -59,6 +61,7 @@ class _ComplianceDashboardScreenState
     final exportedName = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => ExportReportSheet(
         siteId: widget.siteId,
         siteName: widget.siteName,
@@ -83,11 +86,8 @@ class _ComplianceDashboardScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            border: Border(bottom: BorderSide(color: tokens.borderHairline)),
-          ),
+        ColoredBox(
+          color: tokens.surface,
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: CivicTokens.spaceMd,
@@ -139,7 +139,7 @@ class _ComplianceDashboardScreenState
                 return EmptyStateView(
                   title: 'Belum ada aktivitas patroli pada $periodLabel',
                   description:
-                      'Belum ada shift terjadwal, check-in, laporan, atau kejadian SOS yang tercatat pada bulan ini.',
+                      'Belum ada shift terjadwal, pemeriksaan, laporan, atau kejadian SOS yang tercatat pada bulan ini.',
                   icon: Icons.analytics_outlined,
                   actionLabel: 'Muat Ulang',
                   onAction: () =>
@@ -166,6 +166,15 @@ class _ComplianceDashboardScreenState
         : '${(completionRate * 100).round()}%';
     final totalReports =
         summary.openIncidentReports + summary.resolvedIncidentReports;
+    final chartBuckets = summary.roundBuckets
+        .map(
+          (b) => V3RoundBarBucket(
+            label: b.label.split(' ').first,
+            complianceRatio: b.completionRate ?? 0.0,
+            isPeakNight: b.isPeakNight,
+          ),
+        )
+        .toList(growable: false);
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -176,10 +185,11 @@ class _ComplianceDashboardScreenState
         padding: const EdgeInsets.all(CivicTokens.spaceLg),
         children: [
           if (summary.pendingAuditCount > 0) ...[
-            Card(
+            Material(
               color: tokens.statusFlaggedTint,
+              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
               child: Padding(
-                padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                padding: const EdgeInsets.all(CivicTokens.spaceLg),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -217,20 +227,20 @@ class _ComplianceDashboardScreenState
           Row(
             children: [
               Expanded(
-                child: _MetricCard(
-                  label: 'Kepatuhan Shift',
+                child: V3BentoMetricTile(
                   value: completionText,
-                  detail:
+                  label: 'Kepatuhan Shift',
+                  subtitle:
                       '${summary.completedShifts}/${summary.totalScheduledShifts} shift selesai',
                 ),
               ),
               const SizedBox(width: CivicTokens.spaceSm),
               Expanded(
-                child: _MetricCard(
-                  label: 'Check-In Sah',
+                child: V3BentoMetricTile(
                   value: '${summary.verifiedCheckins}',
-                  detail:
-                      'dari ${summary.totalCheckins} check-in (${summary.manualApprovedOverrides} override)',
+                  label: 'Check-In Sah',
+                  subtitle:
+                      'dari ${summary.totalCheckins} (${summary.manualApprovedOverrides} disetujui manual)',
                 ),
               ),
             ],
@@ -239,31 +249,39 @@ class _ComplianceDashboardScreenState
           Row(
             children: [
               Expanded(
-                child: _MetricCard(
-                  label: 'Audit & Tolak',
+                child: V3BentoMetricTile(
                   value: '${summary.flaggedCheckins}',
-                  detail:
+                  label: 'Audit & Tolak',
+                  subtitle:
                       'perlu tinjauan, ${summary.rejectedCheckins} ditolak',
                 ),
               ),
               const SizedBox(width: CivicTokens.spaceSm),
               Expanded(
-                child: _MetricCard(
-                  label: 'Respons SOS',
+                child: V3BentoMetricTile(
                   value: formatSosResponseDuration(
                     summary.medianSosResponseSeconds,
                   ),
-                  detail:
-                      '${summary.totalSosEvents} SOS · ${summary.resolvedIncidentReports}/$totalReports laporan selesai',
+                  label: 'Respons SOS',
+                  subtitle:
+                      '${summary.totalSosEvents} SOS · ${summary.resolvedIncidentReports}/$totalReports laporan',
                 ),
               ),
             ],
           ),
           const SizedBox(height: CivicTokens.spaceLg),
+          V3RoundBarChart(
+            buckets: chartBuckets,
+            title: 'Kepatuhan per Ronde',
+            subtitle: '2j Normal · 1j Rawan',
+          ),
+          const SizedBox(height: CivicTokens.spaceLg),
           Text('Rincian Kinerja Petugas', style: textTheme.titleMedium),
           const SizedBox(height: CivicTokens.spaceSm),
           if (summary.officerStats.isEmpty)
-            Card(
+            Material(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
               child: Padding(
                 padding: const EdgeInsets.all(CivicTokens.spaceMd),
                 child: Text(
@@ -275,9 +293,10 @@ class _ComplianceDashboardScreenState
               ),
             )
           else
-            for (final stat in summary.officerStats)
-              Card(
-                margin: const EdgeInsets.only(bottom: CivicTokens.spaceSm),
+            for (final stat in summary.officerStats) ...[
+              Material(
+                color: tokens.surface,
+                borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
                 child: Padding(
                   padding: const EdgeInsets.all(CivicTokens.spaceMd),
                   child: Column(
@@ -321,51 +340,9 @@ class _ComplianceDashboardScreenState
                   ),
                 ),
               ),
+              const SizedBox(height: CivicTokens.spaceSm),
+            ],
         ],
-      ),
-    );
-  }
-}
-
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.label,
-    required this.value,
-    required this.detail,
-  });
-
-  final String label;
-  final String value;
-  final String detail;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.civicTokens;
-    final textTheme = Theme.of(context).textTheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(CivicTokens.spaceMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: textTheme.labelSmall?.copyWith(color: tokens.inkSecondary),
-            ),
-            const SizedBox(height: CivicTokens.spaceXs),
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              detail,
-              style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
-            ),
-          ],
-        ),
       ),
     );
   }

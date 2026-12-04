@@ -12,6 +12,8 @@ import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/domain/services/patrol_round_engine.dart';
+import 'package:ronda_app/presentation/checkin/forensic_camera_screen.dart';
 import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
 import 'package:ronda_app/presentation/checkin/qr_scan_screen.dart';
 import 'package:ronda_app/presentation/map/checkpoint_detail_sheet.dart';
@@ -25,19 +27,15 @@ import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
-import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
-/// Role-aware interactive patrol map coordinator with Officer check-in launch and offline sync pill.
-class PatrolMapScreen extends ConsumerStatefulWidget {
-  const PatrolMapScreen({
-    super.key,
-    required this.activeMembership,
-    this.onStartOfficerCheckin,
-    this.qrScannerBuilder,
-  });
+const LatLng _kDefaultPublicMapCenter = LatLng(-7.25747, 112.75209);
 
-  final SiteMembershipWithSite activeMembership;
+/// Progressive V3 `Peta` tab supporting Unregistered (<= 1 km), Resident (aggregate), Officer, and Admin Hybrid CRUD.
+class PatrolMapScreen extends ConsumerStatefulWidget {
+  const PatrolMapScreen({super.key, this.activeMembership, this.onStartOfficerCheckin, this.qrScannerBuilder});
+
+  final SiteMembershipWithSite? activeMembership;
   final ValueChanged<Checkpoint>? onStartOfficerCheckin;
   final QrScannerViewBuilder? qrScannerBuilder;
 
@@ -49,106 +47,82 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
   final MapController _mapController = MapController();
   bool _isAdminPlacing = false;
 
-  Site get _site => widget.activeMembership.site;
-  SiteRole get _role => widget.activeMembership.membership.role;
-  LatLng get _siteCenter => LatLng(_site.centerLat, _site.centerLng);
-
   void _showSnack(String message) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
-      );
-    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _recenterMap(LocationReading? reading) {
-    final target = reading != null
-        ? LatLng(reading.latitude, reading.longitude)
-        : _siteCenter;
-    _mapController.move(target, 16.5);
-  }
-
-  Future<void> _openOfflineQueueSheet() => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (_) => OfflineQueueSheet(siteId: _site.id),
+  void _recenterMap(LocationReading? reading, LatLng fallback) => _mapController.move(
+    reading != null ? LatLng(reading.latitude, reading.longitude) : fallback,
+    16.5,
   );
 
-  Future<void> _launchQrCheckin({
-    required List<Checkpoint> checkpoints,
-    Checkpoint? expectedCheckpoint,
-  }) async {
+  AsyncValueLikeLocation _resolveLocationPill(AsyncValue<LocationReading?> locAsync) => locAsync.when(
+    loading: () => const AsyncValueLikeLocation(label: 'Mencari sinyal GPS...', icon: Icons.gps_not_fixed_outlined, tone: StatusTone.offline),
+    error: (_, _) => const AsyncValueLikeLocation(label: 'GPS belum aktif (ketuk ulang)', icon: Icons.gps_off_outlined, tone: StatusTone.flagged),
+    data: (r) => r == null
+        ? const AsyncValueLikeLocation(label: 'GPS tidak tersedia', icon: Icons.gps_off_outlined, tone: StatusTone.offline)
+        : r.isMocked
+        ? const AsyncValueLikeLocation(label: 'Lokasi palsu terdeteksi', icon: Icons.gpp_bad_outlined, tone: StatusTone.rejected)
+        : AsyncValueLikeLocation(
+            label: 'GPS ${r.accuracyMeters.toStringAsFixed(0)} m',
+            icon: Icons.gps_fixed_outlined,
+            tone: r.accuracyMeters <= 35 ? StatusTone.verified : StatusTone.flagged,
+          ),
+  );
+
+  Future<void> _launchQrCheckin({required Site site, required List<Checkpoint> checkpoints, Checkpoint? expected}) async {
     final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
       MaterialPageRoute<CheckinSubmitOutcome>(
-        builder: (_) => QrScanScreen(
-          site: _site,
-          checkpoints: checkpoints,
-          expectedCheckpoint: expectedCheckpoint,
-          scannerBuilder: widget.qrScannerBuilder,
-        ),
+        builder: (_) => QrScanScreen(site: site, checkpoints: checkpoints, expectedCheckpoint: expected, scannerBuilder: widget.qrScannerBuilder),
       ),
     );
     if (!mounted || outcome == null) return;
     _showSnack(
       outcome.isQueuedOffline
-          ? 'Check-in tersimpan di antrean offline. Akan disinkronkan otomatis saat online.'
-          : 'Check-in berhasil dikirim dan dievaluasi server.',
+          ? 'Pemeriksaan tersimpan di antrean tanpa sinyal. Akan dikirim otomatis saat terhubung.'
+          : 'Pemeriksaan pos berhasil dikirim dan tercatat.',
     );
   }
 
-  Future<void> _openEditorSheet({
-    required LatLng point,
-    required int nextSortOrder,
-    Checkpoint? existing,
-  }) async {
+  Future<void> _launchEmptyHouseCheckin(Site site, EmptyHouseWatch watch) async {
+    final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
+      MaterialPageRoute<CheckinSubmitOutcome>(builder: (_) => ForensicCameraScreen(site: site, emptyHouseWatch: watch)),
+    );
+    if (!mounted || outcome == null) return;
+    _showSnack(
+      outcome.isQueuedOffline
+          ? 'Foto pemeriksaan rumah tersimpan di antrean tanpa sinyal.'
+          : 'Pemeriksaan rumah kosong berhasil tercatat.',
+    );
+  }
+
+  Future<void> _openEditorSheet({required Site site, required LatLng point, required int nextSortOrder, Checkpoint? existing}) async {
     final saved = await showModalBottomSheet<Checkpoint>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => CheckpointEditorSheet(
-        siteId: _site.id,
-        initialLatitude: point.latitude,
-        initialLongitude: point.longitude,
-        defaultRadiusMeters: _site.defaultGeofenceMeters,
-        nextSortOrder: nextSortOrder,
-        existing: existing,
-      ),
+      builder: (_) => CheckpointEditorSheet(siteId: site.id, initialLatitude: point.latitude, initialLongitude: point.longitude, defaultRadiusMeters: site.defaultGeofenceMeters, nextSortOrder: nextSortOrder, existing: existing),
     );
     if (!mounted || saved == null) return;
     setState(() => _isAdminPlacing = false);
-    _showSnack(
-      existing != null
-          ? 'Pos ${saved.code} diperbarui.'
-          : 'Pos ${saved.code} berhasil ditambahkan.',
-    );
+    _showSnack(existing != null ? 'Pos ${saved.code} diperbarui.' : 'Pos ${saved.code} berhasil ditambahkan.');
   }
 
   Future<void> _confirmDeactivate(Checkpoint checkpoint) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (ctx) => AlertDialog(
         title: Text('Nonaktifkan ${checkpoint.code}?'),
-        content: Text(
-          'Pos ${checkpoint.name} tidak lagi tampil pada rute patroli aktif petugas.',
-        ),
+        content: Text('Pos ${checkpoint.name} tidak lagi tampil pada rute patroli aktif petugas.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Nonaktifkan'),
-          ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Nonaktifkan')),
         ],
       ),
     );
     if (confirmed != true) return;
     try {
-      await ref
-          .read(checkpointActionControllerProvider.notifier)
-          .deactivateCheckpoint(checkpoint.id);
+      await ref.read(checkpointActionControllerProvider.notifier).deactivateCheckpoint(checkpoint.id);
       _showSnack('Pos ${checkpoint.code} dinonaktifkan.');
     } catch (error) {
       _showSnack(AppFailure.fromException(error).message);
@@ -156,221 +130,182 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
   }
 
   Future<void> _openCheckpointDetail({
+    required Site site,
+    required SiteRole role,
     required Checkpoint checkpoint,
     required List<Checkpoint> allCheckpoints,
     required CheckpointPatrolSummary? summary,
+    required bool verifiedInRound,
     required LocationReading? userLocation,
   }) async {
-    final status = resolveCheckpointVisualStatus(
-      checkpoint: checkpoint,
-      summary: summary,
-    );
-
+    final status = resolveCheckpointVisualStatus(checkpoint: checkpoint, summary: summary, isVerifiedInCurrentRound: verifiedInRound);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (sheetContext) => CheckpointDetailSheet(
+      builder: (sheetCtx) => CheckpointDetailSheet(
         checkpoint: checkpoint,
-        role: _role,
+        role: role,
         visualStatus: status,
         summary: summary,
         userLocation: userLocation,
+        verifiedInCurrentRound: verifiedInRound,
         onFocusMap: () {
-          Navigator.of(sheetContext).pop();
-          _mapController.move(
-            LatLng(checkpoint.latitude, checkpoint.longitude),
-            17,
-          );
+          Navigator.of(sheetCtx).pop();
+          _mapController.move(LatLng(checkpoint.latitude, checkpoint.longitude), 17);
         },
         onStartCheckin: () {
-          Navigator.of(sheetContext).pop();
+          Navigator.of(sheetCtx).pop();
           final handler = widget.onStartOfficerCheckin;
           if (handler != null) {
             handler(checkpoint);
           } else {
-            _launchQrCheckin(
-              checkpoints: allCheckpoints,
-              expectedCheckpoint: checkpoint,
-            );
+            _launchQrCheckin(site: site, checkpoints: allCheckpoints, expected: checkpoint);
           }
         },
         onOpenQrPoster: () {
-          Navigator.of(sheetContext).pop();
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) =>
-                  QrPosterScreen(site: _site, checkpoint: checkpoint),
-            ),
-          );
+          Navigator.of(sheetCtx).pop();
+          Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => QrPosterScreen(site: site, checkpoint: checkpoint)));
         },
         onEditCheckpoint: () {
-          Navigator.of(sheetContext).pop();
-          _openEditorSheet(
-            point: LatLng(checkpoint.latitude, checkpoint.longitude),
-            nextSortOrder: allCheckpoints.length,
-            existing: checkpoint,
-          );
+          Navigator.of(sheetCtx).pop();
+          _openEditorSheet(site: site, point: LatLng(checkpoint.latitude, checkpoint.longitude), nextSortOrder: allCheckpoints.length, existing: checkpoint);
         },
         onDeactivateCheckpoint: () {
-          Navigator.of(sheetContext).pop();
+          Navigator.of(sheetCtx).pop();
           _confirmDeactivate(checkpoint);
         },
       ),
     );
   }
 
-  AsyncValueLikeLocation _resolveLocationPill(
-    AsyncValue<LocationReading?> locationAsync,
-  ) {
-    return locationAsync.when(
-      loading: () => const AsyncValueLikeLocation(
-        label: 'Mencari sinyal GPS...',
-        icon: Icons.gps_not_fixed_outlined,
-        tone: StatusTone.offline,
+  void _showEmptyHouseSheet(Site site, SiteRole role, EmptyHouseWatch watch) {
+    if (!role.isStaff) return;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => EmptyHousePrioritySheet(
+        watch: watch,
+        role: role,
+        onStartPhotoCheckin: role == SiteRole.officer
+            ? () {
+                Navigator.of(sheetCtx).pop();
+                _launchEmptyHouseCheckin(site, watch);
+              }
+            : null,
       ),
-      error: (_, _) => const AsyncValueLikeLocation(
-        label: 'GPS belum aktif (ketuk ulang)',
-        icon: Icons.gps_off_outlined,
-        tone: StatusTone.flagged,
-      ),
-      data: (reading) {
-        if (reading == null) {
-          return const AsyncValueLikeLocation(
-            label: 'GPS tidak tersedia',
-            icon: Icons.gps_off_outlined,
-            tone: StatusTone.offline,
-          );
-        }
-        if (reading.isMocked) {
-          return const AsyncValueLikeLocation(
-            label: 'Fake GPS terdeteksi',
-            icon: Icons.gpp_bad_outlined,
-            tone: StatusTone.rejected,
-          );
-        }
-        return AsyncValueLikeLocation(
-          label: 'GPS ${reading.accuracyMeters.toStringAsFixed(0)} m',
-          icon: Icons.gps_fixed_outlined,
-          tone: reading.accuracyMeters <= 35
-              ? StatusTone.verified
-              : StatusTone.flagged,
-        );
-      },
+    );
+  }
+
+  Widget _buildUnregisteredMap(bool enableTiles, AsyncValue<LocationReading?> locAsync, LocationReading? userLocation) {
+    final center = userLocation != null ? LatLng(userLocation.latitude, userLocation.longitude) : _kDefaultPublicMapCenter;
+    final nearbySites = ref
+        .watch(nearbyActiveSitesProvider((latitude: center.latitude, longitude: center.longitude, radiusMeters: 1000)))
+        .asData?.value ?? const <NearbySiteSummary>[];
+    return Column(
+      children: [
+        MapTopStatusBar(
+          activeCount: nearbySites.length,
+          verifiedCount: nearbySites.length,
+          summaryLabelOverride: '${nearbySites.length} Wilayah Aktif (<= 1 km)',
+          locationAsync: _resolveLocationPill(locAsync),
+          onRetryLocation: () => ref.invalidate(liveLocationProvider),
+        ),
+        Expanded(
+          child: PatrolMapCanvas(siteId: 'public', role: SiteRole.resident, mapController: _mapController, initialCenter: center, enableTiles: enableTiles, checkpoints: const <Checkpoint>[], summaryById: const <String, CheckpointPatrolSummary>{}, isAdminPlacing: false, userLocation: userLocation, publicNearbySites: nearbySites, onTapMap: (_) {}, onTapCheckpoint: (_) {}, onRecenter: () => _recenterMap(userLocation, center), onAdminAddAction: () {}),
+        ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.civicTokens;
+    final active = widget.activeMembership;
     final enableTiles = ref.watch(mapNetworkTilesEnabledProvider);
-    final query = (siteId: _site.id, activeOnly: _role != SiteRole.admin);
-    final checkpointsAsync = ref.watch(siteCheckpointsProvider(query));
-    final summaryById =
-        ref.watch(sitePatrolSummaryProvider(_site.id)).asData?.value ??
-        const <String, CheckpointPatrolSummary>{};
     final locationAsync = ref.watch(liveLocationProvider);
     final userLocation = locationAsync.asData?.value;
-    final pendingOfflineCount =
-        ref.watch(pendingOfflineCountProvider(_site.id)).asData?.value ?? 0;
-    final activeSosEvents =
-        ref.watch(activeSosEventsProvider(_site.id)).asData?.value ?? const [];
-    final activeEmptyHouses = _role.isStaff
-        ? (ref
-                  .watch(emptyHouseWatchesProvider(_site.id))
-                  .asData
-                  ?.value
-                  .where((w) => w.status == EmptyHouseStatus.active)
-                  .toList(growable: false) ??
-              const <EmptyHouseWatch>[])
-        : const <EmptyHouseWatch>[];
+    if (active == null) return _buildUnregisteredMap(enableTiles, locationAsync, userLocation);
+
+    final site = active.site;
+    final role = active.membership.role;
+    final siteCenter = LatLng(site.centerLat, site.centerLng);
+    final query = (siteId: site.id, activeOnly: role != SiteRole.admin);
+    final checkpointsAsync = ref.watch(siteCheckpointsProvider(query));
+    final summaryById = ref.watch(sitePatrolSummaryProvider(site.id)).asData?.value ?? const <String, CheckpointPatrolSummary>{};
+    final pendingOfflineCount = ref.watch(pendingOfflineCountProvider(site.id)).asData?.value ?? 0;
+    final activeSosEvents = ref.watch(activeSosEventsProvider(site.id)).asData?.value ?? const [];
+    final allWatches = ref.watch(emptyHouseWatchesProvider(site.id)).asData?.value ?? const <EmptyHouseWatch>[];
+    final activeEmptyHouses = role.isStaff ? allWatches.where((w) => w.status == EmptyHouseStatus.active).toList(growable: false) : const <EmptyHouseWatch>[];
+    final ownEmptyHouse = role == SiteRole.resident
+        ? allWatches.cast<EmptyHouseWatch?>().firstWhere((w) => w != null && w.residentId == active.membership.userId && w.status == EmptyHouseStatus.active, orElse: () => null)
+        : null;
+    final shiftCheckins = role.isStaff ? (ref.watch(mapShiftCheckinsProvider(site.id)).asData?.value ?? const <PatrolCheckin>[]) : const <PatrolCheckin>[];
 
     return checkpointsAsync.when(
-      loading: () => const LoadingStateView(
-        message: 'Memuat peta dan pos patroli wilayah...',
-      ),
-      error: (error, _) => ErrorStateView.fromFailure(
-        AppFailure.fromException(error),
-        title: 'Gagal memuat pos patroli',
-        onRetry: () => ref.invalidate(siteCheckpointsProvider(query)),
-      ),
+      loading: () => const LoadingStateView(message: 'Memuat peta dan pos patroli wilayah...'),
+      error: (error, _) => ErrorStateView.fromFailure(AppFailure.fromException(error), title: 'Gagal memuat pos patroli', onRetry: () => ref.invalidate(siteCheckpointsProvider(query))),
       data: (checkpoints) {
-        final activeCheckpoints =
-            checkpoints.where((cp) => cp.isActive).toList(growable: false);
-        final verifiedCount = activeCheckpoints
-            .where((cp) => (summaryById[cp.id]?.verifiedCount ?? 0) > 0)
-            .length;
+        final activeCheckpoints = checkpoints.where((cp) => cp.isActive).toList(growable: false);
+        final nowUtc = DateTime.now().toUtc();
+        final currentWindow = PatrolRoundEngine.resolveWindowForTimestamp(timestamp: nowUtc, config: PatrolRoundConfig.fromSite(site));
+        final currentRound = PatrolRoundEngine.evaluateWindow(window: currentWindow, checkpoints: activeCheckpoints, emptyHouseWatches: activeEmptyHouses, checkins: shiftCheckins, nowUtc: nowUtc);
+        final verifiedCount = activeCheckpoints.where((cp) => currentRound.verifiedCheckpointIds.contains(cp.id) || (summaryById[cp.id]?.verifiedCount ?? 0) > 0).length;
+        final visibleCheckpoints = role == SiteRole.resident ? const <Checkpoint>[] : checkpoints;
 
         final mapCanvas = Stack(
           children: [
             PatrolMapCanvas(
-              siteId: _site.id,
-              role: _role,
+              siteId: site.id,
+              role: role,
               mapController: _mapController,
-              initialCenter: _siteCenter,
+              initialCenter: siteCenter,
               enableTiles: enableTiles,
-              checkpoints: checkpoints,
+              checkpoints: visibleCheckpoints,
               summaryById: summaryById,
+              roundVerifiedCheckpointIds: currentRound.verifiedCheckpointIds,
               isAdminPlacing: _isAdminPlacing,
               userLocation: userLocation,
               activeSosEvents: activeSosEvents,
               onTapSos: (sos) => context.go(AppRoutes.sosDetail(sos.id)),
               activeEmptyHouses: activeEmptyHouses,
-              onTapEmptyHouse: (watch) => _showEmptyHouseSheet(watch),
-              onTapMap: (point) {
-                if (_role == SiteRole.admin && _isAdminPlacing) {
-                  _openEditorSheet(
-                    point: point,
-                    nextSortOrder: checkpoints.length,
-                  );
+              onTapEmptyHouse: (watch) => _showEmptyHouseSheet(site, role, watch),
+              ownEmptyHouse: ownEmptyHouse,
+              onTapMap: (pt) {
+                if (role == SiteRole.admin && _isAdminPlacing) {
+                  _openEditorSheet(site: site, point: pt, nextSortOrder: checkpoints.length);
                 }
               },
-              onTapCheckpoint: (cp) => _openCheckpointDetail(
-                checkpoint: cp,
-                allCheckpoints: checkpoints,
-                summary: summaryById[cp.id],
-                userLocation: userLocation,
-              ),
-              onRecenter: () => _recenterMap(userLocation),
+              onTapCheckpoint: (cp) => _openCheckpointDetail(site: site, role: role, checkpoint: cp, allCheckpoints: checkpoints, summary: summaryById[cp.id], verifiedInRound: currentRound.verifiedCheckpointIds.contains(cp.id), userLocation: userLocation),
+              onRecenter: () => _recenterMap(userLocation, siteCenter),
               onAdminAddAction: () => _isAdminPlacing
-                  ? _openEditorSheet(
-                      point: _siteCenter,
-                      nextSortOrder: checkpoints.length,
-                    )
+                  ? _openEditorSheet(site: site, point: userLocation != null ? LatLng(userLocation.latitude, userLocation.longitude) : siteCenter, nextSortOrder: checkpoints.length)
                   : setState(() => _isAdminPlacing = true),
             ),
-            if (_role == SiteRole.officer && activeCheckpoints.isNotEmpty)
+            if (role == SiteRole.officer && activeCheckpoints.isNotEmpty)
               Positioned(
                 left: CivicTokens.spaceLg,
                 bottom: CivicTokens.spaceLg,
                 child: FilledButton.icon(
-                  onPressed: () =>
-                      _launchQrCheckin(checkpoints: activeCheckpoints),
+                  onPressed: () => _launchQrCheckin(site: site, checkpoints: activeCheckpoints),
                   icon: const Icon(Icons.qr_code_scanner_rounded),
-                  label: const Text('Scan Pos Patroli'),
+                  label: const Text('Pindai QR & Ambil Foto'),
                 ),
               ),
           ],
         );
 
-        final listPanel = CheckpointListPanel(
-          checkpoints: checkpoints,
-          summaryById: summaryById,
-          role: _role,
-          userLocation: userLocation,
-          onSelectCheckpoint: (cp) => _openCheckpointDetail(
-            checkpoint: cp,
-            allCheckpoints: checkpoints,
-            summary: summaryById[cp.id],
-            userLocation: userLocation,
-          ),
-          onAddCheckpoint: _role == SiteRole.admin
-              ? () => _openEditorSheet(
-                  point: _siteCenter,
-                  nextSortOrder: checkpoints.length,
-                )
-              : null,
-        );
+        final bottomPanel = role == SiteRole.resident
+            ? ResidentRoundSummaryCard(roundLabel: currentWindow.displayRangeLabel, verifiedCount: verifiedCount, totalActiveCount: activeCheckpoints.length, ownEmptyHouse: ownEmptyHouse)
+            : CheckpointListPanel(
+                checkpoints: checkpoints,
+                summaryById: summaryById,
+                role: role,
+                userLocation: userLocation,
+                roundVerifiedCheckpointIds: currentRound.verifiedCheckpointIds,
+                activeEmptyHouses: activeEmptyHouses,
+                onSelectEmptyHouse: (w) => _showEmptyHouseSheet(site, role, w),
+                onSelectCheckpoint: (cp) => _openCheckpointDetail(site: site, role: role, checkpoint: cp, allCheckpoints: checkpoints, summary: summaryById[cp.id], verifiedInRound: currentRound.verifiedCheckpointIds.contains(cp.id), userLocation: userLocation),
+                onAddCheckpoint: role == SiteRole.admin ? () => _openEditorSheet(site: site, point: siteCenter, nextSortOrder: checkpoints.length) : null,
+              );
 
         return Column(
           children: [
@@ -380,85 +315,29 @@ class _PatrolMapScreenState extends ConsumerState<PatrolMapScreen> {
               locationAsync: _resolveLocationPill(locationAsync),
               onRetryLocation: () => ref.invalidate(liveLocationProvider),
               isAdminPlacing: _isAdminPlacing,
-              onCancelAdminPlacing: () =>
-                  setState(() => _isAdminPlacing = false),
+              onCancelAdminPlacing: () => setState(() => _isAdminPlacing = false),
+              onUseMyLocation: _isAdminPlacing
+                  ? () => _openEditorSheet(site: site, point: userLocation != null ? LatLng(userLocation.latitude, userLocation.longitude) : siteCenter, nextSortOrder: checkpoints.length)
+                  : null,
             ),
-            if (_role == SiteRole.officer && pendingOfflineCount > 0)
+            if (role == SiteRole.officer && pendingOfflineCount > 0)
               OfficerPendingSyncBar(
                 pendingCount: pendingOfflineCount,
-                onTap: _openOfflineQueueSheet,
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  builder: (_) => OfflineQueueSheet(siteId: site.id),
+                ),
               ),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) => constraints.maxWidth >= 840
-                    ? Row(
-                        children: [
-                          Expanded(flex: 3, child: mapCanvas),
-                          VerticalDivider(
-                            width: 1,
-                            thickness: 1,
-                            color: tokens.borderHairline,
-                          ),
-                          Expanded(flex: 2, child: listPanel),
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          Expanded(flex: 3, child: mapCanvas),
-                          Divider(
-                            height: 1,
-                            thickness: 1,
-                            color: tokens.borderHairline,
-                          ),
-                          Expanded(flex: 2, child: listPanel),
-                        ],
-                      ),
+                    ? Row(children: [Expanded(flex: 3, child: mapCanvas), Expanded(flex: 2, child: bottomPanel)])
+                    : Column(children: [Expanded(flex: 3, child: mapCanvas), if (role == SiteRole.resident) bottomPanel else Expanded(flex: 2, child: bottomPanel)]),
               ),
             ),
           ],
-        );
-      },
-    );
-  }
-
-  void _showEmptyHouseSheet(EmptyHouseWatch watch) {
-    if (!_role.isStaff) return;
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        final textTheme = Theme.of(sheetContext).textTheme;
-        return Padding(
-          padding: const EdgeInsets.all(CivicTokens.spaceLg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Pantauan Rumah Kosong', style: textTheme.titleLarge),
-              const SizedBox(height: CivicTokens.spaceXs),
-              Text(watch.houseLabel, style: textTheme.titleMedium),
-              const SizedBox(height: CivicTokens.spaceSm),
-              Text(
-                'Periode: ${formatIndonesianDate(watch.startDate)} - ${formatIndonesianDate(watch.endDate)}',
-                style: textTheme.bodyMedium,
-              ),
-              Text(
-                'Kontak Darurat: ${watch.emergencyContact}',
-                style: textTheme.bodyMedium,
-              ),
-              if (watch.notes.trim().isNotEmpty) ...[
-                const SizedBox(height: CivicTokens.spaceXs),
-                Text('Catatan: ${watch.notes}', style: textTheme.bodyMedium),
-              ],
-              const SizedBox(height: CivicTokens.spaceLg),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                  child: const Text('Tutup'),
-                ),
-              ),
-            ],
-          ),
         );
       },
     );

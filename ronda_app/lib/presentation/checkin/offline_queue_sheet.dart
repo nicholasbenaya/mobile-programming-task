@@ -4,12 +4,11 @@ import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
-import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 
-/// Officer sheet showing locally queued offline check-ins and manual retry sync control.
+/// Borderless V3 Officer sheet for queued check-ins captured without network signal.
 class OfflineQueueSheet extends ConsumerStatefulWidget {
   const OfflineQueueSheet({super.key, required this.siteId});
 
@@ -35,26 +34,20 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
       final summary = await ref
           .read(checkinActionControllerProvider.notifier)
           .syncNow(widget.siteId);
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
       setState(() {
         _syncFeedback =
-            'Sinkronisasi selesai: ${summary.syncedCount} berhasil, ${summary.remainingCount} tersisa.';
+            'Sinkronisasi selesai: ${summary.syncedCount} berhasil dikirim, ${summary.remainingCount} tersisa.';
         _isFeedbackError = summary.failedCount > 0;
       });
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
       setState(() {
         _syncFeedback = AppFailure.fromException(error).message;
         _isFeedbackError = true;
       });
     } finally {
-      if (mounted) {
-        setState(() => _isSyncing = false);
-      }
+      if (mounted) setState(() => _isSyncing = false);
     }
   }
 
@@ -81,6 +74,7 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
       ),
       OfflineSyncState.pending => const StatusBadge(
         status: OperationalStatus.offlinePending,
+        labelOverride: 'Menunggu Jaringan',
         compact: true,
       ),
     };
@@ -110,13 +104,10 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    'Antrean Sinkronisasi Offline',
-                    style: textTheme.titleLarge,
-                  ),
+                  child: Text('Antrean Tanpa Sinyal', style: textTheme.titleLarge),
                 ),
                 IconButton(
-                  tooltip: 'Tutup antrean offline',
+                  tooltip: 'Tutup antrean tanpa sinyal',
                   onPressed: _isSyncing
                       ? null
                       : () => Navigator.of(context).pop(),
@@ -126,20 +117,16 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
             ),
             const SizedBox(height: CivicTokens.spaceXs),
             Text(
-              'Check-in yang diambil saat jaringan tidak tersedia tersimpan aman di perangkat dan akan diunggah otomatis saat kembali online.',
-              style: textTheme.bodyMedium,
+              'Bukti foto yang diambil tanpa sinyal tersimpan aman dan akan dikirim otomatis saat sinyal kembali. Jam foto asli tetap dipertahankan (contoh: tersinkron otomatis pukul 02:01 WIB, masuk Ronde 01:00).',
+              style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
             ),
             if (_syncFeedback != null) ...[
               const SizedBox(height: CivicTokens.spaceMd),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: _isFeedbackError
-                      ? tokens.statusEmergencyTint
-                      : tokens.statusVerifiedTint,
-                  borderRadius: BorderRadius.circular(
-                    CivicTokens.radiusControl,
-                  ),
-                ),
+              Material(
+                color: _isFeedbackError
+                    ? tokens.statusEmergencyTint
+                    : tokens.statusVerifiedTint,
+                borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
                 child: Padding(
                   padding: const EdgeInsets.all(CivicTokens.spaceMd),
                   child: Text(
@@ -157,7 +144,7 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
             Flexible(
               child: itemsAsync.when(
                 loading: () => const LoadingStateView(
-                  message: 'Memuat antrean sinkronisasi lokal...',
+                  message: 'Memuat daftar antrean tanpa sinyal...',
                 ),
                 error: (error, _) => ErrorStateView.fromFailure(
                   AppFailure.fromException(error),
@@ -168,9 +155,9 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
                 data: (items) {
                   if (items.isEmpty) {
                     return const EmptyStateView(
-                      title: 'Semua check-in tersinkronisasi',
+                      title: 'Semua pemeriksaan sudah terkirim',
                       description:
-                          'Tidak ada bukti patroli yang menunggu unggahan di perangkat ini.',
+                          'Tidak ada bukti patroli yang menunggu jaringan di perangkat ini.',
                       icon: Icons.cloud_done_outlined,
                     );
                   }
@@ -181,9 +168,13 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
                         const SizedBox(height: CivicTokens.spaceSm),
                     itemBuilder: (context, index) {
                       final item = items[index];
-                      return Card(
+                      return Material(
+                        color: tokens.surface,
+                        borderRadius: BorderRadius.circular(
+                          CivicTokens.radiusCard,
+                        ),
                         child: Padding(
-                          padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                          padding: const EdgeInsets.all(CivicTokens.spaceLg),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -199,33 +190,36 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
                                   _badgeForItem(item),
                                 ],
                               ),
-                              const SizedBox(height: CivicTokens.spaceSm),
-                              ForensicStrip(
-                                entries: [
-                                  ForensicEntry(
-                                    label: 'Waktu Foto',
-                                    value: formatForensicWibTime(
-                                      item.capturedAtClient,
-                                    ),
-                                    icon: Icons.schedule_outlined,
-                                  ),
-                                  ForensicEntry(
-                                    label: 'SHA-256',
-                                    value: ForensicStrip.formatHashPreview(
-                                      item.photoSha256,
-                                    ),
-                                    icon: Icons.fingerprint_outlined,
-                                  ),
-                                  ForensicEntry(
-                                    label: 'Percobaan',
-                                    value: '${item.retryCount}x',
-                                    icon: Icons.refresh_rounded,
-                                  ),
-                                ],
+                              const SizedBox(height: CivicTokens.spaceXs),
+                              Text(
+                                formatOfflineRoundAssignment(
+                                  item.capturedAtClient,
+                                ),
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: tokens.inkSecondary,
+                                ),
                               ),
+                              const SizedBox(height: CivicTokens.spaceXs),
+                              Text(
+                                item.retryCount == 0
+                                    ? 'Siap dikirim otomatis begitu terhubung ke internet.'
+                                    : 'Percobaan kirim ke-${item.retryCount}, mencoba ulang secara berkala.',
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                              if (item.isQrDamagedBypass) ...[
+                                const SizedBox(height: CivicTokens.spaceXs),
+                                const StatusBadge.custom(
+                                  label: 'Stiker QR Rusak',
+                                  icon: Icons.warning_amber_rounded,
+                                  tone: StatusTone.flagged,
+                                  compact: true,
+                                ),
+                              ],
                               if (item.lastError != null &&
                                   item.lastError!.trim().isNotEmpty) ...[
-                                const SizedBox(height: CivicTokens.spaceSm),
+                                const SizedBox(height: CivicTokens.spaceXs),
                                 Text(
                                   item.lastError!,
                                   style: textTheme.bodySmall?.copyWith(
@@ -256,7 +250,7 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
                     )
                   : const Icon(Icons.sync_rounded),
               label: Text(
-                _isSyncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang',
+                _isSyncing ? 'Menyinkronkan...' : 'Sinkronkan Semua Sekarang',
               ),
             ),
           ],
@@ -266,7 +260,7 @@ class _OfflineQueueSheetState extends ConsumerState<OfflineQueueSheet> {
   }
 }
 
-/// Persistent Officer header pill showing queued offline check-ins and opening [OfflineQueueSheet].
+/// Borderless V3 Officer header pill showing queued check-ins and opening [OfflineQueueSheet].
 class OfficerPendingSyncBar extends StatelessWidget {
   const OfficerPendingSyncBar({
     super.key,
@@ -284,14 +278,7 @@ class OfficerPendingSyncBar extends StatelessWidget {
       color: tokens.statusFlaggedTint,
       child: InkWell(
         onTap: onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: tokens.statusFlagged.withValues(alpha: 0.4),
-              ),
-            ),
-          ),
+        child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: CivicTokens.spaceLg,
             vertical: CivicTokens.spaceSm,
@@ -301,7 +288,7 @@ class OfficerPendingSyncBar extends StatelessWidget {
               Expanded(
                 child: StatusBadge(
                   status: OperationalStatus.offlinePending,
-                  labelOverride: '$pendingCount Menunggu Sinkronisasi',
+                  labelOverride: '$pendingCount Tersimpan Tanpa Sinyal',
                   compact: true,
                 ),
               ),

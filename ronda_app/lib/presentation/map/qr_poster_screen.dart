@@ -9,11 +9,10 @@ import 'package:ronda_app/core/theme/app_colors.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/site.dart';
-import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
-/// Admin screen displaying a printable QR checkpoint poster with PDF/PNG export and token revocation.
+/// Admin static QR poster screen with reprint/export (`PDF`/`PNG`) and emergency-only revoke.
 class QrPosterScreen extends ConsumerStatefulWidget {
   const QrPosterScreen({
     super.key,
@@ -46,26 +45,22 @@ class _QrPosterScreenState extends ConsumerState<QrPosterScreen> {
           .read(checkpointActionControllerProvider.notifier)
           .getAdminQrPayload(widget.checkpoint.id),
     );
-    if (!mounted) {
-      return;
-    }
-    setState(() => _payloadState = next);
+    if (mounted) setState(() => _payloadState = next);
   }
 
   void _showSnack(String message) {
-    if (!mounted) {
-      return;
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     }
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _confirmRegenerateToken() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Buat Ulang Token QR?'),
+        title: const Text('Buat Ulang Kode QR Baru?'),
         content: Text(
-          'Stiker QR lama untuk ${widget.checkpoint.code} akan langsung dicabut dan ditolak sistem. Anda perlu mencetak dan menempelkan poster QR baru.',
+          'Hanya gunakan opsi darurat ini jika stiker ${widget.checkpoint.code} disalahgunakan. Stiker cetak lama akan langsung tidak berlaku dan Anda perlu menempelkan poster baru.',
         ),
         actions: [
           TextButton(
@@ -79,57 +74,46 @@ class _QrPosterScreenState extends ConsumerState<QrPosterScreen> {
         ],
       ),
     );
-    if (confirmed != true) {
-      return;
-    }
+    if (confirmed != true) return;
 
     setState(() => _isBusy = true);
     try {
       final regenerated = await ref
           .read(checkpointActionControllerProvider.notifier)
           .regenerateQrToken(widget.checkpoint.id);
-      if (!mounted) {
-        return;
-      }
+      if (!mounted) return;
       setState(() => _payloadState = AsyncData(regenerated));
       _showSnack(
-        'Token QR baru (v${regenerated.qrTokenVersion}) aktif. Stiker lama dicabut.',
+        'Kode QR baru (v${regenerated.qrTokenVersion}) aktif. Stiker lama dicabut.',
       );
     } catch (error) {
       _showSnack(AppFailure.fromException(error).message);
     } finally {
-      if (mounted) {
-        setState(() => _isBusy = false);
-      }
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
   Future<void> _exportPdf(CheckpointQrPayload payload) async {
     setState(() => _isBusy = true);
     try {
-      await ref
-          .read(qrPosterExporterProvider)
-          .sharePdfPoster(
-            site: widget.site,
-            checkpoint: widget.checkpoint,
-            payload: payload,
-          );
-      _showSnack('Poster PDF siap dibagikan atau dicetak.');
+      await ref.read(qrPosterExporterProvider).sharePdfPoster(
+        site: widget.site,
+        checkpoint: widget.checkpoint,
+        payload: payload,
+      );
+      _showSnack('Poster PDF siap dibagikan atau dicetak ulang.');
     } catch (error) {
       _showSnack(AppFailure.fromException(error).message);
     } finally {
-      if (mounted) {
-        setState(() => _isBusy = false);
-      }
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
   Future<void> _exportPng() async {
     setState(() => _isBusy = true);
     try {
-      final boundary =
-          _posterBoundaryKey.currentContext?.findRenderObject()
-              as RenderRepaintBoundary?;
+      final boundary = _posterBoundaryKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
       if (boundary == null) {
         throw const UnexpectedFailure(
           message: 'Poster QR belum siap dirender menjadi gambar PNG.',
@@ -142,20 +126,16 @@ class _QrPosterScreenState extends ConsumerState<QrPosterScreen> {
           message: 'Gagal mengonversi poster QR ke format PNG.',
         );
       }
-      await ref
-          .read(qrPosterExporterProvider)
-          .sharePngPoster(
-            site: widget.site,
-            checkpoint: widget.checkpoint,
-            pngBytes: byteData.buffer.asUint8List(),
-          );
+      await ref.read(qrPosterExporterProvider).sharePngPoster(
+        site: widget.site,
+        checkpoint: widget.checkpoint,
+        pngBytes: byteData.buffer.asUint8List(),
+      );
       _showSnack('Poster PNG siap dibagikan atau disimpan.');
     } catch (error) {
       _showSnack(AppFailure.fromException(error).message);
     } finally {
-      if (mounted) {
-        setState(() => _isBusy = false);
-      }
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
@@ -169,179 +149,139 @@ class _QrPosterScreenState extends ConsumerState<QrPosterScreen> {
       body: SafeArea(
         child: _payloadState.when(
           loading: () => const LoadingStateView(
-            message: 'Menyiapkan kode QR bertanda tangan...',
-            detail: 'Mengambil token aktif pos patroli dari server.',
+            message: 'Menyiapkan poster kode QR statis...',
           ),
           error: (error, _) => ErrorStateView.fromFailure(
             AppFailure.fromException(error),
             title: 'Gagal memuat kode QR pos',
             onRetry: _loadPayload,
           ),
-          data: (payload) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(CivicTokens.spaceLg),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      RepaintBoundary(
-                        key: _posterBoundaryKey,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: AppColors.lightSurface,
-                            borderRadius: BorderRadius.circular(
-                              CivicTokens.radiusCard,
-                            ),
-                            border: Border.all(
-                              color: AppColors.lightBrandPrimary,
-                              width: 2,
-                            ),
+          data: (payload) => SingleChildScrollView(
+            padding: const EdgeInsets.all(CivicTokens.spaceLg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    RepaintBoundary(
+                      key: _posterBoundaryKey,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(
+                            CivicTokens.radiusCard,
                           ),
-                          padding: const EdgeInsets.all(CivicTokens.spaceXl),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: CivicTokens.spaceMd,
-                                  vertical: CivicTokens.spaceSm,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.lightBrandPrimary,
-                                  borderRadius: BorderRadius.circular(
-                                    CivicTokens.radiusChip,
-                                  ),
-                                ),
-                                child: Text(
-                                  'RONDADIGITAL · TITIK PATROLI RESMI',
-                                  textAlign: TextAlign.center,
-                                  style: textTheme.labelSmall?.copyWith(
-                                    color: AppColors.lightOnBrandPrimary,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                          border: Border.all(
+                            color: AppColors.lightBrandPrimary,
+                            width: 2,
+                          ),
+                        ),
+                        padding: const EdgeInsets.all(CivicTokens.spaceXl),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: CivicTokens.spaceMd,
+                                vertical: CivicTokens.spaceSm,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.lightBrandPrimary,
+                                borderRadius: BorderRadius.circular(
+                                  CivicTokens.radiusChip,
                                 ),
                               ),
-                              const SizedBox(height: CivicTokens.spaceMd),
-                              Text(
-                                widget.site.name,
+                              child: Text(
+                                'RONDADIGITAL · TITIK PATROLI RESMI',
                                 textAlign: TextAlign.center,
-                                style: textTheme.titleLarge?.copyWith(
-                                  color: AppColors.lightInkPrimary,
-                                ),
-                              ),
-                              if (widget.site.addressSummary.trim().isNotEmpty)
-                                Text(
-                                  widget.site.addressSummary,
-                                  textAlign: TextAlign.center,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: AppColors.lightInkSecondary,
-                                  ),
-                                ),
-                              const SizedBox(height: CivicTokens.spaceLg),
-                              Center(
-                                child: Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    border: Border.all(
-                                      color: AppColors.lightBorderHairline,
-                                    ),
-                                    borderRadius: BorderRadius.circular(
-                                      CivicTokens.radiusControl,
-                                    ),
-                                  ),
-                                  child: QrImageView(
-                                    data: payload.qrPayload,
-                                    version: QrVersions.auto,
-                                    size: 210,
-                                    backgroundColor: Colors.white,
-                                    eyeStyle: const QrEyeStyle(
-                                      eyeShape: QrEyeShape.square,
-                                      color: AppColors.lightInkPrimary,
-                                    ),
-                                    dataModuleStyle: const QrDataModuleStyle(
-                                      dataModuleShape:
-                                          QrDataModuleShape.square,
-                                      color: AppColors.lightInkPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: CivicTokens.spaceLg),
-                              Text(
-                                widget.checkpoint.code,
-                                textAlign: TextAlign.center,
-                                style: tokens.forensicMono.copyWith(
-                                  fontSize: 22,
+                                style: textTheme.labelSmall?.copyWith(
+                                  color: Colors.white,
                                   fontWeight: FontWeight.w700,
-                                  color: AppColors.lightBrandPrimary,
                                 ),
                               ),
-                              const SizedBox(height: CivicTokens.spaceXs),
-                              Text(
-                                widget.checkpoint.name,
-                                textAlign: TextAlign.center,
-                                style: textTheme.titleMedium?.copyWith(
-                                  color: AppColors.lightInkPrimary,
-                                ),
+                            ),
+                            const SizedBox(height: CivicTokens.spaceMd),
+                            Text(
+                              widget.site.name,
+                              textAlign: TextAlign.center,
+                              style: textTheme.titleLarge?.copyWith(
+                                color: AppColors.lightInkPrimary,
                               ),
-                              if (widget.checkpoint.description
-                                  .trim()
-                                  .isNotEmpty) ...[
-                                const SizedBox(height: CivicTokens.spaceXs),
-                                Text(
-                                  widget.checkpoint.description,
-                                  textAlign: TextAlign.center,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: AppColors.lightInkSecondary,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: CivicTokens.spaceMd),
-                              Text(
-                                '${ForensicStrip.formatCoordinates(widget.checkpoint.latitude, widget.checkpoint.longitude)} · Radius ${widget.checkpoint.radiusMeters} m · Token v${payload.qrTokenVersion}',
-                                textAlign: TextAlign.center,
-                                style: tokens.forensicMono.copyWith(
-                                  fontSize: 11.5,
-                                  color: AppColors.lightInkSecondary,
-                                ),
+                            ),
+                            const SizedBox(height: CivicTokens.spaceLg),
+                            Center(
+                              child: QrImageView(
+                                data: payload.qrPayload,
+                                version: QrVersions.auto,
+                                size: 210,
+                                backgroundColor: Colors.white,
                               ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(height: CivicTokens.spaceLg),
+                            Text(
+                              widget.checkpoint.code,
+                              textAlign: TextAlign.center,
+                              style: textTheme.headlineMedium?.copyWith(
+                                color: AppColors.lightBrandPrimary,
+                              ),
+                            ),
+                            Text(
+                              widget.checkpoint.name,
+                              textAlign: TextAlign.center,
+                              style: textTheme.titleMedium?.copyWith(
+                                color: AppColors.lightInkPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: CivicTokens.spaceSm),
+                            Text(
+                              'Radius ${widget.checkpoint.radiusMeters} m · Stiker Statis v${payload.qrTokenVersion}',
+                              textAlign: TextAlign.center,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: AppColors.lightInkSecondary,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: CivicTokens.spaceXl),
-                      FilledButton.icon(
-                        onPressed: _isBusy ? null : () => _exportPdf(payload),
-                        icon: const Icon(Icons.picture_as_pdf_outlined),
-                        label: const Text('Ekspor Poster PDF'),
+                    ),
+                    const SizedBox(height: CivicTokens.spaceMd),
+                    Text(
+                      'Kode QR ini bersifat statis untuk pos ini dan dapat dicetak ulang kapan saja jika stiker pudar atau terkelupas.',
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: tokens.inkSecondary,
                       ),
-                      const SizedBox(height: CivicTokens.spaceSm),
-                      OutlinedButton.icon(
-                        onPressed: _isBusy ? null : _exportPng,
-                        icon: const Icon(Icons.image_outlined),
-                        label: const Text('Ekspor Gambar PNG'),
+                    ),
+                    const SizedBox(height: CivicTokens.spaceLg),
+                    FilledButton.icon(
+                      onPressed: _isBusy ? null : () => _exportPdf(payload),
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('Cetak Ulang / Ekspor PDF'),
+                    ),
+                    const SizedBox(height: CivicTokens.spaceSm),
+                    OutlinedButton.icon(
+                      onPressed: _isBusy ? null : _exportPng,
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('Ekspor Gambar PNG'),
+                    ),
+                    const SizedBox(height: CivicTokens.spaceLg),
+                    TextButton.icon(
+                      onPressed: _isBusy ? null : _confirmRegenerateToken,
+                      icon: Icon(
+                        Icons.autorenew_rounded,
+                        color: tokens.statusEmergencyText,
                       ),
-                      const SizedBox(height: CivicTokens.spaceLg),
-                      OutlinedButton.icon(
-                        onPressed: _isBusy ? null : _confirmRegenerateToken,
-                        icon: Icon(
-                          Icons.autorenew_rounded,
-                          color: tokens.statusEmergencyText,
-                        ),
-                        label: Text(
-                          'Buat Ulang Token QR',
-                          style: TextStyle(color: tokens.statusEmergencyText),
-                        ),
+                      label: Text(
+                        'Buat Ulang Kode QR Baru',
+                        style: TextStyle(color: tokens.statusEmergencyText),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-            );
-          },
+            ),
+          ),
         ),
       ),
     );

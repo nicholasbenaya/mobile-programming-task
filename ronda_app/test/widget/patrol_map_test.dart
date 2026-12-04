@@ -9,25 +9,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:ronda_app/core/theme/app_theme.dart';
 import 'package:ronda_app/data/services/location_service.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/checkpoint_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/presentation/map/qr_poster_exporter.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
 
 class FakeCheckpointRepository implements CheckpointRepository {
   FakeCheckpointRepository({
     List<Checkpoint>? initialCheckpoints,
     List<CheckpointPatrolSummary>? initialSummary,
-  }) : _checkpoints = List<Checkpoint>.from(
-         initialCheckpoints ?? const <Checkpoint>[],
-       ),
-       _summaries = List<CheckpointPatrolSummary>.from(
-         initialSummary ?? const <CheckpointPatrolSummary>[],
-       );
+  }) : _checkpoints = List<Checkpoint>.from(initialCheckpoints ?? const <Checkpoint>[]),
+       _summaries = List<CheckpointPatrolSummary>.from(initialSummary ?? const <CheckpointPatrolSummary>[]);
 
   final List<Checkpoint> _checkpoints;
   final List<CheckpointPatrolSummary> _summaries;
@@ -37,24 +38,16 @@ class FakeCheckpointRepository implements CheckpointRepository {
   int updateCalls = 0;
   int deactivateCalls = 0;
   int regenerateCalls = 0;
+  Checkpoint? lastCreated;
 
-  void dispose() {
-    _controller.close();
-  }
+  void dispose() => _controller.close();
 
-  void _emit() {
-    _controller.add(List<Checkpoint>.unmodifiable(_checkpoints));
-  }
+  void _emit() => _controller.add(List<Checkpoint>.unmodifiable(_checkpoints));
 
   @override
-  Stream<List<Checkpoint>> watchCheckpoints(
-    String siteId, {
-    bool activeOnly = false,
-  }) async* {
-    List<Checkpoint> filter(List<Checkpoint> source) => source
-        .where((cp) => cp.siteId == siteId && (!activeOnly || cp.isActive))
-        .toList(growable: false);
-
+  Stream<List<Checkpoint>> watchCheckpoints(String siteId, {bool activeOnly = false}) async* {
+    List<Checkpoint> filter(List<Checkpoint> source) =>
+        source.where((cp) => cp.siteId == siteId && (!activeOnly || cp.isActive)).toList(growable: false);
     yield filter(_checkpoints);
     await for (final snapshot in _controller.stream) {
       yield filter(snapshot);
@@ -89,6 +82,7 @@ class FakeCheckpointRepository implements CheckpointRepository {
       isActive: true,
       createdAt: DateTime.utc(2026, 1, 1),
     );
+    lastCreated = cp;
     _checkpoints.add(cp);
     _emit();
     return cp;
@@ -142,8 +136,7 @@ class FakeCheckpointRepository implements CheckpointRepository {
       code: cp.code,
       name: cp.name,
       qrTokenVersion: cp.qrTokenVersion,
-      qrPayload:
-          'RD1|${cp.siteId}|${cp.id}|${cp.qrTokenVersion}|${'a' * 64}',
+      qrPayload: 'RD1|${cp.siteId}|${cp.id}|${cp.qrTokenVersion}|${'a' * 64}',
     );
   }
 
@@ -151,48 +144,35 @@ class FakeCheckpointRepository implements CheckpointRepository {
   Future<CheckpointQrPayload> regenerateQrToken(String checkpointId) async {
     regenerateCalls++;
     final index = _checkpoints.indexWhere((cp) => cp.id == checkpointId);
-    final updated = _checkpoints[index].copyWith(
-      qrTokenVersion: _checkpoints[index].qrTokenVersion + 1,
-    );
+    final updated = _checkpoints[index].copyWith(qrTokenVersion: _checkpoints[index].qrTokenVersion + 1);
     _checkpoints[index] = updated;
     _emit();
     return getAdminQrPayload(checkpointId);
   }
 
   @override
-  Future<List<CheckpointPatrolSummary>> fetchPatrolSummary({
-    required String siteId,
-    DateTime? since,
-  }) async => _summaries;
+  Future<List<CheckpointPatrolSummary>> fetchPatrolSummary({required String siteId, DateTime? since}) async => _summaries;
 }
 
 class FakeQrPosterExporter implements QrPosterExporter {
   int pdfShareCalls = 0;
   int pngShareCalls = 0;
-  CheckpointQrPayload? lastPdfPayload;
 
   @override
-  Future<void> sharePdfPoster({
-    required Site site,
-    required Checkpoint checkpoint,
-    required CheckpointQrPayload payload,
-  }) async {
+  Future<void> sharePdfPoster({required Site site, required Checkpoint checkpoint, required CheckpointQrPayload payload}) async {
     pdfShareCalls++;
-    lastPdfPayload = payload;
   }
 
   @override
-  Future<void> sharePngPoster({
-    required Site site,
-    required Checkpoint checkpoint,
-    required Uint8List pngBytes,
-  }) async {
+  Future<void> sharePngPoster({required Site site, required Checkpoint checkpoint, required Uint8List pngBytes}) async {
     pngShareCalls++;
   }
 }
 
+const String _siteId = '11111111-1111-1111-1111-111111111111';
+
 Site _sampleSite() => Site(
-  id: '11111111-1111-1111-1111-111111111111',
+  id: _siteId,
   name: 'Perumahan Taman Surya',
   siteType: SiteType.perumahan,
   addressSummary: 'Surabaya Barat',
@@ -209,7 +189,7 @@ Site _sampleSite() => Site(
 SiteMembershipWithSite _membershipFor(SiteRole role) => SiteMembershipWithSite(
   membership: SiteMembership(
     id: 'mem-${role.value}',
-    siteId: '11111111-1111-1111-1111-111111111111',
+    siteId: _siteId,
     userId: 'user-${role.value}',
     role: role,
     status: MembershipStatus.active,
@@ -229,7 +209,7 @@ Checkpoint _sampleCheckpoint({
   String? targetTimeLocal,
 }) => Checkpoint(
   id: id,
-  siteId: '11111111-1111-1111-1111-111111111111',
+  siteId: _siteId,
   code: code,
   name: name,
   description: 'Tempel stiker QR di sisi dalam pos jaga.',
@@ -243,12 +223,23 @@ Checkpoint _sampleCheckpoint({
   createdAt: DateTime.utc(2026, 1, 1),
 );
 
+EmptyHouseWatch _sampleEmptyHouse({required String residentId}) => EmptyHouseWatch(
+  id: 'watch-1',
+  siteId: _siteId,
+  residentId: residentId,
+  houseLabel: 'Blok C No. 12',
+  latitude: -7.28265,
+  longitude: 112.79565,
+  startDate: DateTime.utc(2026, 11, 28),
+  endDate: DateTime.utc(2026, 12, 2),
+  emergencyContact: '08123456789',
+  notes: 'Lampu teras menyala otomatis.',
+  status: EmptyHouseStatus.active,
+  createdAt: DateTime.utc(2026, 11, 27),
+);
+
 void main() {
-  Future<void> setViewport(
-    WidgetTester tester, {
-    required double width,
-    required double height,
-  }) async {
+  Future<void> setViewport(WidgetTester tester, {required double width, required double height}) async {
     tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -258,40 +249,26 @@ void main() {
   }
 
   group('Checkpoint visual status & PDF poster bytes', () {
-    test('resolveCheckpointVisualStatus classifies all 5 operational states', () {
+    test('resolveCheckpointVisualStatus handles V3 round verification & legacy states', () {
       final now = DateTime(2026, 11, 29, 22, 15);
+      final cpNoTarget = _sampleCheckpoint();
       final cpActive = _sampleCheckpoint(targetTimeLocal: '22:30');
       final cpMissed = _sampleCheckpoint(targetTimeLocal: '20:00');
       final cpUpcoming = _sampleCheckpoint(targetTimeLocal: '23:30');
       final cpInactive = _sampleCheckpoint(isActive: false);
 
       expect(
-        resolveCheckpointVisualStatus(
-          checkpoint: cpActive,
-          summary: CheckpointPatrolSummary(
-            checkpointId: cpActive.id,
-            verifiedCount: 1,
-            lastVerifiedAt: now,
-          ),
-          now: now,
-        ),
+        resolveCheckpointVisualStatus(checkpoint: cpNoTarget, isVerifiedInCurrentRound: true, now: now),
         CheckpointVisualStatus.verified,
       );
+      expect(resolveCheckpointVisualStatus(checkpoint: cpNoTarget, now: now), CheckpointVisualStatus.activeWindow);
+      expect(resolveCheckpointVisualStatus(checkpoint: cpActive, now: now), CheckpointVisualStatus.activeWindow);
+      expect(resolveCheckpointVisualStatus(checkpoint: cpMissed, now: now), CheckpointVisualStatus.missed);
+      expect(resolveCheckpointVisualStatus(checkpoint: cpUpcoming, now: now), CheckpointVisualStatus.upcoming);
+      expect(resolveCheckpointVisualStatus(checkpoint: cpInactive, now: now), CheckpointVisualStatus.inactive);
       expect(
-        resolveCheckpointVisualStatus(checkpoint: cpActive, now: now),
-        CheckpointVisualStatus.activeWindow,
-      );
-      expect(
-        resolveCheckpointVisualStatus(checkpoint: cpMissed, now: now),
-        CheckpointVisualStatus.missed,
-      );
-      expect(
-        resolveCheckpointVisualStatus(checkpoint: cpUpcoming, now: now),
-        CheckpointVisualStatus.upcoming,
-      );
-      expect(
-        resolveCheckpointVisualStatus(checkpoint: cpInactive, now: now),
-        CheckpointVisualStatus.inactive,
+        collectiveCheckpointStatusLabel(CheckpointVisualStatus.verified, role: SiteRole.officer, verifiedInCurrentRound: true),
+        'Selesai oleh rekan',
       );
     });
 
@@ -306,222 +283,243 @@ void main() {
         qrTokenVersion: 1,
         qrPayload: 'RD1|${site.id}|${cp.id}|1|${'b' * 64}',
       );
-
-      final bytes = await buildCheckpointPosterPdfBytes(
-        site: site,
-        checkpoint: cp,
-        payload: payload,
-      );
-
+      final bytes = await buildCheckpointPosterPdfBytes(site: site, checkpoint: cp, payload: payload);
       expect(bytes.length, greaterThan(500));
       expect(ascii.decode(bytes.sublist(0, 5)), '%PDF-');
     });
   });
 
-  group('PatrolMapScreen role behavior, Admin CRUD, and Printable QR Poster', () {
-    testWidgets(
-      'Officer sees live GPS, Haversine distance, and Check-In CTA without Admin controls',
-      (tester) async {
-        await setViewport(tester, width: 360, height: 780);
-        final cp = _sampleCheckpoint();
-        final repo = FakeCheckpointRepository(initialCheckpoints: [cp]);
-        addTearDown(repo.dispose);
-        Checkpoint? startedCheckinFor;
+  group('Progressive V3 PatrolMapScreen across all 4 states', () {
+    testWidgets('Unregistered Resident sees <= 1km general active-site markers without checkpoint leak', (tester) async {
+      await setViewport(tester, width: 390, height: 844);
+      final reading = LocationReading(
+        latitude: -7.28251,
+        longitude: 112.79548,
+        accuracyMeters: 15,
+        isMocked: false,
+        capturedAtUtc: DateTime.utc(2026, 11, 29, 15, 0),
+        monotonicMs: 1000,
+      );
 
-        final reading = LocationReading(
-          latitude: -7.28255,
-          longitude: 112.79550,
-          accuracyMeters: 12.0,
-          isMocked: false,
-          capturedAtUtc: DateTime.utc(2026, 11, 29, 15, 0),
-          monotonicMs: 1000,
-        );
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              checkpointRepositoryProvider.overrideWithValue(repo),
-              mapNetworkTilesEnabledProvider.overrideWithValue(false),
-              liveLocationProvider.overrideWith(
-                (ref) => Stream<LocationReading?>.value(reading),
-              ),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.dark(),
-              home: Scaffold(
-                body: PatrolMapScreen(
-                  activeMembership: _membershipFor(SiteRole.officer),
-                  onStartOfficerCheckin: (selected) =>
-                      startedCheckinFor = selected,
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(reading)),
+            nearbyActiveSitesProvider((latitude: reading.latitude, longitude: reading.longitude, radiusMeters: 1000))
+                .overrideWith(
+                  (ref) async => const <NearbySiteSummary>[
+                    NearbySiteSummary(
+                      id: _siteId,
+                      name: 'Perumahan Taman Surya',
+                      siteType: SiteType.perumahan,
+                      centerLat: -7.28251,
+                      centerLng: 112.79548,
+                      defaultGeofenceMeters: 30,
+                      distanceMeters: 250,
+                    ),
+                  ],
                 ),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(tester.takeException(), isNull);
-        expect(find.byType(FlutterMap), findsOneWidget);
-        expect(find.text('GPS 12 m'), findsOneWidget);
-        expect(find.text('Tambah Pos Patroli'), findsNothing);
-
-        await tester.tap(find.text('Pos Gerbang Utama'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Scan QR & Ambil Foto'), findsOneWidget);
-        expect(find.text('Cetak / Ekspor Poster QR'), findsNothing);
-        expect(find.textContaining('Dalam Radius'), findsOneWidget);
-
-        await tester.tap(find.text('Scan QR & Ambil Foto'));
-        await tester.pumpAndSettle();
-        expect(startedCheckinFor?.id, cp.id);
-      },
-    );
-
-    testWidgets(
-      'Resident sees read-only transparency progress without Admin or Officer controls',
-      (tester) async {
-        await setViewport(tester, width: 900, height: 720);
-        final cp1 = _sampleCheckpoint();
-        final cp2 = _sampleCheckpoint(
-          id: '33333333-3333-3333-3333-333333333333',
-          code: 'POS-02',
-          name: 'Pos Taman Belakang',
-          lat: -7.28300,
-          lng: 112.79600,
-        );
-        final repo = FakeCheckpointRepository(
-          initialCheckpoints: [cp1, cp2],
-          initialSummary: [
-            CheckpointPatrolSummary(
-              checkpointId: cp1.id,
-              verifiedCount: 2,
-              lastVerifiedAt: DateTime.utc(2026, 11, 29, 14, 0),
-            ),
           ],
-        );
-        addTearDown(repo.dispose);
+          child: MaterialApp(theme: AppTheme.light(), home: const Scaffold(body: PatrolMapScreen())),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              checkpointRepositoryProvider.overrideWithValue(repo),
-              mapNetworkTilesEnabledProvider.overrideWithValue(false),
-              liveLocationProvider.overrideWith(
-                (ref) => Stream<LocationReading?>.value(null),
-              ),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.light(),
-              home: Scaffold(
-                body: PatrolMapScreen(
-                  activeMembership: _membershipFor(SiteRole.resident),
-                ),
+      expect(tester.takeException(), isNull);
+      expect(find.byType(FlutterMap), findsOneWidget);
+      expect(find.text('1 Wilayah Aktif (<= 1 km)'), findsOneWidget);
+      expect(find.text('Pindai QR & Ambil Foto'), findsNothing);
+      expect(find.text('Tambah Pos Patroli'), findsNothing);
+    });
+
+    testWidgets('Active Resident sees aggregate round progress + own Rumah Saya pin without checkpoint leak', (tester) async {
+      await setViewport(tester, width: 390, height: 844);
+      final cp1 = _sampleCheckpoint();
+      final cp2 = _sampleCheckpoint(
+        id: '33333333-3333-3333-3333-333333333333',
+        code: 'POS-02',
+        name: 'Pos Taman Belakang',
+        lat: -7.28300,
+        lng: 112.79600,
+      );
+      final repo = FakeCheckpointRepository(
+        initialCheckpoints: [cp1, cp2],
+        initialSummary: [
+          CheckpointPatrolSummary(checkpointId: cp1.id, verifiedCount: 2, lastVerifiedAt: DateTime.utc(2026, 11, 29, 14, 0)),
+        ],
+      );
+      addTearDown(repo.dispose);
+      final ownWatch = _sampleEmptyHouse(residentId: 'user-resident');
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            checkpointRepositoryProvider.overrideWithValue(repo),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(null)),
+            pendingOfflineCountProvider(_siteId).overrideWith((ref) => Stream<int>.value(0)),
+            activeSosEventsProvider(_siteId).overrideWith((ref) => Stream.value(const [])),
+            emptyHouseWatchesProvider(_siteId).overrideWith((ref) => Stream.value([ownWatch])),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(body: PatrolMapScreen(activeMembership: _membershipFor(SiteRole.resident))),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('1/2 Pos Terverifikasi'), findsOneWidget);
+      expect(find.textContaining('Ringkasan Ronde'), findsOneWidget);
+      expect(find.textContaining('1 dari 2 titik patroli terpantau aman'), findsOneWidget);
+      expect(find.text('Rumah Saya Dipantau: Blok C No. 12'), findsOneWidget);
+      expect(find.byIcon(Icons.cottage_outlined), findsWidgets);
+      // Zero checkpoint pin or Staff empty-house pin leaked to Resident.
+      expect(find.text('Pos Gerbang Utama'), findsNothing);
+      expect(find.byIcon(Icons.home_work_outlined), findsNothing);
+      expect(find.text('Pindai QR & Ambil Foto'), findsNothing);
+    });
+
+    testWidgets('Officer sees live GPS, collective status, purple Rumah Kosong priority pin, and 1-tap Scan CTA', (tester) async {
+      await setViewport(tester, width: 390, height: 844);
+      final cp = _sampleCheckpoint();
+      final repo = FakeCheckpointRepository(initialCheckpoints: [cp]);
+      addTearDown(repo.dispose);
+      Checkpoint? startedCheckinFor;
+      final watch = _sampleEmptyHouse(residentId: 'warga-99');
+
+      final reading = LocationReading(
+        latitude: -7.28255,
+        longitude: 112.79550,
+        accuracyMeters: 12.0,
+        isMocked: false,
+        capturedAtUtc: DateTime.utc(2026, 11, 29, 15, 0),
+        monotonicMs: 1000,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            checkpointRepositoryProvider.overrideWithValue(repo),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(reading)),
+            pendingOfflineCountProvider(_siteId).overrideWith((ref) => Stream<int>.value(0)),
+            activeSosEventsProvider(_siteId).overrideWith((ref) => Stream.value(const [])),
+            emptyHouseWatchesProvider(_siteId).overrideWith((ref) => Stream.value([watch])),
+            mapShiftCheckinsProvider(_siteId).overrideWith((ref) => Stream<List<PatrolCheckin>>.value(const [])),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: PatrolMapScreen(
+                activeMembership: _membershipFor(SiteRole.officer),
+                onStartOfficerCheckin: (selected) => startedCheckinFor = selected,
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        expect(tester.takeException(), isNull);
-        expect(find.text('1/2 Pos Terverifikasi'), findsOneWidget);
-        expect(find.text('Selesai'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(find.text('GPS 12 m'), findsOneWidget);
+      expect(find.text('Tambah Pos Patroli'), findsNothing);
+      expect(find.text('Prioritas Rumah Kosong (1)'), findsOneWidget);
+      expect(find.byIcon(Icons.home_work_outlined), findsWidgets);
+      expect(find.text('Pindai QR & Ambil Foto'), findsOneWidget);
 
-        await tester.tap(find.text('Pos Gerbang Utama'));
-        await tester.pumpAndSettle();
+      await tester.tap(find.text('Pos Gerbang Utama'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cetak / Ekspor Poster QR'), findsNothing);
+      expect(find.textContaining('Dalam Radius'), findsOneWidget);
 
-        expect(find.text('Pusatkan Peta ke Pos'), findsOneWidget);
-        expect(find.text('Scan QR & Ambil Foto'), findsNothing);
-        expect(find.text('Cetak / Ekspor Poster QR'), findsNothing);
-      },
-    );
+      await tester.tap(find.text('Pindai QR & Ambil Foto').last);
+      await tester.pumpAndSettle();
+      expect(startedCheckinFor?.id, cp.id);
+    });
 
-    testWidgets(
-      'Admin creates checkpoint, exports QR PDF poster, regenerates QR token, and deactivates checkpoint',
-      (tester) async {
-        await setViewport(tester, width: 412, height: 915);
-        final repo = FakeCheckpointRepository();
-        final exporter = FakeQrPosterExporter();
-        addTearDown(repo.dispose);
+    testWidgets('Admin Hybrid CRUD creates pos without Target Jam, exports static QR PDF, regenerates QR in emergency, and deactivates', (tester) async {
+      await setViewport(tester, width: 412, height: 915);
+      final repo = FakeCheckpointRepository();
+      final exporter = FakeQrPosterExporter();
+      addTearDown(repo.dispose);
 
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              checkpointRepositoryProvider.overrideWithValue(repo),
-              qrPosterExporterProvider.overrideWithValue(exporter),
-              mapNetworkTilesEnabledProvider.overrideWithValue(false),
-              liveLocationProvider.overrideWith(
-                (ref) => Stream<LocationReading?>.value(null),
-              ),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.light(),
-              home: Scaffold(
-                body: PatrolMapScreen(
-                  activeMembership: _membershipFor(SiteRole.admin),
-                ),
-              ),
-            ),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            checkpointRepositoryProvider.overrideWithValue(repo),
+            qrPosterExporterProvider.overrideWithValue(exporter),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(null)),
+            pendingOfflineCountProvider(_siteId).overrideWith((ref) => Stream<int>.value(0)),
+            activeSosEventsProvider(_siteId).overrideWith((ref) => Stream.value(const [])),
+            emptyHouseWatchesProvider(_siteId).overrideWith((ref) => Stream.value(const [])),
+            mapShiftCheckinsProvider(_siteId).overrideWith((ref) => Stream<List<PatrolCheckin>>.value(const [])),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(body: PatrolMapScreen(activeMembership: _membershipFor(SiteRole.admin))),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        // Empty state with Admin CTA.
-        expect(find.text('Belum ada titik patroli'), findsOneWidget);
-        await tester.tap(find.text('Tambah Pos Patroli').last);
-        await tester.pumpAndSettle();
+      expect(find.text('Belum ada titik patroli'), findsOneWidget);
+      await tester.tap(find.text('Tambah Pos Patroli').last);
+      await tester.pumpAndSettle();
 
-        await tester.enterText(
-          find.widgetWithText(TextFormField, 'Nama Pos Patroli'),
-          'Pos Gerbang Selatan',
-        );
-        await tester.ensureVisible(find.text('Simpan Pos Baru'));
-        await tester.tap(find.text('Simpan Pos Baru'));
-        await tester.pumpAndSettle();
+      // V3 Hybrid Pos CRUD removes fixed Target Jam and exposes Pakai Lokasi Saya.
+      expect(find.text('Pakai Lokasi Saya'), findsOneWidget);
+      expect(find.textContaining('Target Jam'), findsNothing);
 
-        expect(repo.createCalls, 1);
-        expect(find.text('Pos Gerbang Selatan'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextFormField, 'Nama Pos Patroli'), 'Pos Gerbang Selatan');
+      await tester.ensureVisible(find.text('Simpan Pos Baru'));
+      await tester.tap(find.text('Simpan Pos Baru'));
+      await tester.pumpAndSettle();
 
-        // Open detail sheet and launch Printable QR Poster screen.
-        await tester.tap(find.text('Pos Gerbang Selatan'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Cetak / Ekspor Poster QR'));
-        await tester.pumpAndSettle();
+      expect(repo.createCalls, 1);
+      expect(repo.lastCreated?.targetTimeLocal, isNull);
+      expect(find.text('Pos Gerbang Selatan'), findsOneWidget);
 
-        expect(tester.takeException(), isNull);
-        expect(find.byType(QrImageView), findsOneWidget);
-        expect(find.text('Perumahan Taman Surya'), findsOneWidget);
-        expect(find.textContaining('Token v1'), findsOneWidget);
+      await tester.tap(find.text('Pos Gerbang Selatan'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cetak / Ekspor Poster QR'));
+      await tester.pumpAndSettle();
 
-        await tester.ensureVisible(find.text('Ekspor Poster PDF'));
-        await tester.tap(find.text('Ekspor Poster PDF'));
-        await tester.pumpAndSettle();
-        expect(exporter.pdfShareCalls, 1);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(find.text('Perumahan Taman Surya'), findsOneWidget);
+      expect(find.textContaining('Stiker Statis v1'), findsOneWidget);
 
-        await tester.ensureVisible(find.text('Buat Ulang Token QR'));
-        await tester.tap(find.text('Buat Ulang Token QR'));
-        await tester.pumpAndSettle();
-        expect(find.text('Buat Ulang Token QR?'), findsOneWidget);
+      await tester.ensureVisible(find.text('Cetak Ulang / Ekspor PDF'));
+      await tester.tap(find.text('Cetak Ulang / Ekspor PDF'));
+      await tester.pumpAndSettle();
+      expect(exporter.pdfShareCalls, 1);
 
-        await tester.tap(find.text('Cabut & Buat Baru'));
-        await tester.pumpAndSettle();
-        expect(repo.regenerateCalls, 1);
-        expect(find.textContaining('Token v2'), findsOneWidget);
+      await tester.ensureVisible(find.text('Buat Ulang Kode QR Baru'));
+      await tester.tap(find.text('Buat Ulang Kode QR Baru'));
+      await tester.pumpAndSettle();
+      expect(find.text('Buat Ulang Kode QR Baru?'), findsOneWidget);
 
-        // Return to map and deactivate checkpoint.
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+      await tester.tap(find.text('Cabut & Buat Baru'));
+      await tester.pumpAndSettle();
+      expect(repo.regenerateCalls, 1);
+      expect(find.textContaining('Stiker Statis v2'), findsOneWidget);
 
-        await tester.tap(find.text('Pos Gerbang Selatan'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Nonaktifkan'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Nonaktifkan'));
-        await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
-        expect(tester.takeException(), isNull);
-        expect(repo.deactivateCalls, 1);
-      },
-    );
+      await tester.tap(find.text('Pos Gerbang Selatan'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Nonaktifkan'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Nonaktifkan'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(repo.deactivateCalls, 1);
+    });
   });
 }

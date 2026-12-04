@@ -13,6 +13,7 @@ import 'package:ronda_app/data/services/sync_worker.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/repositories/checkin_repository.dart';
+import 'package:ronda_app/domain/services/patrol_round_engine.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
 /// Safe fallback check-in repository when Supabase env is absent (offline widget tests).
@@ -196,6 +197,21 @@ String formatForensicWibTime(DateTime utcTime) {
   final mm = wib.minute.toString().padLeft(2, '0');
   final ss = wib.second.toString().padLeft(2, '0');
   return '$hh:$mm:$ss WIB';
+}
+
+/// Formats human-friendly WIB capture time + collective round assignment for offline queue items.
+String formatOfflineRoundAssignment(
+  DateTime capturedAtUtc, {
+  PatrolRoundConfig config = const PatrolRoundConfig(),
+}) {
+  final wib = capturedAtUtc.toUtc().add(config.timezoneOffset);
+  final hh = wib.hour.toString().padLeft(2, '0');
+  final mm = wib.minute.toString().padLeft(2, '0');
+  final window = PatrolRoundEngine.resolveWindowForTimestamp(
+    timestamp: capturedAtUtc,
+    config: config,
+  );
+  return 'Diambil pukul $hh:$mm WIB · Masuk ${window.shortLabel}';
 }
 
 extension CheckinFlagReasonLabels on CheckinFlagReason {

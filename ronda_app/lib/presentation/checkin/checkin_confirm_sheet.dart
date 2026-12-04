@@ -9,37 +9,51 @@ import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/services/auto_verification_engine.dart';
+import 'package:ronda_app/domain/services/haversine_calculator.dart';
+import 'package:ronda_app/domain/services/patrol_round_engine.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 
-/// Step 3 of Officer check-in: photo preview, forensic metadata strip, pre-check verdict, and submit CTA.
+/// Step 3 of Officer check-in: photo preview, V3 Dual-GPS/EXIF metadata, verdict, and submit CTA.
 class CheckinConfirmSheet extends ConsumerStatefulWidget {
   const CheckinConfirmSheet({
     super.key,
     required this.site,
-    required this.checkpoint,
     required this.clientEventId,
-    required this.qrRawPayload,
     required this.photo,
     required this.location,
+    this.checkpoint,
+    this.emptyHouseWatch,
+    this.qrRawPayload = '',
+    this.isQrDamagedBypass = false,
+    this.qrScannedLat,
+    this.qrScannedLng,
+    this.qrScannedAt,
+    this.qrScannedMonotonicMs,
     this.activeSchedule,
-  });
+  }) : assert(checkpoint != null || emptyHouseWatch != null, 'Either checkpoint or emptyHouseWatch must be provided.');
 
   final Site site;
-  final Checkpoint checkpoint;
+  final Checkpoint? checkpoint;
+  final EmptyHouseWatch? emptyHouseWatch;
   final String clientEventId;
   final String qrRawPayload;
+  final bool isQrDamagedBypass;
+  final double? qrScannedLat;
+  final double? qrScannedLng;
+  final DateTime? qrScannedAt;
+  final int? qrScannedMonotonicMs;
   final ProcessedForensicPhoto photo;
   final LocationReading location;
   final PatrolSchedule? activeSchedule;
 
   @override
-  ConsumerState<CheckinConfirmSheet> createState() =>
-      _CheckinConfirmSheetState();
+  ConsumerState<CheckinConfirmSheet> createState() => _CheckinConfirmSheetState();
 }
 
 class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
@@ -53,39 +67,44 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
     super.dispose();
   }
 
-  AutoVerificationResult _evaluatePreview({required bool isOnline}) {
-    final schedule =
-        widget.activeSchedule ??
-        PatrolSchedule(
-          id: 'preview-window',
-          siteId: widget.site.id,
-          officerId: 'preview-officer',
-          shiftName: 'Shift Aktif',
-          shiftDate: widget.photo.capturedAtUtc,
-          startsAt: widget.photo.capturedAtUtc.subtract(
-            const Duration(hours: 1),
-          ),
-          endsAt: widget.photo.capturedAtUtc.add(const Duration(hours: 1)),
-          status: ScheduleStatus.scheduled,
-          createdAt: widget.photo.capturedAtUtc,
-        );
+  double? get _qrDriftMeters => (widget.qrScannedLat != null && widget.qrScannedLng != null)
+      ? HaversineCalculator.distanceMeters(
+          lat1: widget.qrScannedLat!,
+          lng1: widget.qrScannedLng!,
+          lat2: widget.location.latitude,
+          lng2: widget.location.longitude,
+        )
+      : null;
 
-    return AutoVerificationEngine.evaluate(
-      AutoVerificationInput(
-        checkpoint: widget.checkpoint,
-        qrRawPayload: widget.qrRawPayload,
-        latitude: widget.location.latitude,
-        longitude: widget.location.longitude,
-        accuracyMeters: widget.location.accuracyMeters,
-        isMocked: widget.location.isMocked,
-        photoSha256: widget.photo.sha256Hex,
-        capturedAtClient: widget.photo.capturedAtUtc,
-        evaluatedAtServer: widget.photo.capturedAtUtc,
-        isOfflineSubmission: !isOnline,
-        activeSchedule: schedule,
-      ),
-    );
-  }
+  int? get _qrElapsedSeconds => widget.qrScannedAt == null
+      ? null
+      : widget.photo.capturedAtUtc.toUtc().difference(widget.qrScannedAt!.toUtc()).inSeconds.abs();
+
+  AutoVerificationResult _evaluatePreview({required bool isOnline}) => AutoVerificationEngine.evaluate(
+    AutoVerificationInput(
+      checkpoint: widget.checkpoint,
+      emptyHouseWatch: widget.emptyHouseWatch,
+      qrRawPayload: widget.qrRawPayload,
+      isQrDamagedBypass: widget.isQrDamagedBypass,
+      qrScannedLat: widget.qrScannedLat,
+      qrScannedLng: widget.qrScannedLng,
+      qrScannedAt: widget.qrScannedAt,
+      qrToPhotoDistanceMeters: _qrDriftMeters,
+      qrToPhotoSeconds: _qrElapsedSeconds,
+      exifCapturedAt: widget.photo.exifCapturedAt,
+      exifLat: widget.photo.exifLat,
+      exifLng: widget.photo.exifLng,
+      latitude: widget.location.latitude,
+      longitude: widget.location.longitude,
+      accuracyMeters: widget.location.accuracyMeters,
+      isMocked: widget.location.isMocked,
+      photoSha256: widget.photo.sha256Hex,
+      capturedAtClient: widget.photo.capturedAtUtc,
+      evaluatedAtServer: widget.photo.capturedAtUtc,
+      isOfflineSubmission: !isOnline,
+      activeSchedule: widget.activeSchedule,
+    ),
+  );
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
@@ -93,13 +112,23 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
       _isSubmitting = true;
       _errorMessage = null;
     });
-
     final draft = CheckinSubmissionDraft(
       clientEventId: widget.clientEventId,
       siteId: widget.site.id,
-      checkpointId: widget.checkpoint.id,
+      checkpointId: widget.checkpoint?.id ?? '',
+      emptyHouseWatchId: widget.emptyHouseWatch?.id,
       scheduleId: widget.activeSchedule?.id,
       qrRawPayload: widget.qrRawPayload,
+      isQrDamagedBypass: widget.isQrDamagedBypass,
+      qrScannedLat: widget.qrScannedLat,
+      qrScannedLng: widget.qrScannedLng,
+      qrScannedAt: widget.qrScannedAt,
+      qrScannedMonotonicMs: widget.qrScannedMonotonicMs,
+      qrToPhotoDistanceMeters: _qrDriftMeters,
+      qrToPhotoSeconds: _qrElapsedSeconds,
+      exifCapturedAt: widget.photo.exifCapturedAt,
+      exifLat: widget.photo.exifLat,
+      exifLng: widget.photo.exifLng,
       localPhotoPath: widget.photo.localFilePath,
       photoSha256: widget.photo.sha256Hex,
       capturedAtClient: widget.photo.capturedAtUtc,
@@ -112,24 +141,12 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
     );
 
     try {
-      final outcome = await ref
-          .read(checkinActionControllerProvider.notifier)
-          .submitCheckin(draft);
-      if (!mounted) {
-        return;
-      }
-      Navigator.of(context).pop(outcome);
+      final outcome = await ref.read(checkinActionControllerProvider.notifier).submitCheckin(draft);
+      if (mounted) Navigator.of(context).pop(outcome);
     } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _errorMessage = AppFailure.fromException(error).message;
-      });
+      if (mounted) setState(() => _errorMessage = AppFailure.fromException(error).message);
     } finally {
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-      }
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -140,29 +157,19 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
     final isOnline = ref.watch(isOnlineProvider).asData?.value ?? true;
     final preview = _evaluatePreview(isOnline: isOnline);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final roundNote = formatOfflineRoundAssignment(widget.photo.capturedAtUtc, config: PatrolRoundConfig.fromSite(widget.site));
+    final titleLabel = widget.checkpoint != null
+        ? '${widget.checkpoint!.code} · ${widget.checkpoint!.name}'
+        : 'Rumah Kosong · ${widget.emptyHouseWatch!.houseLabel}';
 
     final verdictBadge = switch (preview.autoStatus) {
-      AutoVerificationStatus.autoVerified => const StatusBadge(
-        status: OperationalStatus.autoVerified,
-        labelOverride: 'Siap Terverifikasi',
-      ),
-      AutoVerificationStatus.flaggedReview => const StatusBadge(
-        status: OperationalStatus.flaggedReview,
-        labelOverride: 'Akan Ditandai untuk Tinjauan Admin',
-      ),
-      AutoVerificationStatus.autoRejected => const StatusBadge(
-        status: OperationalStatus.autoRejected,
-        labelOverride: 'Berpotensi Ditolak Otomatis',
-      ),
+      AutoVerificationStatus.autoVerified => const StatusBadge(status: OperationalStatus.autoVerified, labelOverride: 'Siap Terverifikasi'),
+      AutoVerificationStatus.flaggedReview => const StatusBadge(status: OperationalStatus.flaggedReview, labelOverride: 'Akan Ditandai untuk Tinjauan Pengurus'),
+      AutoVerificationStatus.autoRejected => const StatusBadge(status: OperationalStatus.autoRejected, labelOverride: 'Berpotensi Ditolak Otomatis'),
     };
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        CivicTokens.spaceLg,
-        CivicTokens.spaceLg,
-        CivicTokens.spaceLg,
-        CivicTokens.spaceSection + bottomInset,
-      ),
+      padding: EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceLg, CivicTokens.spaceLg, CivicTokens.spaceSection + bottomInset),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -174,56 +181,35 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Langkah 3 dari 3: Konfirmasi Check-In',
-                        style: textTheme.labelMedium?.copyWith(
-                          color: tokens.accentOperational,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        '${widget.checkpoint.code} · ${widget.checkpoint.name}',
-                        style: textTheme.titleLarge,
-                      ),
+                      Text('Langkah 3 dari 3: Konfirmasi Pemeriksaan', style: textTheme.labelMedium?.copyWith(color: tokens.accentOperational, fontWeight: FontWeight.w700)),
+                      Text(titleLabel, style: textTheme.titleLarge),
                     ],
                   ),
                 ),
                 IconButton(
                   tooltip: 'Batal dan ambil ulang foto',
-                  onPressed: _isSubmitting
-                      ? null
-                      : () => Navigator.of(context).pop(),
+                  onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close),
                 ),
               ],
             ),
             const SizedBox(height: CivicTokens.spaceMd),
             ClipRRect(
-              borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
               child: SizedBox(
-                height: 168,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceSubtle,
-                    border: Border.all(color: tokens.borderHairline),
-                  ),
+                height: 164,
+                child: ColoredBox(
+                  color: tokens.surfaceSubtle,
                   child: Image.file(
                     File(widget.photo.localFilePath),
                     fit: BoxFit.cover,
-                    errorBuilder: (context, _, _) => Center(
+                    errorBuilder: (_, _, _) => Center(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            Icons.photo_camera_back_outlined,
-                            size: 32,
-                            color: tokens.inkSecondary,
-                          ),
+                          Icon(Icons.photo_camera_back_outlined, size: 32, color: tokens.inkSecondary),
                           const SizedBox(height: 6),
-                          Text(
-                            'Foto bukti tersimpan lokal (${(widget.photo.sizeBytes / 1024).toStringAsFixed(0)} KB)',
-                            style: textTheme.bodySmall,
-                          ),
+                          Text('Foto bukti tersimpan (${(widget.photo.sizeBytes / 1024).toStringAsFixed(0)} KB)', style: textTheme.bodySmall),
                         ],
                       ),
                     ),
@@ -238,11 +224,13 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
               children: [
                 verdictBadge,
                 if (!isOnline)
-                  const StatusBadge(
-                    status: OperationalStatus.offlinePending,
-                    labelOverride: 'Mode Offline: Masuk Antrean Lokal',
-                  ),
+                  const StatusBadge(status: OperationalStatus.offlinePending, labelOverride: 'Tanpa Sinyal: Simpan ke Antrean'),
               ],
+            ),
+            const SizedBox(height: CivicTokens.spaceXs),
+            Text(
+              isOnline ? roundNote : '$roundNote. Saat jaringan kembali, laporan tetap dihitung pada ronde saat foto diambil.',
+              style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
             ),
             if (preview.flagReasons.isNotEmpty) ...[
               const SizedBox(height: CivicTokens.spaceSm),
@@ -251,22 +239,16 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
                   padding: const EdgeInsets.only(bottom: 2),
                   child: Text(
                     '- ${reason.labelId}',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: reason.isHardFail
-                          ? tokens.statusEmergencyText
-                          : tokens.statusFlagged,
-                    ),
+                    style: textTheme.bodySmall?.copyWith(color: reason.isHardFail ? tokens.statusEmergencyText : tokens.statusFlagged),
                   ),
                 ),
             ],
             const SizedBox(height: CivicTokens.spaceMd),
             ForensicStrip.metadata(
-              title: 'Bukti Forensik Check-In',
+              title: 'Ringkasan Bukti Kamera',
               latitude: widget.location.latitude,
               longitude: widget.location.longitude,
-              timestampLabel: formatForensicWibTime(
-                widget.photo.capturedAtUtc,
-              ),
+              timestampLabel: formatForensicWibTime(widget.photo.capturedAtUtc),
               distanceMeters: preview.distanceMeters,
               accuracyMeters: widget.location.accuracyMeters,
               isMocked: widget.location.isMocked,
@@ -278,28 +260,21 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
               controller: _noteController,
               enabled: !_isSubmitting,
               maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Catatan Lapangan (Opsional)',
-                hintText: 'Contoh: Pintu gerbang terkunci, lampu pos menyala',
+              decoration: InputDecoration(
+                labelText: widget.isQrDamagedBypass ? 'Keterangan Kondisi Stiker QR' : 'Catatan Lapangan (Opsional)',
+                hintText: widget.isQrDamagedBypass
+                    ? 'Contoh: Stiker QR sobek kena hujan, posisi pos aman'
+                    : 'Contoh: Pintu gerbang terkunci, lampu pos menyala',
               ),
             ),
             if (_errorMessage != null) ...[
               const SizedBox(height: CivicTokens.spaceMd),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: tokens.statusEmergencyTint,
-                  borderRadius: BorderRadius.circular(
-                    CivicTokens.radiusControl,
-                  ),
-                ),
+              Material(
+                color: tokens.statusEmergencyTint,
+                borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
                 child: Padding(
                   padding: const EdgeInsets.all(CivicTokens.spaceMd),
-                  child: Text(
-                    _errorMessage!,
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: tokens.statusEmergencyText,
-                    ),
-                  ),
+                  child: Text(_errorMessage!, style: textTheme.bodyMedium?.copyWith(color: tokens.statusEmergencyText)),
                 ),
               ),
             ],
@@ -307,24 +282,13 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
             FilledButton.icon(
               onPressed: _isSubmitting ? null : _submit,
               icon: _isSubmitting
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: tokens.onBrandPrimary,
-                      ),
-                    )
+                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5, color: tokens.onBrandPrimary))
                   : const Icon(Icons.send_rounded),
-              label: Text(
-                isOnline ? 'Kirim Check-In' : 'Simpan ke Antrean Offline',
-              ),
+              label: Text(isOnline ? 'Kirim Check-In' : 'Simpan ke Antrean Tanpa Sinyal'),
             ),
             const SizedBox(height: CivicTokens.spaceSm),
             OutlinedButton(
-              onPressed: _isSubmitting
-                  ? null
-                  : () => Navigator.of(context).pop(),
+              onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
               child: const Text('Ambil Ulang Foto'),
             ),
           ],

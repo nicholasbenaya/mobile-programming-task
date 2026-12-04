@@ -19,6 +19,8 @@ import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
 
 class _FakeForensicPhotoService extends ForensicPhotoService {
   _FakeForensicPhotoService({this.photoToReturn});
@@ -27,9 +29,7 @@ class _FakeForensicPhotoService extends ForensicPhotoService {
   int captureCalls = 0;
 
   @override
-  Future<ProcessedForensicPhoto?> captureLivePhotoAndProcess({
-    required String clientEventId,
-  }) async {
+  Future<ProcessedForensicPhoto?> captureLivePhotoAndProcess({required String clientEventId}) async {
     captureCalls++;
     return photoToReturn;
   }
@@ -39,25 +39,15 @@ class _FakeCheckinRepository implements CheckinRepository {
   _FakeCheckinRepository({this.simulateOffline = false});
 
   bool simulateOffline;
-  final List<CheckinSubmissionDraft> submittedDrafts =
-      <CheckinSubmissionDraft>[];
+  final List<CheckinSubmissionDraft> submittedDrafts = <CheckinSubmissionDraft>[];
   final List<OfflineQueueItem> _queue = <OfflineQueueItem>[];
   final _pendingCountController = StreamController<int>.broadcast();
   int syncNowCalls = 0;
 
-  void dispose() {
-    _pendingCountController.close();
-  }
-
-  void seedPendingItem(OfflineQueueItem item) {
-    _queue.add(item);
-    _pendingCountController.add(_queue.length);
-  }
+  void dispose() => _pendingCountController.close();
 
   @override
-  Future<CheckinSubmitOutcome> submitCheckin(
-    CheckinSubmissionDraft draft,
-  ) async {
+  Future<CheckinSubmitOutcome> submitCheckin(CheckinSubmissionDraft draft) async {
     submittedDrafts.add(draft);
     if (simulateOffline) {
       final queued = OfflineQueueItem(
@@ -82,7 +72,7 @@ class _FakeCheckinRepository implements CheckinRepository {
       siteId: draft.siteId,
       checkpointId: draft.checkpointId,
       officerId: 'officer-1',
-      qrTokenVersionScanned: 1,
+      qrTokenVersionScanned: draft.isQrDamagedBypass ? 0 : 1,
       photoPath: '${draft.siteId}/checkins/officer-1/${draft.clientEventId}.jpg',
       photoSha256: draft.photoSha256,
       capturedAtClient: draft.capturedAtClient,
@@ -94,9 +84,13 @@ class _FakeCheckinRepository implements CheckinRepository {
       isMocked: draft.isMocked,
       isOfflineSubmission: false,
       officerNote: draft.officerNote,
-      autoStatus: AutoVerificationStatus.autoVerified,
-      flagReasons: const <CheckinFlagReason>[],
-      effectiveStatus: EffectiveCheckinStatus.autoVerified,
+      autoStatus: draft.isQrDamagedBypass ? AutoVerificationStatus.flaggedReview : AutoVerificationStatus.autoVerified,
+      flagReasons: draft.isQrDamagedBypass
+          ? const <CheckinFlagReason>[CheckinFlagReason.qrBypassedDamaged]
+          : const <CheckinFlagReason>[],
+      effectiveStatus: draft.isQrDamagedBypass
+          ? EffectiveCheckinStatus.flaggedReview
+          : EffectiveCheckinStatus.autoVerified,
       createdAt: draft.capturedAtClient,
     );
     return CheckinSubmitOutcome(syncedCheckin: checkin);
@@ -109,11 +103,8 @@ class _FakeCheckinRepository implements CheckinRepository {
   }
 
   @override
-  Future<List<OfflineQueueItem>> fetchPendingOfflineItems(String siteId) async {
-    return _queue
-        .where((item) => item.siteId == siteId)
-        .toList(growable: false);
-  }
+  Future<List<OfflineQueueItem>> fetchPendingOfflineItems(String siteId) async =>
+      _queue.where((item) => item.siteId == siteId).toList(growable: false);
 
   @override
   Future<SyncRunSummary> syncNow() async {
@@ -121,31 +112,20 @@ class _FakeCheckinRepository implements CheckinRepository {
     final synced = _queue.length;
     _queue.clear();
     _pendingCountController.add(0);
-    return SyncRunSummary(
-      syncedCount: synced,
-      failedCount: 0,
-      remainingCount: 0,
-    );
+    return SyncRunSummary(syncedCount: synced, failedCount: 0, remainingCount: 0);
   }
 
   @override
-  Stream<List<PatrolCheckin>> watchShiftCheckins({
-    required String siteId,
-    DateTime? since,
-    String? officerId,
-  }) => Stream.value(const <PatrolCheckin>[]);
+  Stream<List<PatrolCheckin>> watchShiftCheckins({required String siteId, DateTime? since, String? officerId}) =>
+      Stream.value(const <PatrolCheckin>[]);
 
   @override
-  Future<List<PatrolCheckin>> fetchAuditQueue({
-    required String siteId,
-    AuditQueueFilter filter = const AuditQueueFilter(),
-  }) async => const <PatrolCheckin>[];
+  Future<List<PatrolCheckin>> fetchAuditQueue({required String siteId, AuditQueueFilter filter = const AuditQueueFilter()}) async =>
+      const <PatrolCheckin>[];
 
   @override
-  Future<String> getEvidenceSignedUrl(
-    String storagePath, {
-    Duration expiresIn = const Duration(minutes: 15),
-  }) async => 'https://example.invalid/signed.jpg';
+  Future<String> getEvidenceSignedUrl(String storagePath, {Duration expiresIn = const Duration(minutes: 15)}) async =>
+      'https://example.invalid/signed.jpg';
 
   @override
   Future<PatrolCheckin> reviewCheckinManual({
@@ -155,13 +135,10 @@ class _FakeCheckinRepository implements CheckinRepository {
   }) => throw UnimplementedError();
 
   @override
-  Future<List<CheckinAuditLog>> fetchCheckinAuditLogs(String checkinId) async =>
-      const <CheckinAuditLog>[];
+  Future<List<CheckinAuditLog>> fetchCheckinAuditLogs(String checkinId) async => const <CheckinAuditLog>[];
 
   @override
-  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
-    String emptyHouseWatchId,
-  ) async => const <PatrolCheckin>[];
+  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(String emptyHouseWatchId) async => const <PatrolCheckin>[];
 }
 
 class _StubCheckpointRepository implements CheckpointRepository {
@@ -170,16 +147,11 @@ class _StubCheckpointRepository implements CheckpointRepository {
   final List<Checkpoint> _checkpoints;
 
   @override
-  Stream<List<Checkpoint>> watchCheckpoints(
-    String siteId, {
-    bool activeOnly = false,
-  }) => Stream.value(_checkpoints);
+  Stream<List<Checkpoint>> watchCheckpoints(String siteId, {bool activeOnly = false}) => Stream.value(_checkpoints);
 
   @override
-  Future<List<CheckpointPatrolSummary>> fetchPatrolSummary({
-    required String siteId,
-    DateTime? since,
-  }) async => const <CheckpointPatrolSummary>[];
+  Future<List<CheckpointPatrolSummary>> fetchPatrolSummary({required String siteId, DateTime? since}) async =>
+      const <CheckpointPatrolSummary>[];
 
   @override
   Future<Checkpoint> createCheckpoint({
@@ -210,16 +182,13 @@ class _StubCheckpointRepository implements CheckpointRepository {
   }) => throw UnimplementedError();
 
   @override
-  Future<void> deactivateCheckpoint(String checkpointId) =>
-      throw UnimplementedError();
+  Future<void> deactivateCheckpoint(String checkpointId) => throw UnimplementedError();
 
   @override
-  Future<CheckpointQrPayload> getAdminQrPayload(String checkpointId) =>
-      throw UnimplementedError();
+  Future<CheckpointQrPayload> getAdminQrPayload(String checkpointId) => throw UnimplementedError();
 
   @override
-  Future<CheckpointQrPayload> regenerateQrToken(String checkpointId) =>
-      throw UnimplementedError();
+  Future<CheckpointQrPayload> regenerateQrToken(String checkpointId) => throw UnimplementedError();
 }
 
 const String _siteId = '11111111-1111-1111-1111-111111111111';
@@ -284,185 +253,212 @@ void main() {
     });
   }
 
-  group('3-step Officer Forensic Check-In flow', () {
-    testWidgets(
-      'completes QR scan -> mandatory live camera -> forensic confirmation -> offline queue + manual sync',
-      (tester) async {
-        await setPhoneViewport(tester);
-        final cp = _checkpoint();
-        final checkinRepo = _FakeCheckinRepository(simulateOffline: true);
-        addTearDown(checkinRepo.dispose);
+  group('3-step V3 Officer Forensic & QR-Damaged Check-In flow', () {
+    testWidgets('completes QR scan -> Dual-GPS Camera HUD -> confirm -> Antrean Tanpa Sinyal + sync', (tester) async {
+      await setPhoneViewport(tester);
+      final cp = _checkpoint();
+      final checkinRepo = _FakeCheckinRepository(simulateOffline: true);
+      addTearDown(checkinRepo.dispose);
 
-        final fakePhoto = ProcessedForensicPhoto(
-          localFilePath: 'nonexistent_test_photo.jpg',
-          sha256Hex:
-              'a3f9c1209b4e8d71c6f20a145d3c8e7f9012a4b6c8d0e2f4a6b8c0d2e4f68b4d',
-          sizeBytes: 245760,
-          capturedAtUtc: DateTime.utc(2026, 11, 29, 15, 34, 9),
-          monotonicMs: 4200,
-        );
-        final photoService = _FakeForensicPhotoService(
-          photoToReturn: fakePhoto,
-        );
-        final reading = LocationReading(
-          latitude: -7.28254,
-          longitude: 112.79550,
-          accuracyMeters: 12.0,
-          isMocked: false,
-          capturedAtUtc: DateTime.utc(2026, 11, 29, 15, 34, 9),
-          monotonicMs: 4200,
-        );
+      final nowUtc = DateTime.now().toUtc();
+      final fakePhoto = ProcessedForensicPhoto(
+        localFilePath: 'nonexistent_test_photo.jpg',
+        sha256Hex: 'a3f9c1209b4e8d71c6f20a145d3c8e7f9012a4b6c8d0e2f4a6b8c0d2e4f68b4d',
+        sizeBytes: 245760,
+        capturedAtUtc: nowUtc,
+        monotonicMs: 4200,
+      );
+      final photoService = _FakeForensicPhotoService(photoToReturn: fakePhoto);
+      final reading = LocationReading(
+        latitude: -7.28254,
+        longitude: 112.79550,
+        accuracyMeters: 12.0,
+        isMocked: false,
+        capturedAtUtc: nowUtc,
+        monotonicMs: 4200,
+      );
 
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              checkpointRepositoryProvider.overrideWithValue(
-                _StubCheckpointRepository([cp]),
-              ),
-              checkinRepositoryProvider.overrideWithValue(checkinRepo),
-              forensicPhotoServiceProvider.overrideWithValue(photoService),
-              mapNetworkTilesEnabledProvider.overrideWithValue(false),
-              isOnlineProvider.overrideWith((ref) => Stream<bool>.value(false)),
-              liveLocationProvider.overrideWith(
-                (ref) => Stream<LocationReading?>.value(reading),
-              ),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.dark(),
-              home: Scaffold(
-                body: PatrolMapScreen(
-                  activeMembership: _officerMembership(),
-                  qrScannerBuilder: (context, onDetected, torchOn) => Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(torchOn ? 'Senter Aktif' : 'Senter Mati'),
-                        FilledButton(
-                          onPressed: () => onDetected('INVALID-QR'),
-                          child: const Text('Simulasi QR Salah'),
-                        ),
-                        FilledButton(
-                          onPressed: () => onDetected(_validQrPayload),
-                          child: const Text('Simulasi QR Valid'),
-                        ),
-                      ],
-                    ),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            checkpointRepositoryProvider.overrideWithValue(_StubCheckpointRepository([cp])),
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+            forensicPhotoServiceProvider.overrideWithValue(photoService),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            isOnlineProvider.overrideWith((ref) => Stream<bool>.value(false)),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(reading)),
+            activeSosEventsProvider(_siteId).overrideWith((ref) => Stream.value(const [])),
+            emptyHouseWatchesProvider(_siteId).overrideWith((ref) => Stream.value(const [])),
+            mapShiftCheckinsProvider(_siteId).overrideWith((ref) => Stream<List<PatrolCheckin>>.value(const [])),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: PatrolMapScreen(
+                activeMembership: _officerMembership(),
+                qrScannerBuilder: (context, onDetected, torchOn) => Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(torchOn ? 'Senter Aktif' : 'Senter Mati'),
+                      FilledButton(onPressed: () => onDetected('INVALID-QR'), child: const Text('Simulasi QR Salah')),
+                      FilledButton(onPressed: () => onDetected(_validQrPayload), child: const Text('Simulasi QR Valid')),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        // Launch Step 1 from Officer map CTA.
-        await tester.tap(find.text('Scan Pos Patroli'));
-        await tester.pumpAndSettle();
-        expect(find.byType(QrScanScreen), findsOneWidget);
+      await tester.tap(find.text('Pindai QR & Ambil Foto'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrScanScreen), findsOneWidget);
+      expect(find.textContaining('Dalam Radius POS-01'), findsOneWidget);
 
-        // Toggle torch and verify invalid QR shows clear error.
-        await tester.tap(find.byIcon(Icons.flash_off_rounded));
-        await tester.pump();
-        expect(find.text('Senter Aktif'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.flash_off_rounded));
+      await tester.pump();
+      expect(find.text('Senter Aktif'), findsOneWidget);
 
-        await tester.tap(find.text('Simulasi QR Salah'));
-        await tester.pump();
-        expect(
-          find.textContaining('Format stiker QR tidak dikenali'),
-          findsOneWidget,
-        );
+      await tester.tap(find.text('Simulasi QR Salah'));
+      await tester.pump();
+      expect(find.textContaining('Format stiker QR tidak dikenali'), findsOneWidget);
 
-        // Scan valid QR -> enters Step 2 (ForensicCameraScreen).
-        await tester.tap(find.text('Simulasi QR Valid'));
-        await tester.pumpAndSettle();
-        expect(find.byType(ForensicCameraScreen), findsOneWidget);
-        expect(find.text('Ambil Foto Langsung (Kamera)'), findsOneWidget);
-        expect(find.textContaining('Galeri'), findsNothing);
-        expect(find.text('Offline (Antrean Lokal)'), findsOneWidget);
+      await tester.tap(find.text('Simulasi QR Valid'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ForensicCameraScreen), findsOneWidget);
+      expect(find.text('Ambil Foto Langsung (Kamera)'), findsOneWidget);
+      expect(find.textContaining('Galeri'), findsNothing);
+      expect(find.text('Tanpa Sinyal'), findsOneWidget);
 
-        // Capture live photo -> opens Step 3 (CheckinConfirmSheet).
-        await tester.tap(find.text('Ambil Foto Langsung (Kamera)'));
-        await tester.pumpAndSettle();
-        expect(photoService.captureCalls, 1);
-        expect(find.text('Siap Terverifikasi'), findsOneWidget);
-        expect(find.text('22:34:09 WIB'), findsOneWidget);
-        expect(find.text('a3f9c120...f68b4d'), findsOneWidget);
+      await tester.tap(find.text('Ambil Foto Langsung (Kamera)'));
+      await tester.pumpAndSettle();
+      expect(photoService.captureCalls, 1);
+      expect(find.text('Siap Terverifikasi'), findsOneWidget);
+      expect(find.text(formatForensicWibTime(nowUtc)), findsOneWidget);
+      expect(find.text('a3f9c120...f68b4d'), findsOneWidget);
 
-        await tester.enterText(
-          find.byType(TextField),
-          'Gerbang terkunci rapat',
-        );
-        await tester.ensureVisible(find.text('Simpan ke Antrean Offline'));
-        await tester.tap(find.text('Simpan ke Antrean Offline'));
-        await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Gerbang terkunci rapat');
+      await tester.ensureVisible(find.text('Simpan ke Antrean Tanpa Sinyal'));
+      await tester.tap(find.text('Simpan ke Antrean Tanpa Sinyal'));
+      await tester.pumpAndSettle();
 
-        expect(checkinRepo.submittedDrafts, hasLength(1));
-        expect(
-          checkinRepo.submittedDrafts.first.officerNote,
-          'Gerbang terkunci rapat',
-        );
+      expect(checkinRepo.submittedDrafts, hasLength(1));
+      expect(checkinRepo.submittedDrafts.first.officerNote, 'Gerbang terkunci rapat');
+      expect(checkinRepo.submittedDrafts.first.isQrDamagedBypass, isFalse);
 
-        // Persistent offline pending-sync pill now appears on Officer map header.
-        expect(find.text('1 Menunggu Sinkronisasi'), findsOneWidget);
+      expect(find.text('1 Tersimpan Tanpa Sinyal'), findsOneWidget);
 
-        await tester.tap(find.text('Buka Antrean'));
-        await tester.pumpAndSettle();
-        expect(find.text('Antrean Sinkronisasi Offline'), findsOneWidget);
-        expect(find.text('Pos Gerbang Utama'), findsWidgets);
+      await tester.tap(find.text('Buka Antrean'));
+      await tester.pumpAndSettle();
+      expect(find.text('Antrean Tanpa Sinyal'), findsOneWidget);
+      expect(find.textContaining('Diambil pukul'), findsWidgets);
 
-        await tester.tap(find.text('Sinkronkan Sekarang'));
-        await tester.pumpAndSettle();
+      await tester.tap(find.text('Sinkronkan Semua Sekarang'));
+      await tester.pumpAndSettle();
 
-        expect(tester.takeException(), isNull);
-        expect(checkinRepo.syncNowCalls, 1);
-        expect(
-          find.textContaining('Sinkronisasi selesai: 1 berhasil, 0 tersisa.'),
-          findsOneWidget,
-        );
-      },
-    );
+      expect(tester.takeException(), isNull);
+      expect(checkinRepo.syncNowCalls, 1);
+      expect(find.textContaining('Sinkronisasi selesai: 1 berhasil dikirim, 0 tersisa.'), findsOneWidget);
+    });
 
-    testWidgets(
-      'cannot bypass live photo capture when officer cancels camera',
-      (tester) async {
-        await setPhoneViewport(tester);
-        final photoService = _FakeForensicPhotoService(photoToReturn: null);
-        final checkinRepo = _FakeCheckinRepository();
-        addTearDown(checkinRepo.dispose);
+    testWidgets('in-radius Laporkan Stiker QR Rusak / Hilang bypass submits isQrDamagedBypass == true', (tester) async {
+      await setPhoneViewport(tester);
+      final cp = _checkpoint();
+      final checkinRepo = _FakeCheckinRepository(simulateOffline: false);
+      addTearDown(checkinRepo.dispose);
 
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              checkinRepositoryProvider.overrideWithValue(checkinRepo),
-              forensicPhotoServiceProvider.overrideWithValue(photoService),
-              isOnlineProvider.overrideWith((ref) => Stream<bool>.value(true)),
-              liveLocationProvider.overrideWith(
-                (ref) => Stream<LocationReading?>.value(null),
-              ),
-            ],
-            child: MaterialApp(
-              theme: AppTheme.light(),
-              home: ForensicCameraScreen(
-                site: _site(),
-                checkpoint: _checkpoint(),
-                qrRawPayload: _validQrPayload,
-              ),
+      final nowUtc = DateTime.now().toUtc();
+      final fakePhoto = ProcessedForensicPhoto(
+        localFilePath: 'nonexistent_damaged_qr.jpg',
+        sha256Hex: 'b4e8d71c6f20a145d3c8e7f9012a4b6c8d0e2f4a6b8c0d2e4f68b4da3f9c1209',
+        sizeBytes: 198400,
+        capturedAtUtc: nowUtc,
+        monotonicMs: 5100,
+      );
+      final photoService = _FakeForensicPhotoService(photoToReturn: fakePhoto);
+      final inRadiusReading = LocationReading(
+        latitude: -7.28252,
+        longitude: 112.79549,
+        accuracyMeters: 10.0,
+        isMocked: false,
+        capturedAtUtc: nowUtc,
+        monotonicMs: 5000,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+            forensicPhotoServiceProvider.overrideWithValue(photoService),
+            isOnlineProvider.overrideWith((ref) => Stream<bool>.value(true)),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(inRadiusReading)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: QrScanScreen(
+              site: _site(),
+              checkpoints: [cp],
+              scannerBuilder: (_, _, _) => const Center(child: Text('Kamera QR')),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        await tester.tap(find.text('Ambil Foto Langsung (Kamera)'));
-        await tester.pumpAndSettle();
+      expect(find.textContaining('Dalam Radius POS-01'), findsOneWidget);
+      await tester.tap(find.text('Laporkan Stiker QR Rusak / Hilang'));
+      await tester.pumpAndSettle();
 
-        expect(tester.takeException(), isNull);
-        expect(checkinRepo.submittedDrafts, isEmpty);
-        expect(find.text('Kirim Check-In'), findsNothing);
-        expect(
-          find.textContaining('Foto langsung dari kamera wajib diambil'),
-          findsOneWidget,
-        );
-      },
-    );
+      expect(find.byType(ForensicCameraScreen), findsOneWidget);
+      expect(find.textContaining('Stiker QR Rusak · Wajib Foto Kondisi Pos'), findsOneWidget);
+
+      await tester.tap(find.text('Ambil Foto Langsung (Kamera)'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Stiker QR terkelupas hujan');
+      await tester.ensureVisible(find.text('Kirim Check-In'));
+      await tester.tap(find.text('Kirim Check-In'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(checkinRepo.submittedDrafts, hasLength(1));
+      expect(checkinRepo.submittedDrafts.first.isQrDamagedBypass, isTrue);
+      expect(checkinRepo.submittedDrafts.first.qrRawPayload, isEmpty);
+      expect(checkinRepo.submittedDrafts.first.officerNote, 'Stiker QR terkelupas hujan');
+    });
+
+    testWidgets('cannot bypass live photo capture when officer cancels camera', (tester) async {
+      await setPhoneViewport(tester);
+      final photoService = _FakeForensicPhotoService(photoToReturn: null);
+      final checkinRepo = _FakeCheckinRepository();
+      addTearDown(checkinRepo.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+            forensicPhotoServiceProvider.overrideWithValue(photoService),
+            isOnlineProvider.overrideWith((ref) => Stream<bool>.value(true)),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(null)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: ForensicCameraScreen(site: _site(), checkpoint: _checkpoint(), qrRawPayload: _validQrPayload),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ambil Foto Langsung (Kamera)'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(checkinRepo.submittedDrafts, isEmpty);
+      expect(find.text('Kirim Check-In'), findsNothing);
+      expect(find.textContaining('Foto langsung dari kamera wajib diambil'), findsOneWidget);
+    });
   });
 }

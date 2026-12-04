@@ -3,14 +3,15 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
-import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 
-/// Bottom sheet displaying checkpoint status, live Haversine distance, and role-scoped actions.
+/// Borderless V3 bottom sheet displaying checkpoint status, live distance, and role-scoped actions.
 class CheckpointDetailSheet extends StatelessWidget {
   const CheckpointDetailSheet({
     super.key,
@@ -19,6 +20,7 @@ class CheckpointDetailSheet extends StatelessWidget {
     required this.visualStatus,
     this.summary,
     this.userLocation,
+    this.verifiedInCurrentRound = false,
     this.onFocusMap,
     this.onStartCheckin,
     this.onOpenQrPoster,
@@ -32,6 +34,7 @@ class CheckpointDetailSheet extends StatelessWidget {
   final CheckpointVisualStatus visualStatus;
   final CheckpointPatrolSummary? summary;
   final LocationReading? userLocation;
+  final bool verifiedInCurrentRound;
   final VoidCallback? onFocusMap;
   final VoidCallback? onStartCheckin;
   final VoidCallback? onOpenQrPoster;
@@ -43,6 +46,11 @@ class CheckpointDetailSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
+    final statusLabel = collectiveCheckpointStatusLabel(
+      visualStatus,
+      role: role,
+      verifiedInCurrentRound: verifiedInCurrentRound,
+    );
 
     double? distanceMeters;
     bool? withinRadius;
@@ -58,48 +66,6 @@ class CheckpointDetailSheet extends StatelessWidget {
         radiusMeters: checkpoint.radiusMeters,
       );
     }
-
-    final forensicEntries = <ForensicEntry>[
-      ForensicEntry(
-        label: 'Kode Pos',
-        value: checkpoint.code,
-        icon: Icons.tag_outlined,
-      ),
-      ForensicEntry(
-        label: 'Koordinat',
-        value: ForensicStrip.formatCoordinates(
-          checkpoint.latitude,
-          checkpoint.longitude,
-        ),
-        icon: Icons.my_location_outlined,
-      ),
-      ForensicEntry(
-        label: 'Radius Geofence',
-        value: '${checkpoint.radiusMeters} m',
-        icon: Icons.radar_outlined,
-      ),
-      if (distanceMeters != null)
-        ForensicEntry(
-          label: 'Jarak Anda',
-          value:
-              '${distanceMeters.toStringAsFixed(1)} m (${withinRadius! ? 'Dalam Radius' : 'Luar Radius'})',
-          icon: Icons.straighten_outlined,
-          isAlert: !withinRadius,
-        ),
-      if (checkpoint.targetTimeLocal != null &&
-          checkpoint.targetTimeLocal!.trim().isNotEmpty)
-        ForensicEntry(
-          label: 'Target Scan',
-          value: '${checkpoint.targetTimeLocal} WIB',
-          icon: Icons.schedule_outlined,
-        ),
-      if (role == SiteRole.admin)
-        ForensicEntry(
-          label: 'Versi QR',
-          value: 'v${checkpoint.qrTokenVersion}',
-          icon: Icons.qr_code_2_outlined,
-        ),
-    ];
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -123,7 +89,7 @@ class CheckpointDetailSheet extends StatelessWidget {
                       Text(checkpoint.name, style: textTheme.titleLarge),
                       const SizedBox(height: CivicTokens.spaceXs),
                       StatusBadge.custom(
-                        label: visualStatus.labelId,
+                        label: statusLabel,
                         icon: visualStatus.icon,
                         tone: visualStatus.badgeTone,
                         compact: true,
@@ -143,13 +109,42 @@ class CheckpointDetailSheet extends StatelessWidget {
               Text(checkpoint.description, style: textTheme.bodyMedium),
             ],
             const SizedBox(height: CivicTokens.spaceMd),
-            ForensicStrip(entries: forensicEntries),
+            Material(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+              child: Padding(
+                padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                child: Wrap(
+                  spacing: CivicTokens.spaceMd,
+                  runSpacing: CivicTokens.spaceSm,
+                  children: [
+                    _InfoChip(label: 'Kode Pos', value: checkpoint.code),
+                    _InfoChip(
+                      label: 'Radius',
+                      value: '${checkpoint.radiusMeters} m',
+                    ),
+                    if (distanceMeters != null)
+                      _InfoChip(
+                        label: 'Jarak Anda',
+                        value:
+                            '${distanceMeters.toStringAsFixed(1)} m (${withinRadius! ? 'Dalam Radius' : 'Luar Radius'})',
+                        isAlert: !withinRadius,
+                      ),
+                    if (role == SiteRole.admin)
+                      _InfoChip(
+                        label: 'Versi Stiker QR',
+                        value: 'v${checkpoint.qrTokenVersion}',
+                      ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: CivicTokens.spaceMd),
             Text(
               summary != null && summary!.verifiedCount > 0
                   ? 'Terverifikasi ${summary!.verifiedCount} kali dalam 24 jam terakhir.'
-                  : 'Belum ada check-in terverifikasi dalam 24 jam terakhir.',
-              style: textTheme.bodyMedium,
+                  : 'Belum ada pemeriksaan terverifikasi dalam 24 jam terakhir.',
+              style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
             ),
             const SizedBox(height: CivicTokens.spaceXl),
             if (role == SiteRole.admin) ...[
@@ -160,7 +155,8 @@ class CheckpointDetailSheet extends StatelessWidget {
               ),
               const SizedBox(height: CivicTokens.spaceSm),
               OutlinedButton.icon(
-                onPressed: onOpenAudit ??
+                onPressed:
+                    onOpenAudit ??
                     () {
                       final navigator = Navigator.of(context);
                       navigator.pop();
@@ -190,7 +186,8 @@ class CheckpointDetailSheet extends StatelessWidget {
                       label: const Text('Edit Pos'),
                     ),
                   ),
-                  if (checkpoint.isActive && onDeactivateCheckpoint != null) ...[
+                  if (checkpoint.isActive &&
+                      onDeactivateCheckpoint != null) ...[
                     const SizedBox(width: CivicTokens.spaceSm),
                     Expanded(
                       child: OutlinedButton.icon(
@@ -211,7 +208,7 @@ class CheckpointDetailSheet extends StatelessWidget {
             ] else if (role == SiteRole.officer) ...[
               if (withinRadius == false) ...[
                 Text(
-                  'Anda berada di luar radius pos. Check-in tetap bisa dikirim namun akan ditandai untuk tinjauan Admin.',
+                  'Anda berada di luar radius pos. Pemeriksaan tetap bisa dikirim namun akan ditandai untuk tinjauan pengurus.',
                   style: textTheme.bodySmall?.copyWith(
                     color: tokens.statusFlagged,
                   ),
@@ -221,7 +218,7 @@ class CheckpointDetailSheet extends StatelessWidget {
               FilledButton.icon(
                 onPressed: onStartCheckin,
                 icon: const Icon(Icons.qr_code_scanner_rounded),
-                label: const Text('Scan QR & Ambil Foto'),
+                label: const Text('Pindai QR & Ambil Foto'),
               ),
               const SizedBox(height: CivicTokens.spaceSm),
               OutlinedButton.icon(
@@ -238,6 +235,89 @@ class CheckpointDetailSheet extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({
+    required this.label,
+    required this.value,
+    this.isAlert = false,
+  });
+
+  final String label;
+  final String value;
+  final bool isAlert;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: textTheme.labelSmall?.copyWith(color: tokens.inkSecondary)),
+        Text(
+          value,
+          style: textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: isAlert ? tokens.statusFlagged : tokens.inkPrimary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Staff-only bottom sheet for approved Empty House priority pins on the V3 map.
+class EmptyHousePrioritySheet extends StatelessWidget {
+  const EmptyHousePrioritySheet({
+    super.key,
+    required this.watch,
+    required this.role,
+    this.onStartPhotoCheckin,
+  });
+
+  final EmptyHouseWatch watch;
+  final SiteRole role;
+  final VoidCallback? onStartPhotoCheckin;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.all(CivicTokens.spaceLg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Prioritas Rumah Kosong', style: textTheme.titleLarge),
+          const SizedBox(height: CivicTokens.spaceXs),
+          Text(watch.houseLabel, style: textTheme.titleMedium),
+          Text(
+            'Periode: ${formatIndonesianDate(watch.startDate)} - ${formatIndonesianDate(watch.endDate)}',
+            style: textTheme.bodyMedium,
+          ),
+          Text('Kontak Darurat: ${watch.emergencyContact}', style: textTheme.bodyMedium),
+          if (watch.notes.trim().isNotEmpty)
+            Text('Catatan: ${watch.notes}', style: textTheme.bodyMedium),
+          const SizedBox(height: CivicTokens.spaceLg),
+          if (role == SiteRole.officer && onStartPhotoCheckin != null) ...[
+            FilledButton.icon(
+              onPressed: onStartPhotoCheckin,
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: const Text('Ambil Foto Pemeriksaan Rumah'),
+            ),
+            const SizedBox(height: CivicTokens.spaceSm),
+          ],
+          OutlinedButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Tutup'),
+          ),
+        ],
       ),
     );
   }

@@ -6,11 +6,15 @@ import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/presentation/map/patrol_map_widgets.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
-/// Interactive OpenStreetMap canvas displaying checkpoint circles/markers, live GPS dot, and FABs.
+const Color _kEmptyHousePriorityPurpleLight = Color(0xFF7C3AED);
+const Color _kEmptyHousePriorityPurpleDark = Color(0xFFA78BFA);
+
+/// Interactive V3 OpenStreetMap canvas supporting progressive privacy across all 4 roles.
 class PatrolMapCanvas extends StatelessWidget {
   const PatrolMapCanvas({
     super.key,
@@ -31,6 +35,9 @@ class PatrolMapCanvas extends StatelessWidget {
     this.onTapSos,
     this.activeEmptyHouses = const <EmptyHouseWatch>[],
     this.onTapEmptyHouse,
+    this.ownEmptyHouse,
+    this.roundVerifiedCheckpointIds = const <String>{},
+    this.publicNearbySites = const <NearbySiteSummary>[],
   });
 
   final String siteId;
@@ -50,6 +57,9 @@ class PatrolMapCanvas extends StatelessWidget {
   final ValueChanged<SosEvent>? onTapSos;
   final List<EmptyHouseWatch> activeEmptyHouses;
   final ValueChanged<EmptyHouseWatch>? onTapEmptyHouse;
+  final EmptyHouseWatch? ownEmptyHouse;
+  final Set<String> roundVerifiedCheckpointIds;
+  final List<NearbySiteSummary> publicNearbySites;
 
   Color _circleColor(CivicTokens tokens, CheckpointVisualStatus status) {
     return switch (status) {
@@ -64,16 +74,21 @@ class PatrolMapCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final emptyHousePinColor = isDark
+        ? _kEmptyHousePriorityPurpleDark
+        : _kEmptyHousePriorityPurpleLight;
+    final emptyHouseIconColor = isDark ? const Color(0xFF0F172A) : Colors.white;
 
     return Stack(
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(color: tokens.surfaceSubtle),
+        ColoredBox(
+          color: tokens.surfaceSubtle,
           child: FlutterMap(
             mapController: mapController,
             options: MapOptions(
               initialCenter: initialCenter,
-              initialZoom: 16,
+              initialZoom: publicNearbySites.isNotEmpty ? 14.2 : 16,
               onTap: (_, point) => onTapMap(point),
             ),
             children: [
@@ -84,6 +99,15 @@ class PatrolMapCanvas extends StatelessWidget {
                 ),
               CircleLayer(
                 circles: [
+                  for (final near in publicNearbySites)
+                    CircleMarker(
+                      point: LatLng(near.centerLat, near.centerLng),
+                      radius: 160,
+                      useRadiusInMeter: true,
+                      color: tokens.statusVerified.withValues(alpha: 0.18),
+                      borderColor: tokens.statusVerified,
+                      borderStrokeWidth: 2,
+                    ),
                   for (final cp in checkpoints)
                     if (cp.isActive)
                       CircleMarker(
@@ -95,6 +119,8 @@ class PatrolMapCanvas extends StatelessWidget {
                           resolveCheckpointVisualStatus(
                             checkpoint: cp,
                             summary: summaryById[cp.id],
+                            isVerifiedInCurrentRound:
+                                roundVerifiedCheckpointIds.contains(cp.id),
                           ),
                         ).withValues(alpha: 0.16),
                         borderColor: _circleColor(
@@ -102,6 +128,8 @@ class PatrolMapCanvas extends StatelessWidget {
                           resolveCheckpointVisualStatus(
                             checkpoint: cp,
                             summary: summaryById[cp.id],
+                            isVerifiedInCurrentRound:
+                                roundVerifiedCheckpointIds.contains(cp.id),
                           ),
                         ),
                         borderStrokeWidth: 1.5,
@@ -141,41 +169,68 @@ class PatrolMapCanvas extends StatelessWidget {
                         status: resolveCheckpointVisualStatus(
                           checkpoint: cp,
                           summary: summaryById[cp.id],
+                          isVerifiedInCurrentRound:
+                              roundVerifiedCheckpointIds.contains(cp.id),
                         ),
                         onTap: () => onTapCheckpoint(cp),
                       ),
                     ),
-                  // Privacy guard: Empty House pins are strictly visible to Admin & Officer only.
+                  // Privacy guard: site-wide Empty House purple priority pins are strictly Staff-only.
                   if (role.isStaff)
                     for (final watch in activeEmptyHouses)
                       Marker(
                         point: LatLng(watch.latitude, watch.longitude),
-                        width: 44,
-                        height: 44,
+                        width: 46,
+                        height: 46,
                         child: Tooltip(
-                          message: 'Rumah Kosong: ${watch.houseLabel}',
+                          message: 'Prioritas Rumah Kosong: ${watch.houseLabel}',
                           child: GestureDetector(
                             onTap: onTapEmptyHouse == null
                                 ? null
                                 : () => onTapEmptyHouse!(watch),
                             child: Container(
                               decoration: BoxDecoration(
-                                color: tokens.statusFlagged,
+                                color: emptyHousePinColor,
                                 shape: BoxShape.circle,
                                 border: Border.all(
                                   color: tokens.surface,
-                                  width: 2,
+                                  width: 2.5,
                                 ),
                               ),
                               child: Icon(
                                 Icons.home_work_outlined,
-                                color: tokens.onBrandPrimary,
+                                color: emptyHouseIconColor,
                                 size: 22,
                               ),
                             ),
                           ),
                         ),
                       ),
+                  // Active Resident sees ONLY their own monitored home pin.
+                  if (role == SiteRole.resident && ownEmptyHouse != null)
+                    Marker(
+                      point: LatLng(
+                        ownEmptyHouse!.latitude,
+                        ownEmptyHouse!.longitude,
+                      ),
+                      width: 44,
+                      height: 44,
+                      child: Tooltip(
+                        message: 'Rumah Saya: ${ownEmptyHouse!.houseLabel}',
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: tokens.brandPrimary,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: tokens.surface, width: 2.5),
+                          ),
+                          child: Icon(
+                            Icons.cottage_outlined,
+                            color: tokens.onBrandPrimary,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
                   for (final sos in activeSosEvents)
                     Marker(
                       point: LatLng(sos.latitude, sos.longitude),
@@ -217,10 +272,7 @@ class PatrolMapCanvas extends StatelessWidget {
                           decoration: BoxDecoration(
                             color: tokens.brandPrimary,
                             shape: BoxShape.circle,
-                            border: Border.all(
-                              color: tokens.surface,
-                              width: 3,
-                            ),
+                            border: Border.all(color: tokens.surface, width: 3),
                           ),
                         ),
                       ),
@@ -252,11 +304,11 @@ class PatrolMapCanvas extends StatelessWidget {
                   onPressed: onAdminAddAction,
                   icon: Icon(
                     isAdminPlacing
-                        ? Icons.add_location_alt_rounded
+                        ? Icons.my_location_rounded
                         : Icons.add_location_alt_outlined,
                   ),
                   label: Text(
-                    isAdminPlacing ? 'Pakai Pusat Peta' : 'Tambah Pos Patroli',
+                    isAdminPlacing ? 'Pakai Lokasi Saya' : 'Tambah Pos Patroli',
                   ),
                 ),
               ],

@@ -6,10 +6,12 @@ import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/local/offline_queue_dao.dart';
 import 'package:ronda_app/data/remote/dto_mappers.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
+import 'package:ronda_app/data/services/forensic_photo_service.dart';
 import 'package:ronda_app/data/services/sync_worker.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/repositories/checkin_repository.dart';
+import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Remote Supabase abstraction for check-ins, admin audit queries, signed URLs, and reviews.
@@ -39,13 +41,17 @@ abstract interface class CheckinRemoteDataSource implements CheckinRemoteUploade
   });
 
   Future<List<Map<String, dynamic>>> fetchCheckinAuditLogRows(String checkinId);
+
+  Future<List<Map<String, dynamic>>> fetchEmptyHouseCheckinRows(
+    String emptyHouseWatchId,
+  );
 }
 
 class _SupabaseCheckinRemoteDataSource implements CheckinRemoteDataSource {
   const _SupabaseCheckinRemoteDataSource(this._client);
 
   static const String _checkinSelect =
-      '*, checkpoints(code, name), officer:profiles!patrol_checkins_officer_id_fkey(full_name)';
+      '*, checkpoints(code, name), empty_house_watches(house_label), officer:profiles!patrol_checkins_officer_id_fkey(full_name)';
 
   final SupabaseClient _client;
 
@@ -175,6 +181,9 @@ class _SupabaseCheckinRemoteDataSource implements CheckinRemoteDataSource {
     if (filter.checkpointId != null) {
       query = query.eq('checkpoint_id', filter.checkpointId!);
     }
+    if (filter.emptyHouseWatchId != null) {
+      query = query.eq('empty_house_watch_id', filter.emptyHouseWatchId!);
+    }
     if (filter.fromDate != null) {
       query = query.gte(
         'captured_at_client',
@@ -232,6 +241,18 @@ class _SupabaseCheckinRemoteDataSource implements CheckinRemoteDataSource {
         .order('created_at', ascending: true);
     return List<Map<String, dynamic>>.from(rows);
   }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchEmptyHouseCheckinRows(
+    String emptyHouseWatchId,
+  ) async {
+    final rows = await _client
+        .from('patrol_checkins')
+        .select(_checkinSelect)
+        .eq('empty_house_watch_id', emptyHouseWatchId)
+        .order('captured_at_client', ascending: false);
+    return List<Map<String, dynamic>>.from(rows);
+  }
 }
 
 class _CachedSignedUrl {
@@ -252,6 +273,8 @@ class OfflineCheckinRepository implements CheckinRepository {
     LocalPhotoReader? photoReader,
     LocalPhotoDeleter? photoDeleter,
     DateTime Function()? clock,
+    int Function()? monotonicClockMs,
+    String? monotonicSessionId,
   }) : this.withDataSource(
           remoteDataSource: _SupabaseCheckinRemoteDataSource(client),
           queueStore: queueStore,
@@ -260,6 +283,8 @@ class OfflineCheckinRepository implements CheckinRepository {
           photoReader: photoReader,
           photoDeleter: photoDeleter,
           clock: clock,
+          monotonicClockMs: monotonicClockMs,
+          monotonicSessionId: monotonicSessionId,
         );
 
   OfflineCheckinRepository.withDataSource({
@@ -270,11 +295,16 @@ class OfflineCheckinRepository implements CheckinRepository {
     LocalPhotoReader? photoReader,
     LocalPhotoDeleter? photoDeleter,
     DateTime Function()? clock,
+    int Function()? monotonicClockMs,
+    String? monotonicSessionId,
   })  : _remote = remoteDataSource,
         _connectivityMonitor = connectivityMonitor ?? ConnectivityPlusMonitor(),
         _photoReader = photoReader ?? _defaultReadPhoto,
         _photoDeleter = photoDeleter ?? _defaultDeletePhoto,
-        _clock = clock ?? _defaultUtcClock;
+        _clock = clock ?? _defaultUtcClock,
+        _monotonicClockMs = monotonicClockMs ?? MonotonicUptimeClock.nowMs,
+        _monotonicSessionId = monotonicSessionId ??
+            (monotonicClockMs == null ? MonotonicUptimeClock.sessionId : null);
 
   final CheckinRemoteDataSource _remote;
   final OfflineQueueStore _queueStore;
@@ -283,6 +313,8 @@ class OfflineCheckinRepository implements CheckinRepository {
   final LocalPhotoReader _photoReader;
   final LocalPhotoDeleter _photoDeleter;
   final DateTime Function() _clock;
+  final int Function() _monotonicClockMs;
+  final String? _monotonicSessionId;
   final Map<String, _CachedSignedUrl> _signedUrlCache =
       <String, _CachedSignedUrl>{};
 
@@ -322,12 +354,48 @@ class OfflineCheckinRepository implements CheckinRepository {
       );
     }
 
+    final hasCheckpoint = draft.checkpointId.trim().isNotEmpty;
+    final hasEmptyHouse = draft.isEmptyHouseCheckin;
+    if (hasCheckpoint == hasEmptyHouse) {
+      throw const ValidationFailure(
+        message:
+            'Check-in harus memilih tepat satu target: pos patroli atau rumah kosong.',
+        code: 'CHECKIN_INVALID_TARGET',
+      );
+    }
+
     final storagePath =
         '${draft.siteId}/checkins/$officerId/${draft.clientEventId}.jpg';
     final isOnline = await _connectivityMonitor.isOnline();
 
     if (!isOnline) {
       return _enqueueOffline(draft: draft, officerId: officerId);
+    }
+
+    final qrToPhotoDistance = draft.qrToPhotoDistanceMeters ??
+        (draft.qrScannedLat != null && draft.qrScannedLng != null
+            ? HaversineCalculator.distanceMeters(
+                lat1: draft.qrScannedLat!,
+                lng1: draft.qrScannedLng!,
+                lat2: draft.latitude,
+                lng2: draft.longitude,
+              )
+            : null);
+    final qrToPhotoSeconds = draft.qrToPhotoSeconds ??
+        (draft.qrScannedAt != null
+            ? draft.capturedAtClient
+                .toUtc()
+                .difference(draft.qrScannedAt!.toUtc())
+                .inSeconds
+                .abs()
+            : null);
+
+    int? resolvedMonotonicDeltaMs = draft.monotonicDeltaMs;
+    if (resolvedMonotonicDeltaMs == null && !draft.deviceRebooted) {
+      final delta = _monotonicClockMs() - draft.monotonicMs;
+      if (delta >= 0) {
+        resolvedMonotonicDeltaMs = delta;
+      }
     }
 
     try {
@@ -340,9 +408,24 @@ class OfflineCheckinRepository implements CheckinRepository {
       final synced = await _remote.submitCheckinRpc(<String, dynamic>{
         'client_event_id': draft.clientEventId,
         'site_id': draft.siteId,
-        'checkpoint_id': draft.checkpointId,
+        'checkpoint_id': hasCheckpoint ? draft.checkpointId.trim() : null,
+        if (hasEmptyHouse)
+          'empty_house_watch_id': draft.emptyHouseWatchId!.trim(),
         if (draft.scheduleId != null) 'schedule_id': draft.scheduleId,
         'qr_raw_payload': draft.qrRawPayload,
+        'is_qr_damaged_bypass': draft.isQrDamagedBypass,
+        if (draft.qrScannedLat != null) 'qr_scanned_lat': draft.qrScannedLat,
+        if (draft.qrScannedLng != null) 'qr_scanned_lng': draft.qrScannedLng,
+        if (draft.qrScannedAt != null)
+          'qr_scanned_at': draft.qrScannedAt!.toUtc().toIso8601String(),
+        'qr_to_photo_distance_m': ?qrToPhotoDistance,
+        'qr_to_photo_seconds': ?qrToPhotoSeconds,
+        'monotonic_delta_ms': ?resolvedMonotonicDeltaMs,
+        'device_rebooted': draft.deviceRebooted,
+        if (draft.exifCapturedAt != null)
+          'exif_captured_at': draft.exifCapturedAt!.toUtc().toIso8601String(),
+        if (draft.exifLat != null) 'exif_lat': draft.exifLat,
+        if (draft.exifLng != null) 'exif_lng': draft.exifLng,
         'photo_path': storagePath,
         'photo_sha256': draft.photoSha256,
         'captured_at_client': draft.capturedAtClient.toUtc().toIso8601String(),
@@ -375,17 +458,48 @@ class OfflineCheckinRepository implements CheckinRepository {
     required String officerId,
     String? lastError,
   }) async {
+    final qrToPhotoDistance = draft.qrToPhotoDistanceMeters ??
+        (draft.qrScannedLat != null && draft.qrScannedLng != null
+            ? HaversineCalculator.distanceMeters(
+                lat1: draft.qrScannedLat!,
+                lng1: draft.qrScannedLng!,
+                lat2: draft.latitude,
+                lng2: draft.longitude,
+              )
+            : null);
+    final qrToPhotoSeconds = draft.qrToPhotoSeconds ??
+        (draft.qrScannedAt != null
+            ? draft.capturedAtClient
+                .toUtc()
+                .difference(draft.qrScannedAt!.toUtc())
+                .inSeconds
+                .abs()
+            : null);
+
     final record = QueuedCheckinRecord(
       clientEventId: draft.clientEventId,
       siteId: draft.siteId,
-      checkpointId: draft.checkpointId,
+      checkpointId: draft.checkpointId.trim(),
+      emptyHouseWatchId: draft.emptyHouseWatchId?.trim(),
       scheduleId: draft.scheduleId,
       officerId: officerId,
       qrRawPayload: draft.qrRawPayload,
+      isQrDamagedBypass: draft.isQrDamagedBypass,
+      qrScannedLat: draft.qrScannedLat,
+      qrScannedLng: draft.qrScannedLng,
+      qrScannedAt: draft.qrScannedAt?.toUtc(),
+      qrToPhotoDistanceMeters: qrToPhotoDistance,
+      qrToPhotoSeconds: qrToPhotoSeconds,
       localPhotoPath: draft.localPhotoPath,
       photoSha256: draft.photoSha256,
       capturedAtClient: draft.capturedAtClient.toUtc(),
       monotonicMs: draft.monotonicMs,
+      capturedMonotonicMs: draft.monotonicMs,
+      monotonicSessionId: _monotonicSessionId,
+      deviceRebooted: draft.deviceRebooted,
+      exifCapturedAt: draft.exifCapturedAt?.toUtc(),
+      exifLat: draft.exifLat,
+      exifLng: draft.exifLng,
       latitude: draft.latitude,
       longitude: draft.longitude,
       accuracyMeters: draft.accuracyMeters,
@@ -535,6 +649,21 @@ class OfflineCheckinRepository implements CheckinRepository {
   Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
     String emptyHouseWatchId,
   ) async {
-    return const <PatrolCheckin>[];
+    final trimmedId = emptyHouseWatchId.trim();
+    if (trimmedId.isEmpty) {
+      throw const ValidationFailure(
+        message: 'ID pantauan rumah kosong tidak valid.',
+        code: 'EMPTY_HOUSE_INVALID_ID',
+      );
+    }
+
+    try {
+      final rows = await _remote.fetchEmptyHouseCheckinRows(trimmedId);
+      return rows
+          .map(DtoMappers.patrolCheckinFromMap)
+          .toList(growable: false);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
   }
 }

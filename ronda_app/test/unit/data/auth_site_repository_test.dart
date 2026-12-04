@@ -25,6 +25,11 @@ class _FakeAuthSiteDataSource implements AuthSiteDataSource {
   Map<String, dynamic>? lastSiteUpdates;
   Map<String, dynamic>? lastMemberUpdates;
   String? lastDeletedMembershipId;
+  String? lastResetEmail;
+  int deleteAccountCalls = 0;
+  bool throwOnSignOut = false;
+  Map<String, dynamic>? lastNearbyParams;
+  List<Map<String, dynamic>> nearbySiteRows = <Map<String, dynamic>>[];
   Object? nextError;
 
   List<Map<String, dynamic>> mySitesRows = <Map<String, dynamic>>[];
@@ -68,8 +73,38 @@ class _FakeAuthSiteDataSource implements AuthSiteDataSource {
 
   @override
   Future<void> signOut() async {
+    if (throwOnSignOut) {
+      throw const AuthException('Session already invalidated', statusCode: '401');
+    }
     _throwIfConfigured();
     user = null;
+  }
+
+  @override
+  Future<void> resetPasswordForEmail(String email) async {
+    _throwIfConfigured();
+    lastResetEmail = email;
+  }
+
+  @override
+  Future<void> rpcDeleteMyAccount() async {
+    _throwIfConfigured();
+    deleteAccountCalls++;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> rpcFindNearbyPublicSites({
+    required double latitude,
+    required double longitude,
+    required double radiusMeters,
+  }) async {
+    _throwIfConfigured();
+    lastNearbyParams = <String, dynamic>{
+      'p_lat': latitude,
+      'p_lng': longitude,
+      'p_radius_m': radiusMeters,
+    };
+    return nearbySiteRows;
   }
 
   @override
@@ -445,6 +480,59 @@ void main() {
         'created_at': '2026-06-01T10:00:00Z',
       });
       expect(watch.status, EmptyHouseStatus.active);
+
+      final emptyHouseCheckin = DtoMappers.patrolCheckinFromMap(<String, dynamic>{
+        'id': 'chk-eh-1',
+        'client_event_id': 'evt-eh-1',
+        'site_id': 'site-1',
+        'checkpoint_id': null,
+        'empty_house_watch_id': 'watch-1',
+        'empty_house_watches': <String, dynamic>{'house_label': 'Blok D-07'},
+        'officer_id': 'off-1',
+        'qr_token_version_scanned': 0,
+        'qr_scanned_lat': -7.2575,
+        'qr_scanned_lng': 112.7521,
+        'qr_to_photo_distance_m': 4.5,
+        'qr_to_photo_seconds': 25,
+        'is_qr_damaged_bypass': false,
+        'monotonic_delta_ms': 120000,
+        'device_rebooted': false,
+        'exif_captured_at': '2026-06-01T18:59:00Z',
+        'exif_lat': -7.2575,
+        'exif_lng': 112.7521,
+        'photo_path': 'site-1/checkins/off-1/evt-eh-1.jpg',
+        'photo_sha256': 'a' * 64,
+        'captured_at_client': '2026-06-01T18:59:00Z',
+        'synced_at_server': '2026-06-01T19:01:00Z',
+        'latitude': -7.2575,
+        'longitude': 112.7521,
+        'accuracy_m': 8.0,
+        'distance_m': 6.0,
+        'is_mocked': false,
+        'is_offline_submission': true,
+        'officer_note': 'Aman',
+        'auto_status': 'auto_verified',
+        'flag_reasons': <String>[],
+        'effective_status': 'auto_verified',
+        'created_at': '2026-06-01T19:01:00Z',
+      });
+      expect(emptyHouseCheckin.isEmptyHouseCheckin, isTrue);
+      expect(emptyHouseCheckin.checkpointIdOrNull, isNull);
+      expect(emptyHouseCheckin.emptyHouseLabel, 'Blok D-07');
+      expect(emptyHouseCheckin.monotonicDeltaMs, 120000);
+      expect(emptyHouseCheckin.exifLat, -7.2575);
+
+      final nearby = DtoMappers.nearbySiteSummaryFromMap(<String, dynamic>{
+        'id': 'site-2',
+        'name': 'Perumahan Melati',
+        'site_type': 'perumahan',
+        'center_lat': -7.26,
+        'center_lng': 112.75,
+        'default_geofence_m': 30,
+        'distance_m': 320.5,
+      });
+      expect(nearby.name, 'Perumahan Melati');
+      expect(nearby.distanceMeters, 320.5);
     });
   });
 
@@ -633,6 +721,79 @@ void main() {
       await expectLater(
         repo.regenerateInviteCode('site-1'),
         throwsA(isA<NetworkFailure>()),
+      );
+    });
+
+    test('sendPasswordResetEmail normalizes email and validates format', () async {
+      await repo.sendPasswordResetEmail(email: '  Warga@Example.ID ');
+      expect(dataSource.lastResetEmail, 'warga@example.id');
+
+      await expectLater(
+        repo.sendPasswordResetEmail(email: 'not-an-email'),
+        throwsA(
+          isA<ValidationFailure>().having(
+            (f) => f.code,
+            'code',
+            'AUTH_INVALID_EMAIL',
+          ),
+        ),
+      );
+    });
+
+    test('deleteMyAccount invokes delete_my_account RPC, clears session, and tolerates post-delete signOut errors', () async {
+      await repo.deleteMyAccount();
+      expect(dataSource.deleteAccountCalls, 1);
+      expect(dataSource.currentUser, isNull);
+
+      // Re-authenticate and verify post-delete signOut error does not fail deletion.
+      dataSource
+        ..user = const AuthSessionUser(id: 'user-2', email: 'u2@example.test')
+        ..throwOnSignOut = true;
+      await repo.deleteMyAccount();
+      expect(dataSource.deleteAccountCalls, 2);
+
+      // Unauthenticated call throws AuthFailure.
+      dataSource
+        ..user = null
+        ..throwOnSignOut = false;
+      await expectLater(
+        repo.deleteMyAccount(),
+        throwsA(isA<AuthFailure>()),
+      );
+    });
+
+    test('findNearbyActiveSites validates coordinates, clamps radius, and maps NearbySiteSummary rows', () async {
+      dataSource.nearbySiteRows = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'site-near-1',
+          'name': 'RT 01 Merdeka',
+          'site_type': 'rt_rw',
+          'center_lat': -6.2088,
+          'center_lng': 106.8456,
+          'default_geofence_m': 30,
+          'distance_m': 185.4,
+        },
+      ];
+
+      final sites = await repo.findNearbyActiveSites(
+        latitude: -6.208,
+        longitude: 106.845,
+        radiusMeters: 9000, // clamped to 5000
+      );
+      expect(sites, hasLength(1));
+      expect(sites.single.id, 'site-near-1');
+      expect(sites.single.distanceMeters, 185.4);
+      expect(dataSource.lastNearbyParams?['p_radius_m'], 5000.0);
+
+      await expectLater(
+        repo.findNearbyActiveSites(latitude: 120, longitude: 106.845),
+        throwsA(
+          isA<ValidationFailure>().having(
+            (f) => f.code,
+            'code',
+            'SITE_INVALID_COORDS',
+          ),
+        ),
       );
     });
   });

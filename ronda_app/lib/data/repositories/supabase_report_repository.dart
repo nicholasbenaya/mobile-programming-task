@@ -7,6 +7,7 @@ import 'package:ronda_app/data/local/offline_queue_dao.dart';
 import 'package:ronda_app/data/remote/dto_mappers.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
 import 'package:ronda_app/data/services/sync_worker.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/repositories/report_repository.dart';
@@ -36,6 +37,8 @@ abstract interface class ReportRemoteDataSource {
     required Map<String, dynamic> updates,
   });
 
+  Future<SiteRole?> fetchCallerSiteRole(String siteId);
+
   Stream<List<Map<String, dynamic>>> watchEmptyHouseRows(String siteId);
 
   Future<Map<String, dynamic>> insertEmptyHouseRow(
@@ -46,6 +49,14 @@ abstract interface class ReportRemoteDataSource {
     required String watchId,
     required Map<String, dynamic> updates,
   });
+
+  Future<Map<String, dynamic>> rpcReviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    required String note,
+  });
+
+  Stream<List<Map<String, dynamic>>> watchEmptyHouseCheckinRows(String watchId);
 
   Future<List<Map<String, dynamic>>> fetchProfilesByIds(List<String> userIds);
 }
@@ -68,8 +79,10 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
 
     Future<void> emitLatest() async {
       try {
-        var query =
-            _client.from('incident_reports').select().eq('site_id', siteId);
+        var query = _client
+            .from('incident_reports_feed')
+            .select()
+            .eq('site_id', siteId);
         if (filter.status != null) {
           query = query.eq('status', filter.status!.value);
         }
@@ -158,6 +171,25 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
   }
 
   @override
+  Future<SiteRole?> fetchCallerSiteRole(String siteId) async {
+    final userId = currentUserId;
+    if (userId == null || userId.isEmpty) {
+      return null;
+    }
+    final row = await _client
+        .from('site_memberships')
+        .select('role')
+        .eq('site_id', siteId)
+        .eq('user_id', userId)
+        .eq('status', 'active')
+        .maybeSingle();
+    final rawRole = row?['role'] as String?;
+    return rawRole != null && rawRole.isNotEmpty
+        ? SiteRole.fromValue(rawRole)
+        : null;
+  }
+
+  @override
   Stream<List<Map<String, dynamic>>> watchEmptyHouseRows(String siteId) {
     late final StreamController<List<Map<String, dynamic>>> controller;
     RealtimeChannel? channel;
@@ -234,6 +266,76 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
   }
 
   @override
+  Future<Map<String, dynamic>> rpcReviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    required String note,
+  }) async {
+    final result = await _client.rpc(
+      'review_empty_house_watch',
+      params: <String, dynamic>{
+        'p_watch_id': watchId,
+        'p_approve': approve,
+        'p_note': note,
+      },
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  @override
+  Stream<List<Map<String, dynamic>>> watchEmptyHouseCheckinRows(String watchId) {
+    late final StreamController<List<Map<String, dynamic>>> controller;
+    RealtimeChannel? channel;
+
+    Future<void> emitLatest() async {
+      try {
+        final rows = await _client
+            .from('patrol_checkins')
+            .select(
+              '*, checkpoints(code, name), empty_house_watches(house_label), officer:profiles!patrol_checkins_officer_id_fkey(full_name)',
+            )
+            .eq('empty_house_watch_id', watchId)
+            .order('captured_at_client', ascending: false);
+        if (!controller.isClosed) {
+          controller.add(List<Map<String, dynamic>>.from(rows));
+        }
+      } catch (error, stackTrace) {
+        if (!controller.isClosed) {
+          controller.addError(mapSupabaseError(error, stackTrace), stackTrace);
+        }
+      }
+    }
+
+    controller = StreamController<List<Map<String, dynamic>>>(
+      onListen: () {
+        emitLatest();
+        channel = _client
+            .channel('empty_house_checkins:$watchId')
+            .onPostgresChanges(
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'patrol_checkins',
+              filter: PostgresChangeFilter(
+                type: PostgresChangeFilterType.eq,
+                column: 'empty_house_watch_id',
+                value: watchId,
+              ),
+              callback: (_) => emitLatest(),
+            )
+            .subscribe();
+      },
+      onCancel: () async {
+        final active = channel;
+        if (active != null) {
+          await _client.removeChannel(active);
+        }
+      },
+    );
+
+    return controller.stream;
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> fetchProfilesByIds(
     List<String> userIds,
   ) async {
@@ -283,6 +385,10 @@ class SupabaseReportRepository implements ReportRepository {
         _clock = clock ?? _defaultUtcClock,
         _uuid = uuid ?? const Uuid();
 
+  static const String anonymousReporterLabel = 'Warga (Anonim)';
+  static const String _maskedReporterId =
+      '00000000-0000-0000-0000-000000000000';
+
   final ReportRemoteDataSource _remote;
   final OfflineQueueStore? _queueStore;
   final ConnectivityMonitor _connectivityMonitor;
@@ -290,6 +396,7 @@ class SupabaseReportRepository implements ReportRepository {
   final LocalPhotoDeleter _photoDeleter;
   final DateTime Function() _clock;
   final Uuid _uuid;
+  final Map<String, bool> _offlineAnonymousByEventId = <String, bool>{};
 
   static DateTime _defaultUtcClock() => DateTime.now().toUtc();
 
@@ -324,22 +431,46 @@ class SupabaseReportRepository implements ReportRepository {
         .watchIncidentReportRows(siteId: siteId, filter: filter)
         .asyncMap((rows) async {
       try {
+        final callerRole = await _remote.fetchCallerSiteRole(siteId);
+        final isCallerStaff = callerRole != null && callerRole.isStaff;
+        final callerId = _remote.currentUserId;
+
         final userIds = <String>{};
         for (final row in rows) {
+          final isAnonymous = row['is_anonymous'] == true;
           final reporter = row['reporter_id'] as String?;
           final handler = row['handled_by'] as String?;
-          if (reporter != null && reporter.isNotEmpty) {
+          final shouldMaskReporter = isAnonymous && !isCallerStaff;
+          if (!shouldMaskReporter &&
+              reporter != null &&
+              reporter.isNotEmpty &&
+              reporter != _maskedReporterId &&
+              row['reporter_name'] == null) {
             userIds.add(reporter);
           }
-          if (handler != null && handler.isNotEmpty) {
+          if (handler != null &&
+              handler.isNotEmpty &&
+              row['handled_by_name'] == null) {
             userIds.add(handler);
           }
         }
-        final names = await _fetchProfileNames(userIds.toList());
+        final names = await _fetchProfileNames(userIds.toList(growable: false));
         return rows.map((row) {
-          final enriched = Map<String, dynamic>.from(row)
-            ..['reporter_name'] = names[row['reporter_id']]
-            ..['handled_by_name'] = names[row['handled_by']];
+          final enriched = Map<String, dynamic>.from(row);
+          final isAnonymous = row['is_anonymous'] == true;
+          final rawReporterId = row['reporter_id'] as String?;
+
+          if (isAnonymous && !isCallerStaff) {
+            enriched['reporter_name'] = anonymousReporterLabel;
+            if (rawReporterId != null && rawReporterId != callerId) {
+              enriched['reporter_id'] = _maskedReporterId;
+            }
+          } else {
+            enriched['reporter_name'] =
+                (row['reporter_name'] as String?) ?? names[rawReporterId];
+          }
+          enriched['handled_by_name'] =
+              (row['handled_by_name'] as String?) ?? names[row['handled_by']];
           return DtoMappers.incidentReportFromMap(enriched);
         }).toList(growable: false);
       } catch (error, stackTrace) {
@@ -402,6 +533,7 @@ class SupabaseReportRepository implements ReportRepository {
         localPhotoPath: trimmedPhoto,
         latitude: latitude,
         longitude: longitude,
+        isAnonymous: isAnonymous,
       );
     }
 
@@ -423,6 +555,7 @@ class SupabaseReportRepository implements ReportRepository {
         'photo_path': storagePath,
         'latitude': latitude,
         'longitude': longitude,
+        'is_anonymous': isAnonymous,
         'status': IncidentStatus.open.value,
       });
 
@@ -441,6 +574,7 @@ class SupabaseReportRepository implements ReportRepository {
           localPhotoPath: trimmedPhoto,
           latitude: latitude,
           longitude: longitude,
+          isAnonymous: isAnonymous,
           lastError: failure.message,
         );
       }
@@ -477,10 +611,13 @@ class SupabaseReportRepository implements ReportRepository {
           'photo_path': storagePath,
           'latitude': item.latitude,
           'longitude': item.longitude,
+          'is_anonymous':
+              _offlineAnonymousByEventId[item.clientEventId] ?? false,
           'status': IncidentStatus.open.value,
         });
 
         await store.deleteReport(item.clientEventId);
+        _offlineAnonymousByEventId.remove(item.clientEventId);
         await _photoDeleter(item.localPhotoPath);
         synced++;
       } catch (_) {
@@ -518,16 +655,22 @@ class SupabaseReportRepository implements ReportRepository {
   Stream<List<EmptyHouseWatch>> watchEmptyHouseWatches(String siteId) {
     return _remote.watchEmptyHouseRows(siteId).asyncMap((rows) async {
       try {
-        final residentIds = rows
-            .map((r) => r['resident_id'] as String?)
-            .whereType<String>()
-            .where((id) => id.isNotEmpty)
-            .toSet()
-            .toList(growable: false);
-        final names = await _fetchProfileNames(residentIds);
+        final userIds = <String>{};
+        for (final row in rows) {
+          final residentId = row['resident_id'] as String?;
+          final approvedBy = row['approved_by'] as String?;
+          if (residentId != null && residentId.isNotEmpty) {
+            userIds.add(residentId);
+          }
+          if (approvedBy != null && approvedBy.isNotEmpty) {
+            userIds.add(approvedBy);
+          }
+        }
+        final names = await _fetchProfileNames(userIds.toList(growable: false));
         return rows.map((row) {
           final enriched = Map<String, dynamic>.from(row)
-            ..['resident_name'] = names[row['resident_id']];
+            ..['resident_name'] = names[row['resident_id']]
+            ..['approved_by_name'] = names[row['approved_by']];
           return DtoMappers.emptyHouseWatchFromMap(enriched);
         }).toList(growable: false);
       } catch (error, stackTrace) {
@@ -585,7 +728,7 @@ class SupabaseReportRepository implements ReportRepository {
         'end_date': _formatIsoDate(normEnd),
         'emergency_contact': trimmedContact,
         'notes': notes.trim(),
-        'status': EmptyHouseStatus.active.value,
+        'status': EmptyHouseStatus.pendingApproval.value,
       });
       return DtoMappers.emptyHouseWatchFromMap(row);
     } catch (error, stackTrace) {
@@ -627,10 +770,82 @@ class SupabaseReportRepository implements ReportRepository {
     required bool approve,
     String note = '',
   }) async {
-    throw const ConfigurationFailure(
-      message: 'Layanan tinjauan rumah kosong akan diaktifkan pada tahap integrasi data V3.',
-      code: 'V3_REVIEW_EMPTY_HOUSE_STUB',
+    _requireUserId();
+    final trimmedId = watchId.trim();
+    if (trimmedId.isEmpty) {
+      throw const ValidationFailure(
+        message: 'ID pengajuan rumah kosong wajib diisi.',
+        code: 'EMPTY_HOUSE_ID_REQUIRED',
+      );
+    }
+
+    try {
+      final row = await _remote.rpcReviewEmptyHouseWatch(
+        watchId: trimmedId,
+        approve: approve,
+        note: note.trim(),
+      );
+      return DtoMappers.emptyHouseWatchFromMap(row);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  /// Convenience alias for [reviewEmptyHouseWatch] backed by `review_empty_house_watch` RPC.
+  Future<EmptyHouseWatch> approveEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    String note = '',
+  }) {
+    return reviewEmptyHouseWatch(
+      watchId: watchId,
+      approve: approve,
+      note: note,
     );
+  }
+
+  /// Streams patrol check-in logs recorded against an approved empty-house watch.
+  Stream<List<PatrolCheckin>> watchEmptyHouseCheckins(String watchId) {
+    final trimmedId = watchId.trim();
+    if (trimmedId.isEmpty) {
+      return Stream<List<PatrolCheckin>>.error(
+        const ValidationFailure(
+          message: 'ID pantauan rumah kosong wajib diisi.',
+          code: 'EMPTY_HOUSE_ID_REQUIRED',
+        ),
+      );
+    }
+
+    return _remote.watchEmptyHouseCheckinRows(trimmedId).asyncMap((rows) async {
+      try {
+        final missingOfficerIds = <String>{
+          for (final row in rows)
+            if (row['officer_id'] is String &&
+                (row['officer_id'] as String).isNotEmpty &&
+                row['officer'] == null &&
+                row['profiles'] == null)
+              row['officer_id'] as String,
+        };
+        final names = await _fetchProfileNames(
+          missingOfficerIds.toList(growable: false),
+        );
+        return rows.map((row) {
+          final enriched = Map<String, dynamic>.from(row);
+          final officerId = row['officer_id'] as String?;
+          if (officerId != null &&
+              names.containsKey(officerId) &&
+              enriched['officer'] == null &&
+              enriched['profiles'] == null) {
+            enriched['officer'] = <String, dynamic>{
+              'full_name': names[officerId],
+            };
+          }
+          return DtoMappers.patrolCheckinFromMap(enriched);
+        }).toList(growable: false);
+      } catch (error, stackTrace) {
+        throw mapSupabaseError(error, stackTrace);
+      }
+    });
   }
 
   Future<IncidentReport> _enqueueOfflineReport({
@@ -643,9 +858,11 @@ class SupabaseReportRepository implements ReportRepository {
     required String localPhotoPath,
     required double latitude,
     required double longitude,
+    bool isAnonymous = false,
     String? lastError,
   }) async {
     final now = _clock().toUtc();
+    _offlineAnonymousByEventId[clientEventId] = isAnonymous;
     await _queueStore!.enqueueReport(
       QueuedReportRecord(
         clientEventId: clientEventId,
@@ -675,6 +892,7 @@ class SupabaseReportRepository implements ReportRepository {
       photoPath: localPhotoPath,
       latitude: latitude,
       longitude: longitude,
+      isAnonymous: isAnonymous,
       status: IncidentStatus.open,
       createdAt: now,
       updatedAt: now,

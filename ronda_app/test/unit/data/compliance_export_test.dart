@@ -24,6 +24,9 @@ class _FakeComplianceRemoteDataSource implements ComplianceRemoteDataSource {
   List<Map<String, dynamic>> reports = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> sosEvents = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> profiles = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> checkpoints = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> emptyHouseWatches = <Map<String, dynamic>>[];
+  Map<String, dynamic>? siteConfigRow;
 
   void _throwIfConfigured() {
     final err = nextError;
@@ -37,6 +40,28 @@ class _FakeComplianceRemoteDataSource implements ComplianceRemoteDataSource {
   Future<String> fetchSiteName(String siteId) async {
     _throwIfConfigured();
     return siteName;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> fetchSiteConfigRow(String siteId) async {
+    _throwIfConfigured();
+    return siteConfigRow;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchSiteCheckpoints(String siteId) async {
+    _throwIfConfigured();
+    return checkpoints;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchSiteEmptyHouseWatches({
+    required String siteId,
+    required DateTime startDate,
+    required DateTime endDateInclusive,
+  }) async {
+    _throwIfConfigured();
+    return emptyHouseWatches;
   }
 
   @override
@@ -827,5 +852,179 @@ void main() {
         throwsA(isA<PermissionFailure>()),
       );
     });
+
+    test(
+      'computes real RoundComplianceBucket (2h normal / 1h peak night) and exports on-demand CSV and PDF',
+      () async {
+        // Evaluate 00:00-07:00 WIB on 2026-06-15 (5 x 1h peak night + 1 x 2h normal = 6 rounds).
+        final periodStartUtc = DateTime.utc(2026, 6, 14, 17, 0); // 00:00 WIB
+        final periodEndUtc = DateTime.utc(2026, 6, 15, 0, 0); // 07:00 WIB
+        final period = CompliancePeriodRange.custom(
+          startUtc: periodStartUtc,
+          endUtcExclusive: periodEndUtc,
+          label: 'Shift Malam 15 Jun 2026',
+          preset: CompliancePeriodPreset.activeShift,
+        );
+
+        repo = SupabaseComplianceRepository.withDataSource(
+          remoteDataSource: remote,
+          clock: () => DateTime.utc(2026, 6, 15, 0, 10),
+        );
+
+        remote.siteConfigRow = <String, dynamic>{
+          'name': 'Perumahan Griya Aman',
+          'normal_round_minutes': 120,
+          'peak_night_start_hour': 0,
+          'peak_night_end_hour': 5,
+          'peak_round_minutes': 60,
+        };
+        remote.checkpoints = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'cp-1',
+            'site_id': 'site-1',
+            'code': 'POS-01',
+            'name': 'Gerbang Utama',
+            'latitude': -7.2575,
+            'longitude': 112.7521,
+            'radius_m': 30,
+            'qr_token_version': 1,
+            'is_active': true,
+            'created_at': '2026-06-01T00:00:00Z',
+          },
+        ];
+        remote.emptyHouseWatches = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'ehw-1',
+            'site_id': 'site-1',
+            'resident_id': 'res-1',
+            'house_label': 'Rumah Blok A-05',
+            'latitude': -7.2576,
+            'longitude': 112.7522,
+            'start_date': '2026-06-14',
+            'end_date': '2026-06-16',
+            'emergency_contact': '08123456789',
+            'notes': '',
+            'status': 'active',
+            'created_at': '2026-06-13T00:00:00Z',
+          },
+        ];
+
+        // Round 01:00-01:59 WIB: POS-01 scanned offline at 01:59 WIB (18:59 UTC), synced at 02:01 WIB (19:01 UTC),
+        // plus approved empty-house check-in at 01:40 WIB (18:40 UTC) -> round 01:00-01:59 completed & reconciled.
+        remote.checkins = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'chk-offline-159',
+            'client_event_id': 'evt-159',
+            'site_id': 'site-1',
+            'checkpoint_id': 'cp-1',
+            'officer_id': 'off-1',
+            'qr_token_version_scanned': 1,
+            'photo_path': 'site-1/checkins/off-1/evt-159.jpg',
+            'photo_sha256': 'a' * 64,
+            'captured_at_client': '2026-06-14T18:59:00Z',
+            'synced_at_server': '2026-06-14T19:01:00Z',
+            'latitude': -7.2575,
+            'longitude': 112.7521,
+            'accuracy_m': 10.0,
+            'distance_m': 4.0,
+            'is_mocked': false,
+            'is_offline_submission': true,
+            'officer_note': 'Offline sinkronisasi terlambat',
+            'auto_status': 'auto_verified',
+            'flag_reasons': <String>[],
+            'effective_status': 'auto_verified',
+            'created_at': '2026-06-14T19:01:00Z',
+            'checkpoints': <String, dynamic>{'code': 'POS-01', 'name': 'Gerbang Utama'},
+            'officer': <String, dynamic>{'full_name': 'Pak Budi'},
+          },
+          <String, dynamic>{
+            'id': 'chk-ehw-140',
+            'client_event_id': 'evt-ehw-140',
+            'site_id': 'site-1',
+            'checkpoint_id': null,
+            'empty_house_watch_id': 'ehw-1',
+            'empty_house_watches': <String, dynamic>{
+              'house_label': 'Rumah Blok A-05',
+            },
+            'officer_id': 'off-1',
+            'qr_token_version_scanned': 0,
+            'photo_path': 'site-1/checkins/off-1/evt-ehw-140.jpg',
+            'photo_sha256': 'b' * 64,
+            'captured_at_client': '2026-06-14T18:40:00Z',
+            'synced_at_server': '2026-06-14T18:40:05Z',
+            'latitude': -7.2576,
+            'longitude': 112.7522,
+            'accuracy_m': 9.0,
+            'distance_m': 5.0,
+            'is_mocked': false,
+            'is_offline_submission': false,
+            'officer_note': 'Rumah aman',
+            'auto_status': 'auto_verified',
+            'flag_reasons': <String>[],
+            'effective_status': 'auto_verified',
+            'created_at': '2026-06-14T18:40:05Z',
+            'officer': <String, dynamic>{'full_name': 'Pak Budi'},
+          },
+        ];
+
+        final summary = await repo.fetchPeriodSummary(
+          siteId: 'site-1',
+          period: period,
+        );
+
+        expect(summary.periodRange, period);
+        expect(summary.roundBuckets, hasLength(6));
+        expect(summary.totalRoundsEvaluated, 6);
+        expect(summary.completedRounds, 1);
+        expect(summary.roundCompletionRate, closeTo(1 / 6, 0.0001));
+
+        // 5 peak night 1h windows (00:00-04:59) + 1 normal 2h window (05:00-06:59).
+        expect(
+          summary.roundBuckets.where((b) => b.isPeakNight),
+          hasLength(5),
+        );
+        expect(
+          summary.roundBuckets.where((b) => !b.isPeakNight),
+          hasLength(1),
+        );
+
+        final round01 = summary.roundBuckets.firstWhere(
+          (b) => b.label == '01:00 - 01:59',
+        );
+        expect(round01.totalTargetCount, 2);
+        expect(round01.verifiedTargetCount, 2);
+        expect(round01.missedTargetCount, 0);
+        expect(round01.reconciledOfflineCount, 1);
+        expect(round01.kentonganIndex, 1);
+
+        final rangeCsv = await repo.exportRangeCheckinsCsv(
+          siteId: 'site-1',
+          period: period,
+        );
+        expect(
+          rangeCsv.fileName,
+          'rekap_patroli_perumahan_griya_aman_active_shift_20260614.csv',
+        );
+        final decodedCsv = utf8.decode(rangeCsv.bytes);
+        expect(decodedCsv, contains('RUMAH-KOSONG'));
+        expect(decodedCsv, contains('Rumah Blok A-05'));
+        expect(decodedCsv, contains('RUMAH_KOSONG'));
+
+        remote.fetchCheckinsCalls = 0;
+        final rangePdf = await repo.exportRangeSummaryPdf(
+          siteId: 'site-1',
+          period: period,
+        );
+        expect(remote.fetchCheckinsCalls, 1);
+        expect(
+          rangePdf.fileName,
+          'laporan_patroli_perumahan_griya_aman_active_shift_20260614.pdf',
+        );
+        expect(rangePdf.mimeType, 'application/pdf');
+        expect(ascii.decode(rangePdf.bytes.sublist(0, 5)), '%PDF-');
+        // Lightweight text/table PDF stays compact without embedding photos.
+        expect(rangePdf.bytes.length, lessThan(50000));
+      },
+    );
   });
 }

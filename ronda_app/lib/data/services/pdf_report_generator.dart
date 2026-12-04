@@ -118,24 +118,97 @@ abstract final class PdfReportGenerator {
     List<PatrolCheckin> recentCheckins = const <PatrolCheckin>[],
     DateTime? generatedAtUtc,
   }) async {
-    final timestamp = (generatedAtUtc ?? DateTime.now().toUtc()).toUtc();
     final monthName = (summary.month >= 1 && summary.month <= 12)
         ? _indonesianMonths[summary.month - 1]
         : summary.month.toString();
-    final safeSiteName = _pdfSafeText(siteName.trim().isEmpty ? 'Wilayah Patroli' : siteName);
+    final safeSlug = _slugify(siteName, fallback: 'wilayah');
+    final mm = summary.month.toString().padLeft(2, '0');
+
+    return _generateSummaryPdfInternal(
+      siteName: siteName,
+      periodLabel: '$monthName ${summary.year}',
+      summaryTitle: 'Ringkasan Kepatuhan Bulanan',
+      fileName: 'laporan_bulanan_${safeSlug}_${summary.year}_$mm.pdf',
+      summary: summary,
+      recentCheckins: recentCheckins,
+      generatedAtUtc: generatedAtUtc,
+    );
+  }
+
+  /// Generates a lightweight A4 compliance PDF for monthly or on-demand ranges
+  /// (today, active shift, or custom range) without embedding raw photos.
+  static Future<ExportFileResult> generatePeriodSummaryPdf({
+    required String siteName,
+    required CompliancePeriodRange period,
+    required MonthlyComplianceSummary summary,
+    List<PatrolCheckin> recentCheckins = const <PatrolCheckin>[],
+    DateTime? generatedAtUtc,
+  }) async {
+    if (period.preset == CompliancePeriodPreset.monthly &&
+        period.year != null &&
+        period.month != null) {
+      return generateMonthlySummaryPdf(
+        siteName: siteName,
+        summary: summary,
+        recentCheckins: recentCheckins,
+        generatedAtUtc: generatedAtUtc,
+      );
+    }
+
+    final safeSlug = _slugify(siteName, fallback: 'wilayah');
+    final startYmd = _formatUtcDateCompact(period.startUtc);
+    final endInclusive = period.endUtcExclusive.subtract(
+      const Duration(milliseconds: 1),
+    );
+    final endYmd = _formatUtcDateCompact(endInclusive);
+    final rangeTag = startYmd == endYmd ? startYmd : '${startYmd}_$endYmd';
+    final periodLabel = _pdfSafeText(
+      period.label.trim().isNotEmpty
+          ? period.label
+          : '${_formatUtcTimestamp(period.startUtc)} - ${_formatUtcTimestamp(period.endUtcExclusive)}',
+    );
+
+    return _generateSummaryPdfInternal(
+      siteName: siteName,
+      periodLabel: periodLabel,
+      summaryTitle: 'Ringkasan Kepatuhan Patroli',
+      fileName: 'laporan_patroli_${safeSlug}_${period.preset.value}_$rangeTag.pdf',
+      summary: summary,
+      recentCheckins: recentCheckins,
+      generatedAtUtc: generatedAtUtc,
+    );
+  }
+
+  static Future<ExportFileResult> _generateSummaryPdfInternal({
+    required String siteName,
+    required String periodLabel,
+    required String summaryTitle,
+    required String fileName,
+    required MonthlyComplianceSummary summary,
+    required List<PatrolCheckin> recentCheckins,
+    DateTime? generatedAtUtc,
+  }) async {
+    final timestamp = (generatedAtUtc ?? DateTime.now().toUtc()).toUtc();
+    final safeSiteName = _pdfSafeText(
+      siteName.trim().isEmpty ? 'Wilayah Patroli' : siteName,
+    );
+    final safePeriodLabel = _pdfSafeText(periodLabel);
 
     final baseFont = pw.Font.helvetica();
     final boldFont = pw.Font.helveticaBold();
     final monoFont = pw.Font.courier();
 
     final doc = pw.Document(
-      title: 'Laporan Patroli $safeSiteName ($monthName ${summary.year})',
+      title: 'Laporan Patroli $safeSiteName ($safePeriodLabel)',
       author: 'RondaDigital',
     );
 
     final completionLabel = summary.shiftCompletionRate == null
         ? 'Belum ada jadwal'
         : '${(summary.shiftCompletionRate! * 100).toStringAsFixed(1)}%';
+    final roundCompletionLabel = summary.roundCompletionRate == null
+        ? null
+        : '${summary.completedRounds} / ${summary.totalRoundsEvaluated} (${(summary.roundCompletionRate! * 100).toStringAsFixed(1)}%)';
     final medianSosLabel = formatDurationSeconds(summary.medianSosResponseSeconds);
     final avgSosLabel = formatDurationSeconds(summary.averageSosResponseSeconds);
 
@@ -155,7 +228,7 @@ abstract final class PdfReportGenerator {
         ),
         header: (context) => _buildHeader(
           siteName: safeSiteName,
-          periodLabel: '$monthName ${summary.year}',
+          periodLabel: safePeriodLabel,
           generatedAtIso: timestamp.toIso8601String(),
           monoFont: monoFont,
         ),
@@ -169,16 +242,28 @@ abstract final class PdfReportGenerator {
         ),
         build: (context) => <pw.Widget>[
           pw.SizedBox(height: 14),
-          _sectionTitle('Ringkasan Kepatuhan Bulanan'),
+          _sectionTitle(summaryTitle),
           pw.SizedBox(height: 8),
           _buildKeyMetricsTable(
             summary: summary,
             completionLabel: completionLabel,
+            roundCompletionLabel: roundCompletionLabel,
             medianSosLabel: medianSosLabel,
             avgSosLabel: avgSosLabel,
             onTimeCheckins: recentCheckins.isEmpty ? null : onTimeCount,
             lateOrDelayedCheckins: recentCheckins.isEmpty ? null : lateOrDelayedCount,
           ),
+          if (summary.roundBuckets.isNotEmpty) ...[
+            pw.SizedBox(height: 18),
+            _sectionTitle(
+              'Rekap Kepatuhan Ronde (2j Normal / 1j Rawan, Maks. 45)',
+            ),
+            pw.SizedBox(height: 8),
+            _buildRoundBucketsTable(
+              summary.roundBuckets.take(45).toList(growable: false),
+              monoFont: monoFont,
+            ),
+          ],
           pw.SizedBox(height: 18),
           _sectionTitle('Kinerja per Petugas'),
           pw.SizedBox(height: 8),
@@ -201,16 +286,8 @@ abstract final class PdfReportGenerator {
     );
 
     final bytes = await doc.save();
-    final slug = siteName
-        .trim()
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-        .replaceAll(RegExp(r'^_+|_+$'), '');
-    final safeSlug = slug.isEmpty ? 'wilayah' : slug;
-    final mm = summary.month.toString().padLeft(2, '0');
-
     return ExportFileResult(
-      fileName: 'laporan_bulanan_${safeSlug}_${summary.year}_$mm.pdf',
+      fileName: fileName,
       mimeType: 'application/pdf',
       bytes: bytes,
     );
@@ -324,6 +401,7 @@ abstract final class PdfReportGenerator {
   static pw.Widget _buildKeyMetricsTable({
     required MonthlyComplianceSummary summary,
     required String completionLabel,
+    String? roundCompletionLabel,
     required String medianSosLabel,
     required String avgSosLabel,
     int? onTimeCheckins,
@@ -334,6 +412,8 @@ abstract final class PdfReportGenerator {
         'Shift Terjadwal / Selesai',
         '${summary.totalScheduledShifts} / ${summary.completedShifts} ($completionLabel)',
       ],
+      if (roundCompletionLabel != null)
+        ['Ronde Kolektif Selesai (2j/1j)', roundCompletionLabel],
       ['Total Check-In Tercatat', '${summary.totalCheckins}'],
       if (onTimeCheckins != null && lateOrDelayedCheckins != null)
         [
@@ -377,6 +457,41 @@ abstract final class PdfReportGenerator {
     );
   }
 
+  static pw.Widget _buildRoundBucketsTable(
+    List<RoundComplianceBucket> buckets, {
+    required pw.Font monoFont,
+  }) {
+    final data = buckets.map((b) {
+      final ratePct = b.completionRate == null
+          ? 'N/A'
+          : '${(b.completionRate! * 100).round()}%';
+      final mode = b.isPeakNight
+          ? (b.kentonganIndex != null ? 'Rawan (${b.kentonganIndex}x)' : 'Rawan 1j')
+          : 'Normal 2j';
+      return <String>[
+        _pdfSafeText(b.label),
+        mode,
+        '${b.verifiedTargetCount}/${b.totalTargetCount}',
+        '${b.missedTargetCount}',
+        ratePct,
+      ];
+    }).toList(growable: false);
+
+    return pw.TableHelper.fromTextArray(
+      headers: const ['Jendela Ronde', 'Mode', 'Terverifikasi', 'Terlewat', 'Rasio'],
+      data: data,
+      headerStyle: const pw.TextStyle(
+        fontSize: 8.5,
+        fontWeight: pw.FontWeight.bold,
+        color: _slateText,
+      ),
+      headerDecoration: const pw.BoxDecoration(color: _surfaceSubtle),
+      cellStyle: pw.TextStyle(font: monoFont, fontSize: 8, color: _slateText),
+      border: pw.TableBorder.all(color: _borderColor, width: 0.5),
+      cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+    );
+  }
+
   static pw.Widget _buildOfficerTable(List<OfficerComplianceStat> stats) {
     final data = stats
         .map(
@@ -413,7 +528,12 @@ abstract final class PdfReportGenerator {
         .map(
           (c) => <String>[
             _formatUtcTimestamp(c.capturedAtClient),
-            _pdfSafeText(c.checkpointCode ?? _shortId(c.checkpointId)),
+            _pdfSafeText(
+              c.checkpointCode ??
+                  (c.isEmptyHouseCheckin
+                      ? (c.emptyHouseLabel ?? 'Rumah Kosong')
+                      : _shortId(c.checkpointId)),
+            ),
             _pdfSafeText(c.officerName ?? _shortId(c.officerId)),
             '${c.distanceMeters.toStringAsFixed(1)} m',
             c.effectiveStatus.value,
@@ -448,6 +568,23 @@ abstract final class PdfReportGenerator {
 
   static String _shortId(String id) {
     return id.length <= 8 ? id : id.substring(0, 8);
+  }
+
+  static String _slugify(String raw, {required String fallback}) {
+    final slug = raw
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    return slug.isEmpty ? fallback : slug;
+  }
+
+  static String _formatUtcDateCompact(DateTime dt) {
+    final utc = dt.toUtc();
+    final yyyy = utc.year.toString().padLeft(4, '0');
+    final mm = utc.month.toString().padLeft(2, '0');
+    final dd = utc.day.toString().padLeft(2, '0');
+    return '$yyyy$mm$dd';
   }
 
   /// Ensures text contains only Latin-1 printable characters supported by built-in Type1 PDF fonts.

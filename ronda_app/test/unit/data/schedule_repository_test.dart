@@ -613,5 +613,117 @@ void main() {
       expect(acked.acknowledgedBy, 'officer-b');
       expect(remote.lastHandoverAckUpdate?['acknowledged_by'], 'officer-b');
     });
+
+    test('generateAutoSchedule supports 2-3 officersPerShift without collisions and tops up partially filled shifts', () async {
+      const pagi = ShiftTemplate(
+        id: 'tpl-pagi',
+        siteId: 'site-1',
+        name: 'Shift Pagi',
+        startTime: '06:00',
+        endTime: '14:00',
+        isOvernight: false,
+        isActive: true,
+      );
+      const sore = ShiftTemplate(
+        id: 'tpl-sore',
+        siteId: 'site-1',
+        name: 'Shift Sore',
+        startTime: '14:00',
+        endTime: '22:00',
+        isOvernight: false,
+        isActive: true,
+      );
+      const malam = ShiftTemplate(
+        id: 'tpl-malam',
+        siteId: 'site-1',
+        name: 'Shift Malam',
+        startTime: '22:00',
+        endTime: '06:00',
+        isOvernight: true,
+        isActive: true,
+      );
+
+      // 3 x 8h continuous shifts with 3 officers per shift across 9 officers for 2 days.
+      final generated = await repo.generateAutoSchedule(
+        siteId: 'site-1',
+        config: AutoScheduleConfig(
+          startDate: DateTime.utc(2026, 6, 15),
+          endDate: DateTime.utc(2026, 6, 16),
+          officerIds: const [
+            'off-1',
+            'off-2',
+            'off-3',
+            'off-4',
+            'off-5',
+            'off-6',
+            'off-7',
+            'off-8',
+            'off-9',
+          ],
+          templates: const [pagi, sore, malam],
+          workDaysPerCycle: 5,
+          restDaysPerCycle: 1,
+          officersPerShift: 3,
+        ),
+      );
+
+      // 2 days * 3 shifts * 3 officers/shift = 18 shifts with zero overlaps.
+      expect(generated, hasLength(18));
+
+      final byWindow = <String, Set<String>>{};
+      for (final s in generated) {
+        final key = '${s.templateId}|${s.startsAt.toIso8601String()}';
+        byWindow.putIfAbsent(key, () => <String>{}).add(s.officerId);
+      }
+      expect(byWindow.length, 6);
+      for (final crew in byWindow.values) {
+        expect(crew.length, 3);
+      }
+
+      for (var i = 0; i < generated.length; i++) {
+        for (var j = i + 1; j < generated.length; j++) {
+          if (generated[i].officerId == generated[j].officerId) {
+            expect(
+              ShiftCollisionRules.intervalsOverlap(
+                startA: generated[i].startsAt,
+                endA: generated[i].endsAt,
+                startB: generated[j].startsAt,
+                endB: generated[j].endsAt,
+              ),
+              isFalse,
+            );
+          }
+        }
+      }
+
+      // Re-running with 1 officer already assigned on a 2-officer shift tops up by exactly 1.
+      remote.storedSchedules.clear();
+      await repo.assignManualShift(
+        siteId: 'site-1',
+        officerId: 'officer-a',
+        templateId: 'tpl-malam',
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(2026, 6, 20),
+        startsAt: DateTime.utc(2026, 6, 20, 15, 0),
+        endsAt: DateTime.utc(2026, 6, 20, 23, 0),
+      );
+
+      final toppedUp = await repo.generateAutoSchedule(
+        siteId: 'site-1',
+        config: AutoScheduleConfig(
+          startDate: DateTime.utc(2026, 6, 20),
+          endDate: DateTime.utc(2026, 6, 20),
+          officerIds: const ['officer-a', 'officer-b', 'officer-c'],
+          templates: const [malam],
+          workDaysPerCycle: 5,
+          restDaysPerCycle: 1,
+          officersPerShift: 2,
+        ),
+      );
+
+      expect(toppedUp, hasLength(1));
+      expect(toppedUp.single.officerId, isNot('officer-a'));
+      expect(remote.storedSchedules, hasLength(2));
+    });
   });
 }

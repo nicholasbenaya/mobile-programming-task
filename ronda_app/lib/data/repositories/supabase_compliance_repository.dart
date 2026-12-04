@@ -5,11 +5,22 @@ import 'package:ronda_app/data/remote/supabase_client_provider.dart';
 import 'package:ronda_app/data/services/pdf_report_generator.dart';
 import 'package:ronda_app/domain/models/models.dart';
 import 'package:ronda_app/domain/repositories/compliance_repository.dart';
+import 'package:ronda_app/domain/services/patrol_round_engine.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Remote data source abstraction for monthly compliance aggregation and export queries.
+/// Remote data source abstraction for monthly and on-demand compliance aggregation and export queries.
 abstract interface class ComplianceRemoteDataSource {
   Future<String> fetchSiteName(String siteId);
+
+  Future<Map<String, dynamic>?> fetchSiteConfigRow(String siteId);
+
+  Future<List<Map<String, dynamic>>> fetchSiteCheckpoints(String siteId);
+
+  Future<List<Map<String, dynamic>>> fetchSiteEmptyHouseWatches({
+    required String siteId,
+    required DateTime startDate,
+    required DateTime endDateInclusive,
+  });
 
   Future<List<Map<String, dynamic>>> fetchMonthlySchedules({
     required String siteId,
@@ -54,6 +65,44 @@ class _SupabaseComplianceRemoteDataSource implements ComplianceRemoteDataSource 
   }
 
   @override
+  Future<Map<String, dynamic>?> fetchSiteConfigRow(String siteId) {
+    return _client
+        .from('sites')
+        .select(
+          'name, normal_round_minutes, peak_night_start_hour, peak_night_end_hour, peak_round_minutes',
+        )
+        .eq('id', siteId)
+        .maybeSingle();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchSiteCheckpoints(String siteId) async {
+    final rows = await _client
+        .from('checkpoints')
+        .select()
+        .eq('site_id', siteId)
+        .eq('is_active', true)
+        .order('code', ascending: true);
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchSiteEmptyHouseWatches({
+    required String siteId,
+    required DateTime startDate,
+    required DateTime endDateInclusive,
+  }) async {
+    final rows = await _client
+        .from('empty_house_watches')
+        .select()
+        .eq('site_id', siteId)
+        .eq('status', EmptyHouseStatus.active.value)
+        .lte('start_date', _formatIsoDate(endDateInclusive))
+        .gte('end_date', _formatIsoDate(startDate));
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> fetchMonthlySchedules({
     required String siteId,
     required DateTime startDate,
@@ -78,7 +127,7 @@ class _SupabaseComplianceRemoteDataSource implements ComplianceRemoteDataSource 
     final rows = await _client
         .from('patrol_checkins')
         .select(
-          '*, checkpoints(code, name), officer:profiles!patrol_checkins_officer_id_fkey(full_name)',
+          '*, checkpoints(code, name), empty_house_watches(house_label), officer:profiles!patrol_checkins_officer_id_fkey(full_name)',
         )
         .eq('site_id', siteId)
         .gte('captured_at_client', startUtc.toUtc().toIso8601String())
@@ -173,6 +222,11 @@ class SupabaseComplianceRepository implements ComplianceRepository {
     required List<IncidentReport> reports,
     required List<SosEvent> sosEvents,
     Map<String, String> officerNamesById = const <String, String>{},
+    CompliancePeriodRange? periodRange,
+    List<Checkpoint> checkpoints = const <Checkpoint>[],
+    List<EmptyHouseWatch> emptyHouseWatches = const <EmptyHouseWatch>[],
+    PatrolRoundConfig roundConfig = const PatrolRoundConfig(),
+    DateTime? nowUtc,
   }) {
     final approvedScheduleIds = <String>{
       for (final checkin in checkins)
@@ -295,6 +349,41 @@ class SupabaseComplianceRepository implements ComplianceRepository {
             .compareTo(b.officerName.toLowerCase()),
       );
 
+    var roundBuckets = const <RoundComplianceBucket>[];
+    var totalRoundsEvaluated = 0;
+    var completedRounds = 0;
+
+    final hasPatrolTargets = checkpoints.any((c) => c.isActive) ||
+        emptyHouseWatches.any((w) => w.status == EmptyHouseStatus.active);
+    if (periodRange != null && hasPatrolTargets) {
+      final evaluations = PatrolRoundEngine.evaluateRange(
+        startUtc: periodRange.startUtc,
+        endUtcExclusive: periodRange.endUtcExclusive,
+        checkpoints: checkpoints,
+        emptyHouseWatches: emptyHouseWatches,
+        checkins: checkins,
+        nowUtc: (nowUtc ?? periodRange.endUtcExclusive).toUtc(),
+        config: roundConfig,
+      );
+
+      final activeBuckets = <RoundComplianceBucket>[];
+      for (final evaluation in evaluations) {
+        if (evaluation.totalTargetCount == 0 ||
+            evaluation.status == PatrolRoundStatus.upcoming) {
+          continue;
+        }
+        activeBuckets.add(evaluation.toComplianceBucket());
+        if (evaluation.status == PatrolRoundStatus.completed ||
+            evaluation.status == PatrolRoundStatus.missed) {
+          totalRoundsEvaluated++;
+          if (evaluation.status == PatrolRoundStatus.completed) {
+            completedRounds++;
+          }
+        }
+      }
+      roundBuckets = List<RoundComplianceBucket>.unmodifiable(activeBuckets);
+    }
+
     return MonthlyComplianceSummary(
       siteId: siteId,
       year: year,
@@ -313,6 +402,10 @@ class SupabaseComplianceRepository implements ComplianceRepository {
       medianSosResponseSeconds: medianSosResponseSeconds,
       averageSosResponseSeconds: averageSosResponseSeconds,
       officerStats: List<OfficerComplianceStat>.unmodifiable(officerStats),
+      periodRange: periodRange,
+      roundBuckets: roundBuckets,
+      totalRoundsEvaluated: totalRoundsEvaluated,
+      completedRounds: completedRounds,
     );
   }
 
@@ -322,18 +415,8 @@ class SupabaseComplianceRepository implements ComplianceRepository {
     required int year,
     required int month,
   }) async {
-    final period = _validateAndBuildPeriod(year: year, month: month);
-    try {
-      final bundle = await _loadMonthlyBundle(
-        siteId: siteId,
-        year: year,
-        month: month,
-        period: period,
-      );
-      return bundle.summary;
-    } catch (error, stackTrace) {
-      throw mapSupabaseError(error, stackTrace);
-    }
+    final period = _validateAndBuildMonthlyRange(year: year, month: month);
+    return fetchPeriodSummary(siteId: siteId, period: period);
   }
 
   @override
@@ -479,20 +562,68 @@ class SupabaseComplianceRepository implements ComplianceRepository {
     required int year,
     required int month,
   }) async {
-    final period = _validateAndBuildPeriod(year: year, month: month);
+    final period = _validateAndBuildMonthlyRange(year: year, month: month);
+    return exportSummaryPdfForPeriod(siteId: siteId, period: period);
+  }
+
+  @override
+  Future<MonthlyComplianceSummary> fetchPeriodSummary({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) async {
+    _validatePeriodRange(period);
+    try {
+      final bundle = await _loadPeriodBundle(siteId: siteId, period: period);
+      return bundle.summary;
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<ExportFileResult> exportCheckinsCsvForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) async {
+    _validatePeriodRange(period);
     try {
       final siteNameFuture = _remote.fetchSiteName(siteId);
-      final bundleFuture = _loadMonthlyBundle(
+      final checkinRowsFuture = _remote.fetchMonthlyCheckins(
         siteId: siteId,
-        year: year,
-        month: month,
-        period: period,
+        startUtc: period.startUtc,
+        endUtcExclusive: period.endUtcExclusive,
       );
+      final siteName = await siteNameFuture;
+      final checkinRows = await checkinRowsFuture;
+      final checkins = checkinRows
+          .map(DtoMappers.patrolCheckinFromMap)
+          .toList(growable: false);
+
+      return CsvExporter.exportPatrolCheckinsCsvForPeriod(
+        siteName: siteName,
+        period: period,
+        checkins: checkins,
+      );
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<ExportFileResult> exportSummaryPdfForPeriod({
+    required String siteId,
+    required CompliancePeriodRange period,
+  }) async {
+    _validatePeriodRange(period);
+    try {
+      final siteNameFuture = _remote.fetchSiteName(siteId);
+      final bundleFuture = _loadPeriodBundle(siteId: siteId, period: period);
       final siteName = await siteNameFuture;
       final bundle = await bundleFuture;
 
-      return await PdfReportGenerator.generateMonthlySummaryPdf(
+      return await PdfReportGenerator.generatePeriodSummaryPdf(
         siteName: siteName,
+        period: period,
         summary: bundle.summary,
         recentCheckins: bundle.checkins,
         generatedAtUtc: _clock().toUtc(),
@@ -502,100 +633,125 @@ class SupabaseComplianceRepository implements ComplianceRepository {
     }
   }
 
-  @override
-  Future<MonthlyComplianceSummary> fetchPeriodSummary({
+  /// Convenience wrapper supporting either a [CompliancePeriodRange] or raw UTC range bounds.
+  Future<ExportFileResult> exportRangeCheckinsCsv({
     required String siteId,
-    required CompliancePeriodRange period,
+    CompliancePeriodRange? period,
+    DateTime? startUtc,
+    DateTime? endUtcExclusive,
+    String? label,
   }) {
-    final targetYear = period.year ?? period.startUtc.year;
-    final targetMonth = period.month ?? period.startUtc.month;
-    return fetchMonthlySummary(
-      siteId: siteId,
-      year: targetYear,
-      month: targetMonth,
+    final resolved = _resolveRangeInput(
+      period: period,
+      startUtc: startUtc,
+      endUtcExclusive: endUtcExclusive,
+      label: label,
     );
+    return exportCheckinsCsvForPeriod(siteId: siteId, period: resolved);
   }
 
-  @override
-  Future<ExportFileResult> exportCheckinsCsvForPeriod({
+  /// Convenience wrapper supporting either a [CompliancePeriodRange] or raw UTC range bounds.
+  Future<ExportFileResult> exportRangeSummaryPdf({
     required String siteId,
-    required CompliancePeriodRange period,
+    CompliancePeriodRange? period,
+    DateTime? startUtc,
+    DateTime? endUtcExclusive,
+    String? label,
   }) {
-    final targetYear = period.year ?? period.startUtc.year;
-    final targetMonth = period.month ?? period.startUtc.month;
-    return exportCheckinsCsv(
-      siteId: siteId,
-      year: targetYear,
-      month: targetMonth,
+    final resolved = _resolveRangeInput(
+      period: period,
+      startUtc: startUtc,
+      endUtcExclusive: endUtcExclusive,
+      label: label,
     );
-  }
-
-  @override
-  Future<ExportFileResult> exportSummaryPdfForPeriod({
-    required String siteId,
-    required CompliancePeriodRange period,
-  }) {
-    final targetYear = period.year ?? period.startUtc.year;
-    final targetMonth = period.month ?? period.startUtc.month;
-    return exportMonthlySummaryPdf(
-      siteId: siteId,
-      year: targetYear,
-      month: targetMonth,
-    );
+    return exportSummaryPdfForPeriod(siteId: siteId, period: resolved);
   }
 
   Future<({MonthlyComplianceSummary summary, List<PatrolCheckin> checkins})>
-      _loadMonthlyBundle({
+      _loadPeriodBundle({
     required String siteId,
-    required int year,
-    required int month,
-    required ({
-      DateTime startUtc,
-      DateTime endUtcExclusive,
-      DateTime endDateInclusive,
-    }) period,
+    required CompliancePeriodRange period,
   }) async {
+    final startUtc = period.startUtc.toUtc();
+    final endUtcExclusive = period.endUtcExclusive.toUtc();
+    final startDate = DateTime.utc(startUtc.year, startUtc.month, startUtc.day);
+    final lastInstant = endUtcExclusive.subtract(
+      const Duration(milliseconds: 1),
+    );
+    final endDateInclusive = DateTime.utc(
+      lastInstant.year,
+      lastInstant.month,
+      lastInstant.day,
+    );
+
     final scheduleFuture = _remote.fetchMonthlySchedules(
       siteId: siteId,
-      startDate: period.startUtc,
-      endDateInclusive: period.endDateInclusive,
+      startDate: startDate,
+      endDateInclusive: endDateInclusive,
     );
     final checkinFuture = _remote.fetchMonthlyCheckins(
       siteId: siteId,
-      startUtc: period.startUtc,
-      endUtcExclusive: period.endUtcExclusive,
+      startUtc: startUtc,
+      endUtcExclusive: endUtcExclusive,
     );
     final reportFuture = _remote.fetchMonthlyIncidentReports(
       siteId: siteId,
-      startUtc: period.startUtc,
-      endUtcExclusive: period.endUtcExclusive,
+      startUtc: startUtc,
+      endUtcExclusive: endUtcExclusive,
     );
     final sosFuture = _remote.fetchMonthlySosEvents(
       siteId: siteId,
-      startUtc: period.startUtc,
-      endUtcExclusive: period.endUtcExclusive,
+      startUtc: startUtc,
+      endUtcExclusive: endUtcExclusive,
+    );
+    final siteConfigFuture = _remote.fetchSiteConfigRow(siteId);
+    final checkpointsFuture = _remote.fetchSiteCheckpoints(siteId);
+    final emptyHouseFuture = _remote.fetchSiteEmptyHouseWatches(
+      siteId: siteId,
+      startDate: startDate,
+      endDateInclusive: endDateInclusive,
     );
 
-    final results = await Future.wait<List<Map<String, dynamic>>>(<
+    final listResults = await Future.wait<List<Map<String, dynamic>>>(<
         Future<List<Map<String, dynamic>>>>[
       scheduleFuture,
       checkinFuture,
       reportFuture,
       sosFuture,
+      checkpointsFuture,
+      emptyHouseFuture,
     ]);
+    final siteConfigRow = await siteConfigFuture;
 
-    final schedules = results[0]
+    final allSchedules = listResults[0]
         .map(DtoMappers.patrolScheduleFromMap)
         .toList(growable: false);
-    final checkins = results[1]
+    final schedules = period.preset == CompliancePeriodPreset.monthly
+        ? allSchedules
+        : allSchedules
+            .where(
+              (s) =>
+                  s.startsAt.toUtc().isBefore(endUtcExclusive) &&
+                  s.endsAt.toUtc().isAfter(startUtc),
+            )
+            .toList(growable: false);
+    final checkins = listResults[1]
         .map(DtoMappers.patrolCheckinFromMap)
         .toList(growable: false);
-    final reports = results[2]
+    final reports = listResults[2]
         .map(DtoMappers.incidentReportFromMap)
         .toList(growable: false);
-    final sosEvents = results[3]
+    final sosEvents = listResults[3]
         .map(DtoMappers.sosEventFromMap)
         .toList(growable: false);
+    final checkpoints = listResults[4]
+        .map(DtoMappers.checkpointFromMap)
+        .toList(growable: false);
+    final emptyHouseWatches = listResults[5]
+        .map(DtoMappers.emptyHouseWatchFromMap)
+        .toList(growable: false);
+
+    final roundConfig = _parseRoundConfig(siteConfigRow);
 
     final missingNameOfficerIds = <String>{
       for (final s in schedules)
@@ -608,16 +764,87 @@ class SupabaseComplianceRepository implements ComplianceRepository {
 
     final summary = computeMonthlySummary(
       siteId: siteId,
-      year: year,
-      month: month,
+      year: period.year ?? startUtc.year,
+      month: period.month ?? startUtc.month,
       schedules: schedules,
       checkins: checkins,
       reports: reports,
       sosEvents: sosEvents,
       officerNamesById: officerNamesById,
+      periodRange: period,
+      checkpoints: checkpoints,
+      emptyHouseWatches: emptyHouseWatches,
+      roundConfig: roundConfig,
+      nowUtc: _clock().toUtc(),
     );
 
     return (summary: summary, checkins: checkins);
+  }
+
+  static PatrolRoundConfig _parseRoundConfig(Map<String, dynamic>? row) {
+    if (row == null) {
+      return const PatrolRoundConfig();
+    }
+    return PatrolRoundConfig(
+      normalRoundMinutes: (row['normal_round_minutes'] as num?)?.toInt() ?? 120,
+      peakNightStartHour: (row['peak_night_start_hour'] as num?)?.toInt() ?? 0,
+      peakNightEndHour: (row['peak_night_end_hour'] as num?)?.toInt() ?? 5,
+      peakRoundMinutes: (row['peak_round_minutes'] as num?)?.toInt() ?? 60,
+    );
+  }
+
+  static CompliancePeriodRange _validateAndBuildMonthlyRange({
+    required int year,
+    required int month,
+  }) {
+    final bounds = _validateAndBuildPeriod(year: year, month: month);
+    final mm = month.toString().padLeft(2, '0');
+    return CompliancePeriodRange(
+      startUtc: bounds.startUtc,
+      endUtcExclusive: bounds.endUtcExclusive,
+      label: '$year-$mm',
+      preset: CompliancePeriodPreset.monthly,
+      year: year,
+      month: month,
+    );
+  }
+
+  static void _validatePeriodRange(CompliancePeriodRange period) {
+    if (!period.endUtcExclusive.toUtc().isAfter(period.startUtc.toUtc())) {
+      throw const ValidationFailure(
+        message: 'Rentang waktu laporan tidak valid (akhir harus setelah awal).',
+        code: 'COMPLIANCE_INVALID_RANGE',
+      );
+    }
+  }
+
+  static CompliancePeriodRange _resolveRangeInput({
+    CompliancePeriodRange? period,
+    DateTime? startUtc,
+    DateTime? endUtcExclusive,
+    String? label,
+  }) {
+    if (period != null) {
+      _validatePeriodRange(period);
+      return period;
+    }
+    if (startUtc == null ||
+        endUtcExclusive == null ||
+        !endUtcExclusive.toUtc().isAfter(startUtc.toUtc())) {
+      throw const ValidationFailure(
+        message: 'Rentang waktu laporan wajib diisi dengan benar.',
+        code: 'COMPLIANCE_INVALID_RANGE',
+      );
+    }
+    final s = startUtc.toUtc();
+    final e = endUtcExclusive.toUtc();
+    return CompliancePeriodRange.custom(
+      startUtc: s,
+      endUtcExclusive: e,
+      label: (label != null && label.trim().isNotEmpty)
+          ? label.trim()
+          : '${s.toIso8601String()} - ${e.toIso8601String()}',
+    );
   }
 
   Future<Map<String, String>> _fetchProfileNames(List<String> userIds) async {

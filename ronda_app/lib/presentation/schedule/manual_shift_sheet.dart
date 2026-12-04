@@ -4,19 +4,22 @@ import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/domain/services/shift_collision_rules.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
 
-/// Admin bottom sheet to assign a single patrol shift manually with collision feedback.
+/// Borderless V3 Admin bottom sheet to assign a single patrol shift manually with collision guard.
 class ManualShiftSheet extends ConsumerStatefulWidget {
   const ManualShiftSheet({
     super.key,
     required this.siteId,
     required this.initialDate,
+    this.existingSchedules = const <PatrolSchedule>[],
   });
 
   final String siteId;
   final DateTime initialDate;
+  final List<PatrolSchedule> existingSchedules;
 
   @override
   ConsumerState<ManualShiftSheet> createState() => _ManualShiftSheetState();
@@ -24,7 +27,7 @@ class ManualShiftSheet extends ConsumerStatefulWidget {
 
 class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
   final _formKey = GlobalKey<FormState>();
-  final _shiftNameCtrl = TextEditingController(text: 'Shift Malam');
+  final _shiftNameCtrl = TextEditingController(text: 'Regu Malam');
   final _startCtrl = TextEditingController(text: '22:00');
   final _endCtrl = TextEditingController(text: '06:00');
   late DateTime _shiftDate;
@@ -37,11 +40,7 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
   @override
   void initState() {
     super.initState();
-    _shiftDate = DateTime(
-      widget.initialDate.year,
-      widget.initialDate.month,
-      widget.initialDate.day,
-    );
+    _shiftDate = DateTime(widget.initialDate.year, widget.initialDate.month, widget.initialDate.day);
   }
 
   @override
@@ -52,33 +51,23 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
     super.dispose();
   }
 
-  void _applyTemplate(ShiftTemplate? template) {
-    setState(() {
-      _selectedTemplateId = template?.id;
-      if (template != null) {
-        _shiftNameCtrl.text = template.name;
-        _startCtrl.text = template.startTime;
-        _endCtrl.text = template.endTime;
-        _isOvernight = template.isOvernight;
-      }
-    });
-  }
+  void _applyTemplate(ShiftTemplate? template) => setState(() {
+    _selectedTemplateId = template?.id;
+    if (template != null) {
+      _shiftNameCtrl.text = template.name;
+      _startCtrl.text = template.startTime;
+      _endCtrl.text = template.endTime;
+      _isOvernight = template.isOvernight;
+    }
+  });
 
   DateTime? _parseWibInstant(DateTime date, String hhmm) {
     final parts = hhmm.trim().split(':');
     if (parts.length < 2) return null;
     final h = int.tryParse(parts[0]);
     final m = int.tryParse(parts[1]);
-    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
-      return null;
-    }
-    return DateTime.utc(
-      date.year,
-      date.month,
-      date.day,
-      h,
-      m,
-    ).subtract(const Duration(hours: 7));
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return DateTime.utc(date.year, date.month, date.day, h, m).subtract(const Duration(hours: 7));
   }
 
   Future<void> _pickDate() async {
@@ -105,31 +94,36 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
       setState(() => _errorMessage = 'Gunakan format jam HH:mm yang valid.');
       return;
     }
-    final endsAt = (_isOvernight || !rawEnd.isAfter(startsAt))
-        ? rawEnd.add(const Duration(days: 1))
-        : rawEnd;
+    final endsAt = (_isOvernight || !rawEnd.isAfter(startsAt)) ? rawEnd.add(const Duration(days: 1)) : rawEnd;
+
+    if (ShiftCollisionRules.hasOfficerCollision(
+      siteId: widget.siteId,
+      officerId: _selectedOfficerId!,
+      startsAt: startsAt,
+      endsAt: endsAt,
+      existingSchedules: widget.existingSchedules,
+    )) {
+      setState(() => _errorMessage = 'Petugas terpilih sudah memiliki jadwal bentrok pada rentang jam tersebut.');
+      return;
+    }
 
     setState(() {
       _isSubmitting = true;
       _errorMessage = null;
     });
     try {
-      final created = await ref
-          .read(scheduleActionControllerProvider.notifier)
-          .assignManualShift(
-            siteId: widget.siteId,
-            officerId: _selectedOfficerId!,
-            templateId: _selectedTemplateId,
-            shiftName: _shiftNameCtrl.text.trim(),
-            shiftDate: _shiftDate,
-            startsAt: startsAt,
-            endsAt: endsAt,
-          );
-      if (!mounted) return;
-      Navigator.of(context).pop(created);
+      final created = await ref.read(scheduleActionControllerProvider.notifier).assignManualShift(
+        siteId: widget.siteId,
+        officerId: _selectedOfficerId!,
+        templateId: _selectedTemplateId,
+        shiftName: _shiftNameCtrl.text.trim(),
+        shiftDate: _shiftDate,
+        startsAt: startsAt,
+        endsAt: endsAt,
+      );
+      if (mounted) Navigator.of(context).pop(created);
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _errorMessage = AppFailure.fromException(error).message);
+      if (mounted) setState(() => _errorMessage = AppFailure.fromException(error).message);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -139,17 +133,11 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
-    final members =
-        ref.watch(siteMembersProvider(widget.siteId)).asData?.value ??
-        const <SiteMemberDetail>[];
-    final staff = members
-        .where((m) => m.membership.isActive && m.membership.role.isStaff)
+    final members = ref.watch(siteMembersProvider(widget.siteId)).asData?.value ?? const <SiteMemberDetail>[];
+    final staff = members.where((m) => m.membership.isActive && m.membership.role.isStaff).toList(growable: false);
+    final templates = (ref.watch(siteShiftTemplatesProvider(widget.siteId)).asData?.value ?? const <ShiftTemplate>[])
+        .where((t) => t.isActive)
         .toList(growable: false);
-    final templates =
-        (ref.watch(siteShiftTemplatesProvider(widget.siteId)).asData?.value ??
-                const <ShiftTemplate>[])
-            .where((t) => t.isActive)
-            .toList(growable: false);
 
     if (_selectedOfficerId == null && staff.isNotEmpty) {
       _selectedOfficerId = staff.first.profile.id;
@@ -172,19 +160,12 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
               Text('Tambah Shift Manual', style: textTheme.titleLarge),
               if (_errorMessage != null) ...[
                 const SizedBox(height: CivicTokens.spaceMd),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tokens.statusEmergencyTint,
-                    borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
-                  ),
+                Material(
+                  color: tokens.statusEmergencyTint,
+                  borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
                   child: Padding(
                     padding: const EdgeInsets.all(CivicTokens.spaceSm),
-                    child: Text(
-                      _errorMessage!,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: tokens.statusEmergencyText,
-                      ),
-                    ),
+                    child: Text(_errorMessage!, style: textTheme.bodySmall?.copyWith(color: tokens.statusEmergencyText)),
                   ),
                 ),
               ],
@@ -195,14 +176,9 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
                 decoration: const InputDecoration(labelText: 'Petugas Patroli'),
                 items: [
                   for (final m in staff)
-                    DropdownMenuItem(
-                      value: m.profile.id,
-                      child: Text(m.profile.fullName, overflow: TextOverflow.ellipsis),
-                    ),
+                    DropdownMenuItem(value: m.profile.id, child: Text(m.profile.fullName, overflow: TextOverflow.ellipsis)),
                 ],
-                onChanged: _isSubmitting
-                    ? null
-                    : (v) => setState(() => _selectedOfficerId = v),
+                onChanged: _isSubmitting ? null : (v) => setState(() => _selectedOfficerId = v),
               ),
               const SizedBox(height: CivicTokens.spaceSm),
               OutlinedButton.icon(
@@ -221,19 +197,12 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
                     for (final tpl in templates)
                       DropdownMenuItem<String?>(
                         value: tpl.id,
-                        child: Text(
-                          '${tpl.name} (${tpl.startTime}-${tpl.endTime})',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        child: Text('${tpl.name} (${tpl.startTime}-${tpl.endTime})', overflow: TextOverflow.ellipsis),
                       ),
                   ],
                   onChanged: _isSubmitting
                       ? null
-                      : (id) => _applyTemplate(
-                          id == null
-                              ? null
-                              : templates.firstWhere((t) => t.id == id),
-                        ),
+                      : (id) => _applyTemplate(id == null ? null : templates.firstWhere((t) => t.id == id)),
                 ),
               ],
               const SizedBox(height: CivicTokens.spaceSm),
@@ -241,9 +210,7 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
                 controller: _shiftNameCtrl,
                 enabled: !_isSubmitting,
                 decoration: const InputDecoration(labelText: 'Nama Shift'),
-                validator: (v) => (v ?? '').trim().length < 2
-                    ? 'Nama shift minimal 2 karakter.'
-                    : null,
+                validator: (v) => (v ?? '').trim().length < 2 ? 'Nama shift minimal 2 karakter.' : null,
               ),
               const SizedBox(height: CivicTokens.spaceSm),
               Row(
@@ -269,9 +236,7 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Lintas Malam (berakhir keesokan hari)'),
                 value: _isOvernight,
-                onChanged: _isSubmitting
-                    ? null
-                    : (v) => setState(() => _isOvernight = v),
+                onChanged: _isSubmitting ? null : (v) => setState(() => _isOvernight = v),
               ),
               const SizedBox(height: CivicTokens.spaceMd),
               FilledButton.icon(

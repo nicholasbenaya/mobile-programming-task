@@ -6,7 +6,8 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 
-/// Admin/Officer bottom sheet to triage a non-SOS incident report (Diproses, Selesai, Ditolak).
+/// V3 Admin/Officer bottom sheet to triage a Laporan Lingkungan
+/// (Diproses, Selesai, Ditolak) with mandatory handling notes for closure.
 class IncidentTriageSheet extends ConsumerStatefulWidget {
   const IncidentTriageSheet({super.key, required this.report});
 
@@ -107,7 +108,9 @@ class _IncidentTriageSheetState extends ConsumerState<IncidentTriageSheet> {
               DecoratedBox(
                 decoration: BoxDecoration(
                   color: tokens.statusEmergencyTint,
-                  borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                  borderRadius: BorderRadius.circular(
+                    CivicTokens.radiusControl,
+                  ),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(CivicTokens.spaceSm),
@@ -143,14 +146,17 @@ class _IncidentTriageSheetState extends ConsumerState<IncidentTriageSheet> {
               maxLines: 3,
               decoration: const InputDecoration(
                 labelText: 'Catatan Penanganan',
-                hintText: 'Contoh: Petugas telah memeriksa dan mengganti lampu PJU',
+                hintText:
+                    'Contoh: Petugas telah memeriksa dan mengganti lampu PJU',
               ),
             ),
             const SizedBox(height: CivicTokens.spaceXl),
             FilledButton.icon(
               onPressed: _isSubmitting ? null : _submit,
               icon: const Icon(Icons.save_outlined),
-              label: Text(_isSubmitting ? 'Menyimpan...' : 'Simpan Tindak Lanjut'),
+              label: Text(
+                _isSubmitting ? 'Menyimpan...' : 'Simpan Tindak Lanjut',
+              ),
             ),
           ],
         ),

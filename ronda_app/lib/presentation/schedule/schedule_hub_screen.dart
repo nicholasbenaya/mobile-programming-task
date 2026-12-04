@@ -9,19 +9,20 @@ import 'package:ronda_app/providers/schedule_providers.dart';
 
 enum _ScheduleHubSection { calendar, handover }
 
-/// Role-scoped Schedule & Buku Mutasi hub mounted inside `RoleShell`.
-/// Admin & Officer switch between Jadwal & Tukar Shift and Buku Mutasi; Resident sees read-only roster.
+/// Role-scoped V3 Schedule & Buku Mutasi Regu hub mounted inside `RoleShell`.
 class ScheduleHubScreen extends ConsumerStatefulWidget {
   const ScheduleHubScreen({
     super.key,
     required this.activeMembership,
     this.initialDate,
     this.handoverPhotoPicker,
+    this.nowProvider,
   });
 
   final SiteMembershipWithSite activeMembership;
   final DateTime? initialDate;
   final HandoverPhotoPicker? handoverPhotoPicker;
+  final DateTime Function()? nowProvider;
 
   @override
   ConsumerState<ScheduleHubScreen> createState() => _ScheduleHubScreenState();
@@ -33,20 +34,22 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
   @override
   Widget build(BuildContext context) {
     final role = widget.activeMembership.membership.role;
-    final siteId = widget.activeMembership.site.id;
+    final site = widget.activeMembership.site;
     final userId = widget.activeMembership.membership.userId;
 
     if (role == SiteRole.resident) {
       return ScheduleCalendarView(
-        siteId: siteId,
+        siteId: site.id,
+        site: site,
         role: role,
         currentUserId: userId,
         initialDate: widget.initialDate,
+        nowProvider: widget.nowProvider,
       );
     }
 
     final tokens = context.civicTokens;
-    final handovers = ref.watch(siteHandoversProvider(siteId)).asData?.value;
+    final handovers = ref.watch(siteHandoversProvider(site.id)).asData?.value;
     final unreadCount = handovers == null
         ? 0
         : handovers.where((h) => !h.isAcknowledged).length;
@@ -54,11 +57,8 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: tokens.surface,
-            border: Border(bottom: BorderSide(color: tokens.borderHairline)),
-          ),
+        ColoredBox(
+          color: tokens.surface,
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: CivicTokens.spaceLg,
@@ -70,7 +70,7 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
                 const ButtonSegment<_ScheduleHubSection>(
                   value: _ScheduleHubSection.calendar,
                   icon: Icon(Icons.calendar_month_outlined, size: 18),
-                  label: Text('Jadwal & Tukar'),
+                  label: Text('Jadwal Regu'),
                 ),
                 ButtonSegment<_ScheduleHubSection>(
                   value: _ScheduleHubSection.handover,
@@ -89,15 +89,18 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
         Expanded(
           child: _section == _ScheduleHubSection.calendar
               ? ScheduleCalendarView(
-                  siteId: siteId,
+                  siteId: site.id,
+                  site: site,
                   role: role,
                   currentUserId: userId,
                   initialDate: widget.initialDate,
+                  nowProvider: widget.nowProvider,
                 )
               : HandoverBookView(
-                  siteId: siteId,
+                  siteId: site.id,
                   currentUserId: userId,
                   photoPicker: widget.handoverPhotoPicker,
+                  nowProvider: widget.nowProvider,
                 ),
         ),
       ],

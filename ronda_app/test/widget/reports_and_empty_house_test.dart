@@ -5,14 +5,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/app_theme.dart';
+import 'package:ronda_app/data/services/forensic_photo_service.dart';
+import 'package:ronda_app/data/services/location_service.dart';
+import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/report_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
+import 'package:ronda_app/presentation/reports/empty_house_checkin_screen.dart';
 import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
-import 'package:ronda_app/presentation/shared/role_shell.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/checkin_providers.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 
 class _FakeReportRepository implements ReportRepository {
@@ -28,8 +33,10 @@ class _FakeReportRepository implements ReportRepository {
   final bool throwOnReports;
 
   int submitReportCalls = 0;
+  bool? lastReportAnonymous;
   int triageCalls = 0;
   int createWatchCalls = 0;
+  int reviewWatchCalls = 0;
   int returnedCalls = 0;
   int cancelWatchCalls = 0;
 
@@ -69,6 +76,7 @@ class _FakeReportRepository implements ReportRepository {
     String? clientEventId,
   }) async {
     submitReportCalls += 1;
+    lastReportAnonymous = isAnonymous;
     final created = IncidentReport(
       id: 'rep-$submitReportCalls',
       siteId: siteId,
@@ -80,6 +88,7 @@ class _FakeReportRepository implements ReportRepository {
       latitude: latitude,
       longitude: longitude,
       status: IncidentStatus.open,
+      isAnonymous: isAnonymous,
       createdAt: DateTime.utc(2026, 4, 21, 12),
       updatedAt: DateTime.utc(2026, 4, 21, 12),
       reporterName: 'Warga Blok C4',
@@ -108,6 +117,7 @@ class _FakeReportRepository implements ReportRepository {
       latitude: current.latitude,
       longitude: current.longitude,
       status: status,
+      isAnonymous: current.isAnonymous,
       handledBy: 'off-1',
       resolutionNote: resolutionNote,
       createdAt: current.createdAt,
@@ -146,12 +156,26 @@ class _FakeReportRepository implements ReportRepository {
       endDate: endDate,
       emergencyContact: emergencyContact,
       notes: notes,
-      status: EmptyHouseStatus.active,
+      status: EmptyHouseStatus.pendingApproval,
       createdAt: DateTime.utc(2026, 4, 21, 12),
       residentName: 'Warga Blok C4',
     );
     _watches.insert(0, created);
     return created;
+  }
+
+  @override
+  Future<EmptyHouseWatch> reviewEmptyHouseWatch({
+    required String watchId,
+    required bool approve,
+    String note = '',
+  }) async {
+    reviewWatchCalls += 1;
+    return _updateWatch(
+      watchId,
+      approve ? EmptyHouseStatus.active : EmptyHouseStatus.rejected,
+      reviewNote: note,
+    );
   }
 
   @override
@@ -166,19 +190,11 @@ class _FakeReportRepository implements ReportRepository {
     return _updateWatch(watchId, EmptyHouseStatus.cancelled);
   }
 
-  @override
-  Future<EmptyHouseWatch> reviewEmptyHouseWatch({
-    required String watchId,
-    required bool approve,
-    String note = '',
-  }) async {
-    return _updateWatch(
-      watchId,
-      approve ? EmptyHouseStatus.active : EmptyHouseStatus.rejected,
-    );
-  }
-
-  EmptyHouseWatch _updateWatch(String id, EmptyHouseStatus nextStatus) {
+  EmptyHouseWatch _updateWatch(
+    String id,
+    EmptyHouseStatus nextStatus, {
+    String? reviewNote,
+  }) {
     final idx = _watches.indexWhere((w) => w.id == id);
     final current = _watches[idx];
     final updated = EmptyHouseWatch(
@@ -193,12 +209,75 @@ class _FakeReportRepository implements ReportRepository {
       emergencyContact: current.emergencyContact,
       notes: current.notes,
       status: nextStatus,
+      reviewNote: reviewNote ?? current.reviewNote,
       createdAt: current.createdAt,
       residentName: current.residentName,
     );
     _watches[idx] = updated;
     return updated;
   }
+}
+
+class _FakeCheckinRepository extends UnconfiguredCheckinRepository {
+  _FakeCheckinRepository({List<PatrolCheckin>? initial})
+    : _checkins = List<PatrolCheckin>.from(initial ?? const []);
+
+  final List<PatrolCheckin> _checkins;
+  CheckinSubmissionDraft? lastSubmittedDraft;
+
+  @override
+  Future<CheckinSubmitOutcome> submitCheckin(
+    CheckinSubmissionDraft draft,
+  ) async {
+    lastSubmittedDraft = draft;
+    final created = PatrolCheckin(
+      id: 'chk-${_checkins.length + 1}',
+      clientEventId: draft.clientEventId,
+      siteId: draft.siteId,
+      checkpointId: draft.checkpointId,
+      emptyHouseWatchId: draft.emptyHouseWatchId,
+      officerId: 'off-1',
+      qrTokenVersionScanned: 0,
+      photoPath: draft.localPhotoPath,
+      photoSha256: draft.photoSha256,
+      capturedAtClient: draft.capturedAtClient,
+      syncedAtServer: draft.capturedAtClient,
+      latitude: draft.latitude,
+      longitude: draft.longitude,
+      accuracyMeters: draft.accuracyMeters,
+      distanceMeters: 6.0,
+      isMocked: draft.isMocked,
+      isOfflineSubmission: false,
+      officerNote: draft.officerNote,
+      autoStatus: AutoVerificationStatus.autoVerified,
+      flagReasons: const [],
+      effectiveStatus: EffectiveCheckinStatus.autoVerified,
+      createdAt: draft.capturedAtClient,
+      officerName: 'Petugas Jaga A',
+    );
+    _checkins.insert(0, created);
+    return CheckinSubmitOutcome(syncedCheckin: created);
+  }
+
+  @override
+  Future<List<PatrolCheckin>> fetchEmptyHouseCheckins(
+    String emptyHouseWatchId,
+  ) async => _checkins
+      .where((c) => c.emptyHouseWatchId == emptyHouseWatchId)
+      .toList(growable: false);
+}
+
+class _FakeForensicPhotoService extends ForensicPhotoService {
+  @override
+  Future<ProcessedForensicPhoto?> captureLivePhotoAndProcess({
+    required String clientEventId,
+  }) async => ProcessedForensicPhoto(
+    localFilePath: '/tmp/empty_house_check.jpg',
+    sha256Hex: 'a' * 64,
+    sizeBytes: 120000,
+    capturedAtUtc: DateTime.now().toUtc(),
+    monotonicMs: 12345,
+  );
 }
 
 Site _site() => Site(
@@ -235,6 +314,7 @@ EmptyHouseWatch _watch({
   required String residentId,
   required String houseLabel,
   required String residentName,
+  EmptyHouseStatus status = EmptyHouseStatus.active,
 }) => EmptyHouseWatch(
   id: id,
   siteId: 'site-1',
@@ -246,14 +326,14 @@ EmptyHouseWatch _watch({
   endDate: DateTime.utc(2026, 4, 25),
   emergencyContact: '081234567890',
   notes: 'Lampu teras otomatis menyala.',
-  status: EmptyHouseStatus.active,
+  status: status,
   createdAt: DateTime.utc(2026, 4, 20),
   residentName: residentName,
 );
 
 void main() {
   testWidgets(
-    'Resident submits non-SOS report on 390x844 Light Mode, sees strictly own Empty House watch, creates new watch, and marks returned',
+    'Resident submits anonymous Laporan Lingkungan (5+1 categories), sees Warga (Anonim), creates Titip Rumah, and sees officer photo history',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -264,21 +344,52 @@ void main() {
         residentId: 'res-1',
         houseLabel: 'Blok C4 No. 12',
         residentName: 'Warga C4',
+        status: EmptyHouseStatus.active,
       );
       final otherResidentWatch = _watch(
         id: 'w-other',
         residentId: 'res-2',
         houseLabel: 'Blok Z9 No. 99',
         residentName: 'Warga Z9',
+        status: EmptyHouseStatus.active,
       );
-      final repo = _FakeReportRepository(
+      final reportRepo = _FakeReportRepository(
         initialWatches: [ownWatch, otherResidentWatch],
+      );
+      final checkinRepo = _FakeCheckinRepository(
+        initial: [
+          PatrolCheckin(
+            id: 'chk-1',
+            clientEventId: 'evt-1',
+            siteId: 'site-1',
+            emptyHouseWatchId: 'w-own',
+            officerId: 'off-1',
+            qrTokenVersionScanned: 0,
+            photoPath: 'site-1/eh-1.jpg',
+            photoSha256: 'b' * 64,
+            capturedAtClient: DateTime.utc(2026, 4, 21, 14, 0),
+            syncedAtServer: DateTime.utc(2026, 4, 21, 14, 1),
+            latitude: -6.2003,
+            longitude: 106.8168,
+            accuracyMeters: 8.0,
+            distanceMeters: 5.0,
+            isMocked: false,
+            isOfflineSubmission: false,
+            officerNote: 'Pagar terkunci aman.',
+            autoStatus: AutoVerificationStatus.autoVerified,
+            flagReasons: const [],
+            effectiveStatus: EffectiveCheckinStatus.autoVerified,
+            createdAt: DateTime.utc(2026, 4, 21, 14, 0),
+            officerName: 'Petugas Jaga A',
+          ),
+        ],
       );
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            reportRepositoryProvider.overrideWithValue(repo),
+            reportRepositoryProvider.overrideWithValue(reportRepo),
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
             mapNetworkTilesEnabledProvider.overrideWithValue(false),
           ],
           child: MaterialApp(
@@ -294,19 +405,29 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Empty state on Laporan tab -> create new non-SOS report.
-      expect(find.text('Belum ada laporan kejadian'), findsOneWidget);
+      // Anti-duplicate info + create anonymous report with V3 category.
+      expect(find.textContaining('tidak dilaporkan berulang'), findsOneWidget);
+      expect(find.text('Belum ada laporan lingkungan'), findsOneWidget);
       await tester.tap(find.text('Buat Laporan').first);
       await tester.pumpAndSettle();
 
+      expect(find.text('Lampu, Air & Internet'), findsOneWidget);
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Judul Laporan'),
         'Lampu PJU Blok B2 padam',
       );
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Deskripsi Kejadian'),
+        find.widgetWithText(TextFormField, 'Deskripsi Kondisi'),
         'Lampu jalan mati sejak pukul 19.00 WIB dekat pertigaan.',
       );
+      await tester.scrollUntilVisible(
+        find.text('Sembunyikan Nama Saya'),
+        150,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Sembunyikan Nama Saya'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Ambil Foto'));
       await tester.pumpAndSettle();
       expect(find.text('Foto bukti siap dikirim.'), findsOneWidget);
@@ -319,89 +440,101 @@ void main() {
       await tester.tap(find.text('Kirim Laporan'));
       await tester.pumpAndSettle();
 
-      expect(repo.submitReportCalls, 1);
+      expect(reportRepo.submitReportCalls, 1);
+      expect(reportRepo.lastReportAnonymous, isTrue);
       expect(find.text('Lampu PJU Blok B2 padam'), findsOneWidget);
+      expect(find.textContaining('Warga (Anonim)'), findsOneWidget);
 
-      // Switch to Rumah Kosong: Resident MUST NOT see site-wide count or other resident's watch.
-      expect(find.text('Rumah Kosong'), findsOneWidget);
-      await tester.tap(find.text('Rumah Kosong'));
+      // Switch to Titip Rumah: Resident MUST NOT see site-wide count or other resident's watch.
+      expect(find.text('Titip Rumah'), findsOneWidget);
+      await tester.tap(find.text('Titip Rumah'));
       await tester.pumpAndSettle();
 
       expect(find.text('Blok C4 No. 12'), findsOneWidget);
       expect(find.text('Blok Z9 No. 99'), findsNothing);
+      expect(find.text('Riwayat Pantauan Petugas (1)'), findsOneWidget);
 
-      // Mark own watch returned.
-      await tester.tap(find.text('Sudah Kembali'));
+      // Clear previous SnackBar and scroll button cleanly into view before tapping.
+      ScaffoldMessenger.of(
+        tester.element(find.byType(Scaffold)),
+      ).clearSnackBars();
       await tester.pumpAndSettle();
-      expect(repo.returnedCalls, 1);
-      expect(find.text('Sudah Kembali'), findsOneWidget);
+      await tester.ensureVisible(find.text('Saya Sudah Kembali ke Rumah'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Saya Sudah Kembali ke Rumah'));
+      await tester.pumpAndSettle();
+      expect(reportRepo.returnedCalls, 1);
+      expect(find.text('Sudah Kembali ke Rumah'), findsOneWidget);
 
-      // Create another Empty House watch.
-      await tester.tap(find.text('Ajukan Lapor Mudik'));
+      // Create new pending Titip Rumah request.
+      await tester.tap(find.text('Ajukan Titip Rumah'));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Kontak Darurat (WhatsApp / Telepon)'),
+        find.widgetWithText(
+          TextFormField,
+          'Kontak Darurat (WhatsApp / Telepon)',
+        ),
         '081299988877',
       );
       await tester.scrollUntilVisible(
-        find.text('Simpan Lapor Mudik'),
+        find.text('Kirim Pengajuan Titip Rumah'),
         200,
         scrollable: find.byType(Scrollable).last,
       );
-      await tester.tap(find.text('Simpan Lapor Mudik'));
+      await tester.tap(find.text('Kirim Pengajuan Titip Rumah'));
       await tester.pumpAndSettle();
 
-      expect(repo.createWatchCalls, 1);
+      expect(reportRepo.createWatchCalls, 1);
+      expect(find.text('Menunggu Persetujuan Pengurus'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'Staff triages non-SOS report and sees all active site Empty House watches in Dark Mode',
+    'Admin sees real identity on anonymous report, triages it, and approves pending Titip Rumah in Dark Mode',
     (tester) async {
-      final report = IncidentReport(
-        id: 'rep-open',
+      final anonymousReport = IncidentReport(
+        id: 'rep-anon',
         siteId: 'site-1',
         reporterId: 'res-1',
-        category: IncidentCategory.lampuMati,
-        title: 'Lampu Pos 3 Mati',
-        description: 'Perlu penggantian bohlam di dekat Pos 3.',
-        photoPath: 'site-1/rep-open.jpg',
+        category: IncidentCategory.orangMencurigakan,
+        title: 'Kendaraan Asing Parkir Lama',
+        description: 'Terparkir di depan Blok B sejak malam.',
+        photoPath: 'site-1/rep-anon.jpg',
         latitude: -6.2,
         longitude: 106.8166,
         status: IncidentStatus.open,
+        isAnonymous: true,
         createdAt: DateTime.utc(2026, 4, 21, 10),
         updatedAt: DateTime.utc(2026, 4, 21, 10),
         reporterName: 'Warga Blok A',
       );
-      final w1 = _watch(
-        id: 'w-1',
-        residentId: 'res-1',
-        houseLabel: 'Blok C4 No. 12',
-        residentName: 'Warga C4',
-      );
-      final w2 = _watch(
-        id: 'w-2',
+      final pendingWatch = _watch(
+        id: 'w-pending',
         residentId: 'res-2',
         houseLabel: 'Blok Z9 No. 99',
         residentName: 'Warga Z9',
+        status: EmptyHouseStatus.pendingApproval,
       );
-      final repo = _FakeReportRepository(
-        initialReports: [report],
-        initialWatches: [w1, w2],
+      final reportRepo = _FakeReportRepository(
+        initialReports: [anonymousReport],
+        initialWatches: [pendingWatch],
       );
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            reportRepositoryProvider.overrideWithValue(repo),
+            reportRepositoryProvider.overrideWithValue(reportRepo),
+            checkinRepositoryProvider.overrideWithValue(
+              _FakeCheckinRepository(),
+            ),
             mapNetworkTilesEnabledProvider.overrideWithValue(false),
           ],
           child: MaterialApp(
             theme: AppTheme.dark(),
             home: Scaffold(
               body: ReportsHubScreen(
-                activeMembership: _membership(SiteRole.officer, 'off-1'),
+                activeMembership: _membership(SiteRole.admin, 'admin-1'),
               ),
             ),
           ),
@@ -409,35 +542,133 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Officer triages incident report to Selesai.
+      // Staff sees real reporter identity alongside anonymous indicator.
+      expect(
+        find.textContaining('Warga Blok A (Anonim ke Warga)'),
+        findsOneWidget,
+      );
+
+      // Triage report to Selesai.
       await tester.tap(find.text('Tindak Lanjuti'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, 'Selesai').last);
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField),
-        'Bohlam lampu jalan sudah diganti petugas.',
+        'Petugas sudah memeriksa kendaraan dan situasi aman.',
       );
       await tester.tap(find.text('Simpan Tindak Lanjut'));
       await tester.pumpAndSettle();
+      expect(reportRepo.triageCalls, 1);
 
-      expect(repo.triageCalls, 1);
-      expect(
-        find.text('Tindak lanjut (Petugas Jaga A): Bohlam lampu jalan sudah diganti petugas.'),
-        findsOneWidget,
-      );
-
-      // Staff sees active empty house count badge and both site watches.
-      await tester.tap(find.text('Rumah Kosong (2)'));
+      // Admin sees badge count on Titip Rumah and approves pending request.
+      await tester.tap(find.text('Titip Rumah (1)'));
       await tester.pumpAndSettle();
-      expect(find.text('Blok C4 No. 12'), findsOneWidget);
-      expect(find.text('Blok Z9 No. 99'), findsOneWidget);
+      expect(find.text('Menunggu Persetujuan Pengurus'), findsOneWidget);
+      await tester.tap(find.text('Setujui Pantauan'));
+      await tester.pumpAndSettle();
+
+      expect(reportRepo.reviewWatchCalls, 1);
+      expect(find.text('Pos Sementara Aktif'), findsOneWidget);
+      expect(find.text('Ambil Foto Pemeriksaan Rumah'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'PatrolMapCanvas renders Empty House pins strictly for Staff (never Resident) and RoleShell mounts Laporan/Lapor',
+    'EmptyHouseCheckinScreen enforces <= 30 m radius and submits no-QR live photo with emptyHouseWatchId',
+    (tester) async {
+      final watch = _watch(
+        id: 'w-active',
+        residentId: 'res-1',
+        houseLabel: 'Blok C4 No. 12',
+        residentName: 'Warga C4',
+        status: EmptyHouseStatus.active,
+      );
+      final checkinRepo = _FakeCheckinRepository();
+
+      // 1) Officer > 30 m away: capture button MUST be disabled.
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+            forensicPhotoServiceProvider.overrideWithValue(
+              _FakeForensicPhotoService(),
+            ),
+            liveLocationProvider.overrideWith(
+              (ref) => Stream.value(
+                LocationReading(
+                  latitude: -6.2015,
+                  longitude: 106.8168,
+                  accuracyMeters: 10,
+                  isMocked: false,
+                  capturedAtUtc: DateTime.now().toUtc(),
+                  monotonicMs: 1000,
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: EmptyHouseCheckinScreen(site: _site(), watch: watch),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Mendekat hingga dalam radius 30 m'), findsOneWidget);
+      final disabledBtn = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Ambil Foto Pemeriksaan Rumah'),
+      );
+      expect(disabledBtn.onPressed, isNull);
+
+      // 2) Officer within <= 30 m: capture succeeds and submits emptyHouseWatchId without QR.
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+            forensicPhotoServiceProvider.overrideWithValue(
+              _FakeForensicPhotoService(),
+            ),
+            liveLocationProvider.overrideWith(
+              (ref) => Stream.value(
+                LocationReading(
+                  latitude: -6.20032,
+                  longitude: 106.81682,
+                  accuracyMeters: 8,
+                  isMocked: false,
+                  capturedAtUtc: DateTime.now().toUtc(),
+                  monotonicMs: 1000,
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: EmptyHouseCheckinScreen(site: _site(), watch: watch),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextField),
+        'Gerbang terkunci rapat dan lampu teras menyala.',
+      );
+      await tester.tap(find.text('Ambil Foto Pemeriksaan Rumah'));
+      await tester.pumpAndSettle();
+
+      expect(checkinRepo.lastSubmittedDraft?.emptyHouseWatchId, 'w-active');
+      expect(checkinRepo.lastSubmittedDraft?.checkpointId, '');
+      expect(checkinRepo.lastSubmittedDraft?.qrRawPayload, '');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PatrolMapCanvas renders Empty House pins strictly for Staff and ReportsHubScreen handles error state',
     (tester) async {
       final watch = _watch(
         id: 'w-map',
@@ -449,7 +680,6 @@ void main() {
       final officerMapCtrl = MapController();
       addTearDown(officerMapCtrl.dispose);
 
-      // Officer sees the Empty House priority pin.
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light(),
@@ -479,7 +709,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tappedWatch?.id, 'w-map');
 
-      // Resident MUST NEVER see Empty House pins even if list is passed.
+      // Resident MUST NEVER see Empty House pins.
       final residentMapCtrl = MapController();
       addTearDown(residentMapCtrl.dispose);
       await tester.pumpWidget(
@@ -507,27 +737,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.home_work_outlined), findsNothing);
 
-      // RoleShell mounts ReportsHubScreen cleanly on Admin Laporan tab + error state works.
+      // Error state verification on ReportsHubScreen.
       final failingRepo = _FakeReportRepository(throwOnReports: true);
-      final adminMembership = _membership(SiteRole.admin, 'admin-1');
       await tester.pumpWidget(
         ProviderScope(
           key: UniqueKey(),
           overrides: [
-            activeMembershipProvider.overrideWithValue(adminMembership),
             reportRepositoryProvider.overrideWithValue(failingRepo),
             mapNetworkTilesEnabledProvider.overrideWithValue(false),
           ],
           child: MaterialApp(
             theme: AppTheme.light(),
-            home: const RoleShell(role: SiteRole.admin),
+            home: Scaffold(
+              body: ReportsHubScreen(
+                activeMembership: _membership(SiteRole.admin, 'admin-1'),
+              ),
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Laporan'));
-      await tester.pumpAndSettle();
-      expect(find.text('Gagal memuat laporan kejadian'), findsOneWidget);
+      expect(find.text('Gagal memuat laporan lingkungan'), findsOneWidget);
       expect(find.text('Coba Lagi'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

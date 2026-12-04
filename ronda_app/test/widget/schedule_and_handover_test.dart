@@ -1,14 +1,12 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/app_theme.dart';
+import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
 import 'package:ronda_app/domain/models/schedule.dart';
-import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/schedule_repository.dart';
 import 'package:ronda_app/domain/services/auto_scheduler_service.dart';
@@ -38,6 +36,7 @@ class _FakeScheduleRepository implements ScheduleRepository {
   final bool throwOnWatchSchedules;
 
   int autoScheduleCalls = 0;
+  AutoScheduleConfig? lastAutoConfig;
   int manualShiftCalls = 0;
   int swapRequestCalls = 0;
   int swapRespondCalls = 0;
@@ -91,6 +90,7 @@ class _FakeScheduleRepository implements ScheduleRepository {
     required AutoScheduleConfig config,
   }) async {
     autoScheduleCalls += 1;
+    lastAutoConfig = config;
     final drafts = AutoSchedulerService.generate(
       siteId: siteId,
       config: config,
@@ -109,7 +109,9 @@ class _FakeScheduleRepository implements ScheduleRepository {
         endsAt: draft.endsAt,
         status: ScheduleStatus.scheduled,
         createdAt: DateTime.utc(2026, 4, 21),
-        officerName: draft.officerId == 'off-1' ? 'Petugas Jaga A' : 'Petugas Jaga B',
+        officerName: draft.officerId == 'off-1'
+            ? 'Petugas Jaga A'
+            : 'Petugas Jaga B',
       );
       _schedules.add(schedule);
       created.add(schedule);
@@ -241,7 +243,7 @@ class _FakeScheduleRepository implements ScheduleRepository {
       summary: summary,
       assetStatus: assetStatus,
       photoPath: localPhotoPath,
-      createdAt: DateTime.utc(2026, 4, 21, 16),
+      createdAt: DateTime.utc(2026, 4, 21, 22, 45),
       authorName: 'Petugas Jaga A',
     );
     _handovers.insert(0, created);
@@ -352,7 +354,7 @@ void main() {
   final testDate = DateTime(2026, 4, 21);
 
   testWidgets(
-    'Admin uses TableCalendar, runs Auto-Scheduler and Manual Shift sheet cleanly on narrow mobile',
+    'Admin sees 2j/1j cadence banner, runs multi-officer Auto-Scheduler (Regu 2 Petugas) and Manual Shift on 390x844',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -382,44 +384,91 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(TableCalendar<PatrolSchedule>), findsOneWidget);
+      expect(find.text('Pola Jaga 8 Jam x 3 Regu Berkelanjutan'), findsOneWidget);
+      expect(find.textContaining('2j Normal / 1j Rawan'), findsOneWidget);
       expect(find.text('April 2026'), findsOneWidget);
       expect(
         find.text('Belum ada shift patroli pada tanggal ini.'),
         findsOneWidget,
       );
 
-      // Run Auto-Scheduler.
-      await tester.tap(find.text('Buat Jadwal Otomatis'));
+      // Run V3 Penyusun Jadwal Otomatis (defaults to 2 petugas per shift).
+      await tester.tap(find.text('Penyusun Jadwal Otomatis'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Jalankan Auto-Scheduler'));
+      expect(find.text('Jumlah Petugas per Shift'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Susun Jadwal Regu Otomatis'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Susun Jadwal Regu Otomatis'));
       await tester.pumpAndSettle();
 
       expect(repo.autoScheduleCalls, 1);
+      expect(repo.lastAutoConfig?.officersPerShift, 2);
+      ScaffoldMessenger.of(
+        tester.element(find.byType(Scaffold)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      final listScrollable = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Shift Malam'),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Shift Malam'), findsOneWidget);
+      expect(find.text('Regu 2 Petugas'), findsOneWidget);
 
-      // Add Manual Shift.
+      // Add Manual Shift on a non-overlapping daytime slot (08:00-16:00).
+      await tester.scrollUntilVisible(
+        find.text('Tambah Shift Manual'),
+        -200,
+        scrollable: listScrollable,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Tambah Shift Manual'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Nama Shift'),
-        'Shift Tambahan',
+        'Shift Siang Tambahan',
       );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Mulai (HH:mm)'),
+        '08:00',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Selesai (HH:mm)'),
+        '16:00',
+      );
+      await tester.ensureVisible(
+        find.text('Lintas Malam (berakhir keesokan hari)'),
+      );
+      await tester.tap(find.text('Lintas Malam (berakhir keesokan hari)'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Simpan Jadwal Shift'));
       await tester.tap(find.text('Simpan Jadwal Shift'));
       await tester.pumpAndSettle();
 
       expect(repo.manualShiftCalls, 1);
       await tester.scrollUntilVisible(
-        find.text('Shift Tambahan'),
+        find.text('Shift Siang Tambahan'),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: listScrollable,
       );
-      expect(find.text('Shift Tambahan'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('Shift Siang Tambahan'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'Officer requests swap, accepts incoming swap, acknowledges unread handover, and composes handover in Dark Mode',
+    'Officer requests >= H-3j swap, accepts incoming swap, sees 15-30m Buku Mutasi window, acknowledges & composes in Dark Mode',
     (tester) async {
       final ownShift = PatrolSchedule(
         id: 'sch-1',
@@ -460,6 +509,8 @@ void main() {
         swaps: [incomingSwap],
         handovers: [unreadHandover],
       );
+      // 5 hours before shift start so >= 3h peer swap rule passes cleanly.
+      var simulatedNowUtc = DateTime.utc(2026, 4, 21, 10, 0);
 
       await tester.pumpWidget(
         ProviderScope(
@@ -475,6 +526,7 @@ void main() {
               body: ScheduleHubScreen(
                 activeMembership: _membership(SiteRole.officer, 'off-1'),
                 initialDate: testDate,
+                nowProvider: () => simulatedNowUtc,
                 handoverPhotoPicker: () async => '/tmp/pos_handover.jpg',
               ),
             ),
@@ -484,51 +536,63 @@ void main() {
       await tester.pumpAndSettle();
 
       // Request peer swap on own shift.
-      await tester.scrollUntilVisible(
-        find.text('Ajukan Tukar Shift'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Ajukan Tukar Shift'));
+      await tester.ensureVisible(find.text('Ajukan Tukar Jaga'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Ajukan Tukar Jaga'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('minimal 3 jam sebelum shift dimulai'),
+        findsOneWidget,
+      );
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Alasan Tukar Shift'),
+        find.widgetWithText(TextFormField, 'Alasan Tukar Jaga'),
         'Perlu antar orang tua ke klinik',
       );
+      await tester.ensureVisible(find.text('Kirim Pengajuan Tukar'));
       await tester.tap(find.text('Kirim Pengajuan Tukar'));
       await tester.pumpAndSettle();
       expect(repo.swapRequestCalls, 1);
 
       // Accept incoming swap request.
-      await tester.scrollUntilVisible(
-        find.text('Terima'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.text('Terima'));
+      ScaffoldMessenger.of(
+        tester.element(find.byType(Scaffold)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Terima Tukar Jaga'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Terima Tukar Jaga'));
       await tester.pumpAndSettle();
       expect(repo.swapRespondCalls, 1);
       expect(find.text('Diterima'), findsOneWidget);
 
-      // Switch to Buku Mutasi (shows unread badge count 1).
+      // Advance clock into 15-30m end-of-shift compose window (20 min before 23:00 UTC) and switch to Buku Mutasi.
+      simulatedNowUtc = DateTime.utc(2026, 4, 21, 22, 40);
       await tester.tap(find.text('Buku Mutasi (1)'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Serah Terima Shift Menunggu Konfirmasi'),
+        find.text('Buku Mutasi Regu · 15 - 30 Menit Akhir Shift'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Shift Anda berakhir dalam 20 menit'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Serah Terima Regu Menunggu Konfirmasi'),
         findsOneWidget,
       );
 
       // Confirm shift handover receipt.
-      await tester.tap(find.text('Konfirmasi Terima Shift').first);
+      await tester.tap(find.text('Konfirmasi Terima Tugas Regu').first);
       await tester.pumpAndSettle();
       expect(repo.handoverAckCalls, 1);
       expect(
-        find.text('Serah Terima Shift Menunggu Konfirmasi'),
+        find.text('Serah Terima Regu Menunggu Konfirmasi'),
         findsNothing,
       );
 
       // Compose new Buku Mutasi note with photo attachment.
-      await tester.tap(find.text('Tulis Catatan'));
+      await tester.tap(find.text('Tulis Buku Mutasi'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Ringkasan Kondisi Shift (Wajib)'),
@@ -541,7 +605,7 @@ void main() {
       await tester.tap(find.text('Lampirkan Foto Kondisi Pos'));
       await tester.pumpAndSettle();
       expect(find.text('Foto Terlampir (Ganti)'), findsOneWidget);
-      await tester.tap(find.text('Kirim Serah Terima'));
+      await tester.tap(find.text('Simpan & Serahkan Tugas'));
       await tester.pumpAndSettle();
 
       expect(repo.handoverSubmitCalls, 1);
@@ -551,7 +615,7 @@ void main() {
   );
 
   testWidgets(
-    'Resident RoleShell switches Peta Pos / Jadwal Jaga read-only and ScheduleCalendarView handles error state',
+    'Resident RoleShell opens read-only Jadwal tab and ScheduleCalendarView handles error state cleanly',
     (tester) async {
       final residentMembership = _membership(SiteRole.resident, 'res-1');
       final repo = _FakeScheduleRepository(
@@ -591,16 +655,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Peta & Jadwal'));
-      await tester.pumpAndSettle();
-      expect(find.text('Peta Pos'), findsOneWidget);
-      expect(find.text('Jadwal Jaga'), findsOneWidget);
-
-      await tester.tap(find.text('Jadwal Jaga'));
+      await tester.tap(find.text('Jadwal'));
       await tester.pumpAndSettle();
       expect(find.byType(TableCalendar<PatrolSchedule>), findsOneWidget);
-      expect(find.text('Buat Jadwal Otomatis'), findsNothing);
-      expect(find.text('Ajukan Tukar Shift'), findsNothing);
+      expect(find.text('Penyusun Jadwal Otomatis'), findsNothing);
+      expect(find.text('Ajukan Tukar Jaga'), findsNothing);
       expect(find.text('Buku Mutasi'), findsNothing);
 
       // Error state verification in a fresh ProviderScope.

@@ -380,7 +380,7 @@ extension SwapStatusMeta on SwapStatus {
     SwapStatus.accepted => 'Diterima',
     SwapStatus.rejected => 'Ditolak',
     SwapStatus.expired => 'Kedaluwarsa',
-    SwapStatus.adminOverridden => 'Override Admin',
+    SwapStatus.adminOverridden => 'Disesuaikan Pengurus',
   };
 
   IconData get icon => switch (this) {
@@ -441,3 +441,66 @@ String formatWibTimeRange(DateTime startsAt, DateTime endsAt) {
 
 bool isSameCalendarDate(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
+
+/// Multi-officer crew shift group rendered as a single V3 roster card.
+class ShiftCrewGroup {
+  const ShiftCrewGroup({
+    required this.shiftName,
+    required this.startsAt,
+    required this.endsAt,
+    required this.assignments,
+  });
+
+  final String shiftName;
+  final DateTime startsAt;
+  final DateTime endsAt;
+  final List<PatrolSchedule> assignments;
+}
+
+/// Groups same-day shift rows sharing `(shiftName, startsAt, endsAt)` into crew cards.
+List<ShiftCrewGroup> groupSchedulesByShiftCrew(List<PatrolSchedule> daySchedules) {
+  final buckets = <String, List<PatrolSchedule>>{};
+  for (final s in daySchedules) {
+    final key =
+        '${s.shiftName}|${s.startsAt.toUtc().millisecondsSinceEpoch}|${s.endsAt.toUtc().millisecondsSinceEpoch}';
+    buckets.putIfAbsent(key, () => <PatrolSchedule>[]).add(s);
+  }
+  final groups = buckets.values
+      .map(
+        (list) => ShiftCrewGroup(
+          shiftName: list.first.shiftName,
+          startsAt: list.first.startsAt,
+          endsAt: list.first.endsAt,
+          assignments: List<PatrolSchedule>.unmodifiable(list),
+        ),
+      )
+      .toList(growable: false);
+  groups.sort((a, b) => a.startsAt.compareTo(b.startsAt));
+  return groups;
+}
+
+/// Evaluates whether [officerId] is currently in the 15-30 minute end-of-shift Buku Mutasi window.
+({PatrolSchedule? activeShift, int? minutesRemaining, bool isInHandoverComposeWindow})
+evaluateHandoverWindowForOfficer({
+  required List<PatrolSchedule> schedules,
+  required String officerId,
+  required DateTime nowUtc,
+}) {
+  final now = nowUtc.toUtc();
+  for (final s in schedules) {
+    if (s.officerId != officerId || s.status != ScheduleStatus.scheduled) {
+      continue;
+    }
+    final start = s.startsAt.toUtc();
+    final end = s.endsAt.toUtc();
+    if (!now.isBefore(start) && !now.isAfter(end.add(const Duration(minutes: 10)))) {
+      final mins = end.difference(now).inMinutes;
+      return (
+        activeShift: s,
+        minutesRemaining: mins,
+        isInHandoverComposeWindow: mins >= 0 && mins <= 30,
+      );
+    }
+  }
+  return (activeShift: null, minutesRemaining: null, isInHandoverComposeWindow: false);
+}

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 
-/// Actionable loading state with explicit operational context (never a bare spinner).
+/// Actionable V3 loading state with explicit operational context (never a bare spinner).
 class LoadingStateView extends StatelessWidget {
   const LoadingStateView({super.key, required this.message, this.detail});
 
@@ -22,32 +22,41 @@ class LoadingStateView extends StatelessWidget {
           padding: const EdgeInsets.all(CivicTokens.spaceSection),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 32,
-                  height: 32,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 3,
-                    color: tokens.brandPrimary,
-                  ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: tokens.surface,
+                borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(CivicTokens.spaceXl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 32,
+                      height: 32,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: tokens.brandPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: CivicTokens.spaceLg),
+                    Text(
+                      message,
+                      textAlign: TextAlign.center,
+                      style: textTheme.titleMedium,
+                    ),
+                    if (detail != null && detail!.trim().isNotEmpty) ...[
+                      const SizedBox(height: CivicTokens.spaceSm),
+                      Text(
+                        detail!,
+                        textAlign: TextAlign.center,
+                        style: textTheme.bodyMedium,
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: CivicTokens.spaceLg),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: textTheme.titleMedium,
-                ),
-                if (detail != null && detail!.trim().isNotEmpty) ...[
-                  const SizedBox(height: CivicTokens.spaceSm),
-                  Text(
-                    detail!,
-                    textAlign: TextAlign.center,
-                    style: textTheme.bodyMedium,
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ),
@@ -56,7 +65,7 @@ class LoadingStateView extends StatelessWidget {
   }
 }
 
-/// Actionable empty state that explains why a view is empty and offers one clear next action.
+/// Actionable V3 borderless empty state naming the cause and one clear next action.
 class EmptyStateView extends StatelessWidget {
   const EmptyStateView({
     super.key,
@@ -78,7 +87,9 @@ class EmptyStateView extends StatelessWidget {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final hasAction =
-        actionLabel != null && actionLabel!.trim().isNotEmpty && onAction != null;
+        actionLabel != null &&
+        actionLabel!.trim().isNotEmpty &&
+        onAction != null;
 
     return Center(
       child: SingleChildScrollView(
@@ -89,7 +100,6 @@ class EmptyStateView extends StatelessWidget {
             decoration: BoxDecoration(
               color: tokens.surface,
               borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-              border: Border.all(color: tokens.borderHairline, width: 1),
             ),
             child: Padding(
               padding: const EdgeInsets.all(CivicTokens.spaceXl),
@@ -100,16 +110,12 @@ class EmptyStateView extends StatelessWidget {
                     width: 48,
                     height: 48,
                     decoration: BoxDecoration(
-                      color: tokens.surfaceSubtle,
+                      color: tokens.surfaceNested,
                       borderRadius: BorderRadius.circular(
                         CivicTokens.radiusControl,
                       ),
-                      border: Border.all(
-                        color: tokens.borderHairline,
-                        width: 1,
-                      ),
                     ),
-                    child: Icon(icon, size: 24, color: tokens.brandPrimary),
+                    child: Icon(icon, size: 24, color: tokens.inkPrimary),
                   ),
                   const SizedBox(height: CivicTokens.spaceLg),
                   Text(
@@ -143,13 +149,14 @@ class EmptyStateView extends StatelessWidget {
   }
 }
 
-/// Actionable error state with plain Indonesian cause and optional retry callback.
+/// Actionable V3 borderless error state with plain Indonesian cause and recovery action.
 class ErrorStateView extends StatelessWidget {
   const ErrorStateView({
     super.key,
     this.title = 'Gagal memuat data',
     required this.message,
     this.errorCode,
+    this.showTechnicalCode = false,
     this.retryLabel = 'Coba Lagi',
     this.onRetry,
   });
@@ -158,6 +165,7 @@ class ErrorStateView extends StatelessWidget {
     AppFailure failure, {
     Key? key,
     String title = 'Gagal memuat data',
+    bool showTechnicalCode = false,
     String retryLabel = 'Coba Lagi',
     VoidCallback? onRetry,
   }) {
@@ -166,6 +174,7 @@ class ErrorStateView extends StatelessWidget {
       title: title,
       message: failure.message,
       errorCode: failure.code,
+      showTechnicalCode: showTechnicalCode,
       retryLabel: retryLabel,
       onRetry: onRetry,
     );
@@ -174,6 +183,7 @@ class ErrorStateView extends StatelessWidget {
   final String title;
   final String message;
   final String? errorCode;
+  final bool showTechnicalCode;
   final String retryLabel;
   final VoidCallback? onRetry;
 
@@ -191,12 +201,8 @@ class ErrorStateView extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 420),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: tokens.surface,
+                color: tokens.statusEmergencyTint,
                 borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-                border: Border.all(
-                  color: tokens.statusEmergencyText.withValues(alpha: 0.4),
-                  width: 1,
-                ),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(CivicTokens.spaceXl),
@@ -207,7 +213,7 @@ class ErrorStateView extends StatelessWidget {
                       width: 48,
                       height: 48,
                       decoration: BoxDecoration(
-                        color: tokens.statusEmergencyTint,
+                        color: tokens.statusEmergency,
                         borderRadius: BorderRadius.circular(
                           CivicTokens.radiusControl,
                         ),
@@ -215,32 +221,34 @@ class ErrorStateView extends StatelessWidget {
                       child: Icon(
                         Icons.error_outline_rounded,
                         size: 24,
-                        color: tokens.statusEmergencyText,
+                        color: tokens.onStatusEmergency,
                       ),
                     ),
                     const SizedBox(height: CivicTokens.spaceLg),
                     Text(
                       title,
                       textAlign: TextAlign.center,
-                      style: textTheme.titleLarge,
+                      style: textTheme.titleLarge?.copyWith(
+                        color: tokens.statusEmergencyText,
+                      ),
                     ),
                     const SizedBox(height: CivicTokens.spaceSm),
                     Text(
                       message,
                       textAlign: TextAlign.center,
-                      style: textTheme.bodyMedium,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: tokens.inkPrimary,
+                      ),
                     ),
-                    if (errorCode != null && errorCode!.trim().isNotEmpty) ...[
+                    if (showTechnicalCode &&
+                        errorCode != null &&
+                        errorCode!.trim().isNotEmpty) ...[
                       const SizedBox(height: CivicTokens.spaceMd),
                       DecoratedBox(
                         decoration: BoxDecoration(
-                          color: tokens.surfaceSubtle,
+                          color: tokens.surfaceNested,
                           borderRadius: BorderRadius.circular(
                             CivicTokens.radiusChip,
-                          ),
-                          border: Border.all(
-                            color: tokens.borderHairline,
-                            width: 1,
                           ),
                         ),
                         child: Padding(
@@ -249,7 +257,7 @@ class ErrorStateView extends StatelessWidget {
                             vertical: CivicTokens.spaceXs,
                           ),
                           child: Text(
-                            'KODE: $errorCode',
+                            'Referensi: $errorCode',
                             style: tokens.forensicMono.copyWith(
                               color: tokens.inkSecondary,
                             ),
@@ -263,6 +271,10 @@ class ErrorStateView extends StatelessWidget {
                         width: double.infinity,
                         child: FilledButton.icon(
                           onPressed: onRetry,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: tokens.statusEmergency,
+                            foregroundColor: tokens.onStatusEmergency,
+                          ),
                           icon: const Icon(Icons.refresh_rounded, size: 18),
                           label: Text(retryLabel),
                         ),

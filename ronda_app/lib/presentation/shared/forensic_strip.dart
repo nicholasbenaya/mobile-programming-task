@@ -20,7 +20,7 @@ class ForensicEntry {
   final bool isAlert;
 }
 
-/// Civic Operational forensic data strip for coordinates, timestamps, accuracy, and hashes.
+/// Borderless V3 forensic data strip strictly scoped to Admin audit and camera HUD evidence.
 class ForensicStrip extends StatelessWidget {
   const ForensicStrip({
     super.key,
@@ -68,8 +68,8 @@ class ForensicStrip extends StatelessWidget {
         ),
       if (isMocked != null)
         ForensicEntry(
-          label: 'Deteksi Fake GPS',
-          value: isMocked ? 'Terdeteksi Mock' : 'GPS Asli',
+          label: 'Keaslian Lokasi',
+          value: isMocked ? 'Lokasi Palsu Terdeteksi' : 'Lokasi Asli',
           icon: isMocked
               ? Icons.gpp_bad_outlined
               : Icons.verified_outlined,
@@ -116,12 +116,11 @@ class ForensicStrip extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: tokens.surfaceSubtle,
-        borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
-        border: Border.all(color: tokens.borderHairline, width: 1),
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(CivicTokens.radiusBento),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(CivicTokens.spaceMd),
+        padding: const EdgeInsets.all(CivicTokens.spaceLg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -152,16 +151,7 @@ class ForensicStrip extends StatelessWidget {
                   for (var i = 0; i < entries.length; i++) ...[
                     _ForensicTableRow(entry: entries[i]),
                     if (i < entries.length - 1)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: CivicTokens.spaceSm,
-                        ),
-                        child: Divider(
-                          height: 1,
-                          thickness: 1,
-                          color: tokens.borderHairline,
-                        ),
-                      ),
+                      const SizedBox(height: CivicTokens.spaceSm),
                   ],
                 ],
               ),
@@ -181,24 +171,23 @@ class _ForensicChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
-    final bgColor =
-        entry.isAlert ? tokens.statusEmergencyTint : tokens.surface;
-    final borderColor = entry.isAlert
-        ? tokens.statusEmergencyText.withValues(alpha: 0.45)
-        : tokens.borderHairline;
-    final valueColor =
-        entry.isAlert ? tokens.statusEmergencyText : tokens.inkPrimary;
-    final labelColor =
-        entry.isAlert ? tokens.statusEmergencyText : tokens.inkSecondary;
+    final bgColor = entry.isAlert
+        ? tokens.statusEmergencyTint
+        : tokens.surfaceNested;
+    final valueColor = entry.isAlert
+        ? tokens.statusEmergencyText
+        : tokens.inkPrimary;
+    final labelColor = entry.isAlert
+        ? tokens.statusEmergencyText
+        : tokens.inkSecondary;
 
     return DecoratedBox(
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
-        border: Border.all(color: borderColor, width: 1),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -240,60 +229,73 @@ class _ForensicTableRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
-    final valueColor =
-        entry.isAlert ? tokens.statusEmergencyText : tokens.inkPrimary;
-    final iconColor =
-        entry.isAlert ? tokens.statusEmergencyText : tokens.inkSecondary;
+    final valueColor = entry.isAlert
+        ? tokens.statusEmergencyText
+        : tokens.inkPrimary;
+    final iconColor = entry.isAlert
+        ? tokens.statusEmergencyText
+        : tokens.inkSecondary;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final stackVertically = constraints.maxWidth < 300;
-        final labelWidget = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (entry.icon != null) ...[
-              Icon(entry.icon, size: 15, color: iconColor),
-              const SizedBox(width: 6),
-            ],
-            Flexible(
-              child: Text(
-                entry.label,
-                style: textTheme.labelSmall?.copyWith(
-                  color: tokens.inkSecondary,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: entry.isAlert ? tokens.statusEmergencyTint : tokens.surfaceNested,
+        borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final stackVertically = constraints.maxWidth < 300;
+            final labelWidget = Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (entry.icon != null) ...[
+                  Icon(entry.icon, size: 15, color: iconColor),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(
+                  child: Text(
+                    entry.label,
+                    style: textTheme.labelSmall?.copyWith(
+                      color: entry.isAlert
+                          ? tokens.statusEmergencyText
+                          : tokens.inkSecondary,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ],
-        );
+              ],
+            );
 
-        final valueWidget = Text(
-          entry.value,
-          softWrap: true,
-          textAlign: stackVertically ? TextAlign.start : TextAlign.end,
-          style: tokens.forensicMono.copyWith(color: valueColor),
-        );
+            final valueWidget = Text(
+              entry.value,
+              softWrap: true,
+              textAlign: stackVertically ? TextAlign.start : TextAlign.end,
+              style: tokens.forensicMono.copyWith(color: valueColor),
+            );
 
-        if (stackVertically) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              labelWidget,
-              const SizedBox(height: 4),
-              valueWidget,
-            ],
-          );
-        }
+            if (stackVertically) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  labelWidget,
+                  const SizedBox(height: 4),
+                  valueWidget,
+                ],
+              );
+            }
 
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(flex: 2, child: labelWidget),
-            const SizedBox(width: CivicTokens.spaceMd),
-            Expanded(flex: 3, child: valueWidget),
-          ],
-        );
-      },
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 2, child: labelWidget),
+                const SizedBox(width: CivicTokens.spaceMd),
+                Expanded(flex: 3, child: valueWidget),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

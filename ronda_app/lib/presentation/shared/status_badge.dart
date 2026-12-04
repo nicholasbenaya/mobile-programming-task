@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 
-/// Canonical operational statuses mapped in `DESIGN.md` section 6.3.
+/// Canonical operational statuses mapped in `DESIGN.md`.
 enum OperationalStatus {
   autoVerified,
   manualApproved,
@@ -11,10 +11,10 @@ enum OperationalStatus {
   offlinePending,
 }
 
-/// Visual tone categories for non-color-only status badges.
-enum StatusTone { verified, flagged, rejected, offline }
+/// Visual tone categories for non-color-only borderless status badges.
+enum StatusTone { verified, flagged, rejected, offline, priority }
 
-/// Non-color-only operational status tag combining icon, Indonesian label, and semantic tint.
+/// Non-color-only V3 borderless status pill combining icon, Indonesian label, and soft tint.
 class StatusBadge extends StatelessWidget {
   const StatusBadge({
     super.key,
@@ -24,7 +24,7 @@ class StatusBadge extends StatelessWidget {
   }) : _customIcon = null,
        _customTone = null;
 
-  /// Creates a badge for secondary workflows (reports, shifts, memberships) using the same tokens.
+  /// Creates a badge for secondary workflows (reports, shifts, memberships, Mudik priority).
   const StatusBadge.custom({
     super.key,
     required String label,
@@ -92,22 +92,19 @@ class StatusBadge extends StatelessWidget {
         tokens.statusEmergencyTint,
       ),
       StatusTone.offline => (tokens.statusOffline, tokens.statusOfflineTint),
+      StatusTone.priority => (tokens.statusPriority, tokens.statusPriorityTint),
     };
 
-    final horizontalPadding = compact ? 8.0 : 10.0;
+    final horizontalPadding = compact ? 10.0 : 12.0;
     final verticalPadding = compact ? 4.0 : 6.0;
-    final iconSize = compact ? 15.0 : 16.0;
+    final iconSize = compact ? 14.0 : 16.0;
 
     return Semantics(
       label: 'Status: $label',
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: background,
-          borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
-          border: Border.all(
-            color: foreground.withValues(alpha: 0.35),
-            width: 1,
-          ),
+          borderRadius: BorderRadius.circular(CivicTokens.radiusFull),
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(

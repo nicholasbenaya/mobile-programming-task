@@ -475,6 +475,20 @@
 - **Description:** Delete `_HomeSubView`, `"Kembali ke Beranda"`, and duplicate `"Peta & Jadwal"` sub-view from `SharedTimelineHomeScreen`. Build proportional role-escalated Home sections: Resident inline 2-Tier 3s-hold SOS + tappable Laporan & Titip Rumah tiles + tappable recent reports; Officer & Admin compact 1-row `"Panggilan Darurat SOS"` bar opening a Modal Bottom Sheet with full 2-Tier 3s-hold SOS (wired to `resolveReliableSosCoordinates` + `LocationService.formatSosAddressNoteWithGpsStatus`), role entry tiles, and Admin fast-approval banner. Enable staff `Ajukan Titip Rumah` in `EmptyHouseListView`, separate self-SOS caller UX from responder UX in `SosDetailTrackerScreen` + `SosTrackerActionPanel`, align card radii on `ScheduleHubScreen`, and pass full regression tests. Keep PR OPEN (DO NOT MERGE).
 - **Done when:** All presentation files `<= 350` lines, zero em dashes/decorative emojis, `flutter analyze` = 0 issues, `flutter test --timeout=30s` = 100% pass with 0 leaked timers, pushed to `origin/feat/ux-natural-nav-and-warm-slate`, and PR remains OPEN.
 
+### `P15-T05` : Dual Markdown Project Reports (`main` & Pre-Merge `feat/ux-natural-nav-and-warm-slate`) with Screenshot & Video Placeholders
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P15-T04`
+- **Files:** `ronda_app/LAPORAN.md`, `ronda_app/LAPORAN_UX_WARM_SLATE.md`, `ronda_app/docs/media/README.md`
+- **Description:** Create branch `docs/pun-t05-project-reports` from latest `origin/main` and author two identically structured 7-chapter Indonesian Markdown reports: (1) `ronda_app/LAPORAN.md` documenting the current `main` branch (System Black & White V3, 4 tabs `Beranda | Peta | Jadwal | Wilayah`, migrations `0001..0010`, SQLite v2, `223/223` tests); (2) `ronda_app/LAPORAN_UX_WARM_SLATE.md` documenting pre-merge branch `feat/ux-natural-nav-and-warm-slate` (PR #63: Warm Graphite & Deep Pine-Slate, Expanding Pill Dock `Beranda | Peta | Jadwal | Profil`, 2-layer Default Site with migration `0011` + SQLite v3 + `SiteQuickSwitcherSheet`, real `GoRouter` routes + `PopScope`, unified `Profil` tab, proportional Role Escalation + 2-Tier SOS Modal Bottom Sheet, `240/240` tests), designed for 1-command replacement of `LAPORAN.md` after PR #63 merges; plus `ronda_app/docs/media/README.md` listing every screenshot and video placeholder filename. Open docs-only PR against `main`.
+- **Done when:** Only the 3 markdown files are modified, zero em dashes (`U+2014`) or decorative emojis, valid Mermaid syntax, accurate facts and comprehensive screenshot + video placeholders in both reports, and docs-only PR is opened against `main`.
+
+### `P15-T06` : Sync Dual Markdown Reports from `main` into `feat/ux-natural-nav-and-warm-slate` (Keep PR #63 OPEN)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P15-T05`
+- **Files:** `ronda_app/LAPORAN.md`, `ronda_app/LAPORAN_UX_WARM_SLATE.md`, `ronda_app/docs/media/README.md`
+- **Description:** After the docs PR from `P15-T05` merges to `main`, fetch `origin`, check out `feat/ux-natural-nav-and-warm-slate`, merge `origin/main` cleanly so both Markdown reports and media placeholder checklist also live on `origin/feat/ux-natural-nav-and-warm-slate` with zero conflicts, and push to `origin/feat/ux-natural-nav-and-warm-slate` while keeping PR #63 strictly **OPEN (DO NOT MERGE)**.
+- **Done when:** `origin/main` is merged cleanly into `origin/feat/ux-natural-nav-and-warm-slate`, both branches contain all 3 report files, PR #63 remains `OPEN` and `MERGEABLE`, and `flutter analyze` exits 0.
+
 ---
 
 ## External Human Action Items (Expected via JSM HQ `ask_user`)

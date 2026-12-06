@@ -268,6 +268,24 @@
 
 ---
 
+## Phase 9: Android Emulator QA UI & Widget Hotfixes (`P9`)
+
+> **Goal:** Fix 4 critical UI/widget bugs discovered during live Android Emulator QA (Android 12+ overscroll stretch, `_dependents.isEmpty` red-screen crash in schedule/swap sheets, white-on-white `"Buka Pelacak"` & borderless `OutlinedButton` contrast, and missing Officer SOS UI) with full widget regression test coverage.
+
+### `P9-T01` : Fix Schedule & Shift Swap `_dependents.isEmpty` Red-Screen Crash (Bug #2)
+- **Role:** Front End (`Dwight`)
+- **Needs:** None
+- **Files:** `ronda_app/lib/presentation/shared/controlled_dropdown_field.dart`, `ronda_app/lib/presentation/schedule/manual_shift_sheet.dart`, `ronda_app/lib/presentation/schedule/auto_schedule_sheet.dart`, `ronda_app/lib/presentation/schedule/shift_swap_widgets.dart`, `ronda_app/test/widget/schedule_and_handover_test.dart`
+- **Description:** Replace `DropdownButtonFormField(initialValue: ...)` and `build()` state mutations across `ManualShiftSheet`, `AutoScheduleSheet`, and `ShiftSwapRequestSheet` with a controlled dropdown widget (`ControlledDropdownField<T>`), extract `_QuickShiftTemplateDialog` as a dedicated `StatefulWidget` with proper `State.dispose()`, guard `setState` in `_submit()` `finally` blocks with `didPop`, and add widget regression tests.
+
+### `P9-T02` : Fix Overscroll Stretch, `ActiveSosBanner`/`OutlinedButton` Contrast & Missing Officer SOS UI (Bugs #1, #3, #4)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P9-T01`
+- **Files:** `ronda_app/lib/app.dart`, `ronda_app/lib/core/theme/app_theme.dart`, `ronda_app/lib/presentation/shared/role_shell.dart`, `ronda_app/lib/presentation/home/shared_timeline_home_screen.dart`, `ronda_app/lib/presentation/home/timeline_role_sections.dart`, `ronda_app/lib/presentation/sos/active_sos_banner.dart`, `ronda_app/lib/presentation/sos/officer_sos_profile_tab.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/test/widget/theme_and_shared_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`
+- **Description:** Add `CivicScrollBehavior` (`ClampingScrollPhysics` + disabled `StretchingOverscrollIndicator`) across all `RondaApp` `MaterialApp` constructors, fix `ActiveSosBanner` `"Buka Pelacak"` contrast (`#991B1B` on `#FFFFFF` pill) and `AppTheme.outlinedButtonTheme` (`1 dp` `tokens.borderInteractive` + transparent background), restore `OfficerSosProfileTab` on Tab 4 (`Wilayah`) for `SiteRole.officer`, add Officer `Darurat SOS` quick pill + Crimson hero `"Tanggapi Darurat SOS"` keeping patrol checklist below, promote `"Selesaikan SOS"` to `FilledButton.icon` when `onScene`, and add widget regression tests.
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

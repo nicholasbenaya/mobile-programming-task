@@ -11,6 +11,21 @@ import 'package:ronda_app/core/config/env.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 
+/// Top-level background isolate entry point for Firebase Cloud Messaging.
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+    return;
+  }
+  try {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
+  } catch (_) {
+    // Safe no-op when Firebase native configuration is unavailable.
+  }
+}
+
 /// Pure deep-link extractor for incoming FCM SOS alarm payloads.
 /// Returns `/sos/<sosId>` when a valid `sos_id` is present, otherwise `null`.
 String? resolveSosRouteFromData(Map<String, dynamic> data) {
@@ -55,6 +70,8 @@ class PushNotificationService {
     FlutterLocalNotificationsPlugin? localNotifications,
     this.onShowLocalNotification,
     this.firebaseInitializer,
+    this.fcmTokenFetcher,
+    this.fcmTokenRefreshStream,
   }) : _localNotifications =
            localNotifications ?? FlutterLocalNotificationsPlugin();
 
@@ -67,18 +84,29 @@ class PushNotificationService {
   final FlutterLocalNotificationsPlugin _localNotifications;
   final LocalSosNotificationSpy? onShowLocalNotification;
   final Future<bool> Function()? firebaseInitializer;
+  final Future<String?> Function()? fcmTokenFetcher;
+  final Stream<String>? fcmTokenRefreshStream;
   final LinkedHashSet<String> _deliveredDedupeKeys = LinkedHashSet<String>();
 
   ValueChanged<String>? _onOpenSosRoute;
+  SosRepository? _lastSosRepository;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _foregroundMessageSub;
   StreamSubscription<RemoteMessage>? _openedAppSub;
+  Future<bool>? _fcmInitFuture;
   bool _initialized = false;
   bool _fcmInitialized = false;
   bool _checkedLaunchDetails = false;
-  String? _registeredToken;
+  String? _deviceFcmToken;
 
   bool get isInitialized => _initialized;
+
+  bool get isFcmInitialized => _fcmInitialized;
+
+  String? get cachedDeviceFcmToken => _deviceFcmToken;
+
+  DevicePlatform get _currentPlatform =>
+      !kIsWeb && Platform.isIOS ? DevicePlatform.ios : DevicePlatform.android;
 
   static String buildSosDedupeKey({
     required String sosId,
@@ -158,6 +186,7 @@ class PushNotificationService {
     required ValueChanged<String> onOpenSosRoute,
   }) async {
     _onOpenSosRoute = onOpenSosRoute;
+    _lastSosRepository = sosRepository;
 
     if (!_initialized) {
       _initialized = await _initLocalNotifications();
@@ -167,48 +196,89 @@ class PushNotificationService {
       return _initialized;
     }
 
+    final inFlight = _fcmInitFuture;
+    if (inFlight != null) {
+      return await inFlight;
+    }
+
+    final future = _initFcm(sosRepository);
+    _fcmInitFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_fcmInitFuture, future)) {
+        _fcmInitFuture = null;
+      }
+    }
+  }
+
+  Future<bool> _initFcm(SosRepository sosRepository) async {
     final firebaseReady = await _ensureFirebaseInitialized();
     if (!firebaseReady) {
       return _initialized;
     }
 
     try {
-      final messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        criticalAlert: true,
-      );
+      final messaging = Firebase.apps.isNotEmpty
+          ? FirebaseMessaging.instance
+          : null;
+      if (messaging != null) {
+        await messaging.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+          criticalAlert: true,
+        );
+      }
 
-      final platform = !kIsWeb && Platform.isIOS
-          ? DevicePlatform.ios
-          : DevicePlatform.android;
+      final platform = _currentPlatform;
 
-      _tokenRefreshSub = messaging.onRegistered.listen((newToken) {
+      await _tokenRefreshSub?.cancel();
+      _tokenRefreshSub = _resolveTokenRefreshStream(messaging).listen((
+        newToken,
+      ) {
         final trimmed = newToken.trim();
         if (trimmed.isEmpty) return;
-        _registeredToken = trimmed;
-        unawaited(_safeRegisterToken(sosRepository, trimmed, platform));
-      });
-      await messaging.register();
-
-      _foregroundMessageSub = FirebaseMessaging.onMessage.listen((message) {
-        unawaited(showForegroundSosAlert(message));
-      });
-
-      _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
-        final route = resolveSosRouteFromData(message.data);
-        if (route != null) {
-          _onOpenSosRoute?.call(route);
-        }
+        _deviceFcmToken = trimmed;
+        unawaited(
+          _safeRegisterToken(
+            _lastSosRepository ?? sosRepository,
+            trimmed,
+            platform,
+          ),
+        );
       });
 
-      final initialMessage = await messaging.getInitialMessage();
-      if (initialMessage != null) {
-        final route = resolveSosRouteFromData(initialMessage.data);
-        if (route != null) {
-          _onOpenSosRoute?.call(route);
+      final initialToken = (await _resolveFcmToken(messaging))?.trim();
+      if (initialToken != null && initialToken.isNotEmpty) {
+        _deviceFcmToken = initialToken;
+        await _safeRegisterToken(
+          _lastSosRepository ?? sosRepository,
+          initialToken,
+          platform,
+        );
+      }
+
+      if (messaging != null) {
+        await _foregroundMessageSub?.cancel();
+        _foregroundMessageSub = FirebaseMessaging.onMessage.listen((message) {
+          unawaited(showForegroundSosAlert(message));
+        });
+
+        await _openedAppSub?.cancel();
+        _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
+          final route = resolveSosRouteFromData(message.data);
+          if (route != null) {
+            _onOpenSosRoute?.call(route);
+          }
+        });
+
+        final initialMessage = await messaging.getInitialMessage();
+        if (initialMessage != null) {
+          final route = resolveSosRouteFromData(initialMessage.data);
+          if (route != null) {
+            _onOpenSosRoute?.call(route);
+          }
         }
       }
 
@@ -222,6 +292,65 @@ class PushNotificationService {
     } catch (_) {
       return _initialized;
     }
+  }
+
+  Stream<String> _resolveTokenRefreshStream(FirebaseMessaging? messaging) {
+    if (fcmTokenRefreshStream != null) {
+      return fcmTokenRefreshStream!;
+    }
+    if (messaging == null) {
+      return const Stream<String>.empty();
+    }
+    // FCM HTTP v1 message.token requires registration tokens rather than 22-char FIDs.
+    // ignore: deprecated_member_use
+    return messaging.onTokenRefresh;
+  }
+
+  Future<String?> _resolveFcmToken([FirebaseMessaging? messaging]) async {
+    if (fcmTokenFetcher != null) {
+      return await fcmTokenFetcher!();
+    }
+    final activeMessaging =
+        messaging ??
+        (Firebase.apps.isNotEmpty ? FirebaseMessaging.instance : null);
+    if (activeMessaging == null) {
+      return null;
+    }
+    // FCM HTTP v1 message.token requires getToken rather than FID-only register.
+    // ignore: deprecated_member_use
+    return await activeMessaging.getToken();
+  }
+
+  /// Syncs the cached device FCM registration token for the currently signed-in user.
+  Future<void> syncTokenForCurrentUser(SosRepository sosRepository) async {
+    _lastSosRepository = sosRepository;
+    if (_fcmInitFuture != null) {
+      await _fcmInitFuture;
+    } else if (!_fcmInitialized && _onOpenSosRoute != null) {
+      await initialize(
+        sosRepository: sosRepository,
+        onOpenSosRoute: _onOpenSosRoute!,
+      );
+    }
+    if (!_fcmInitialized) {
+      return;
+    }
+
+    var token = _deviceFcmToken?.trim();
+    if (token == null || token.isEmpty) {
+      try {
+        token = (await _resolveFcmToken())?.trim();
+        if (token != null && token.isNotEmpty) {
+          _deviceFcmToken = token;
+        }
+      } catch (_) {
+        return;
+      }
+    }
+    if (token == null || token.isEmpty) {
+      return;
+    }
+    await _safeRegisterToken(sosRepository, token, _currentPlatform);
   }
 
   Future<bool> _initLocalNotifications() async {
@@ -302,6 +431,9 @@ class PushNotificationService {
       } catch (_) {
         return false;
       }
+    }
+    if (fcmTokenFetcher != null || fcmTokenRefreshStream != null) {
+      return true;
     }
     if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
       return false;
@@ -431,13 +563,25 @@ class PushNotificationService {
   }
 
   Future<void> unregisterCurrentToken(SosRepository sosRepository) async {
-    final token = _registeredToken;
-    if (token == null || token.isEmpty) return;
-    _registeredToken = null;
+    _lastSosRepository = sosRepository;
+    var token = _deviceFcmToken?.trim();
+    if ((token == null || token.isEmpty) && _fcmInitialized) {
+      try {
+        token = (await _resolveFcmToken())?.trim();
+        if (token != null && token.isNotEmpty) {
+          _deviceFcmToken = token;
+        }
+      } catch (_) {
+        // Best-effort token lookup before sign out.
+      }
+    }
+    if (token == null || token.isEmpty) {
+      return;
+    }
     try {
       await sosRepository.removeDeviceFcmToken(token);
     } catch (_) {
-      // Best-effort cleanup on sign out.
+      // Best-effort cleanup on sign out; keep _deviceFcmToken cached for next login.
     }
   }
 
@@ -449,6 +593,9 @@ class PushNotificationService {
     _foregroundMessageSub = null;
     _openedAppSub = null;
     _onOpenSosRoute = null;
+    _lastSosRepository = null;
+    _fcmInitFuture = null;
+    _deviceFcmToken = null;
     _initialized = false;
     _fcmInitialized = false;
     _checkedLaunchDetails = false;

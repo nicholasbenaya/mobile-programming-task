@@ -9,6 +9,7 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
 
 /// Fallback repository used until Supabase runtime wiring is injected in ProviderScope.
 class UnconfiguredAuthSiteRepository implements AuthSiteRepository {
@@ -406,6 +407,9 @@ class AuthActionController extends Notifier<AsyncValue<void>> {
   Future<void> signOut() async {
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
+      await ref
+          .read(pushNotificationServiceProvider)
+          .unregisterCurrentToken(ref.read(sosRepositoryProvider));
       await ref.read(authSiteRepositoryProvider).signOut();
       ref.read(selectedSiteIdProvider.notifier).selectSite(null);
     });
@@ -425,6 +429,9 @@ class AuthActionController extends Notifier<AsyncValue<void>> {
   Future<bool> deleteMyAccount() async {
     state = const AsyncLoading();
     final result = await AsyncValue.guard(() async {
+      await ref
+          .read(pushNotificationServiceProvider)
+          .unregisterCurrentToken(ref.read(sosRepositoryProvider));
       await ref.read(authSiteRepositoryProvider).deleteMyAccount();
       ref.read(selectedSiteIdProvider.notifier).selectSite(null);
       ref.invalidate(mySitesProvider);

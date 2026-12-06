@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/core/config/env.dart';
+import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/app_theme.dart';
 import 'package:ronda_app/data/services/push_notification_service.dart';
@@ -50,10 +51,13 @@ final Uint8List _kTestPng = Uint8List.fromList(<int>[
 ]);
 
 class _FakeSosRepository implements SosRepository {
-  _FakeSosRepository({List<SosEvent>? initialEvents})
-    : _events = List<SosEvent>.from(initialEvents ?? const <SosEvent>[]);
+  _FakeSosRepository({
+    List<SosEvent>? initialEvents,
+    this.currentUserReader,
+  }) : _events = List<SosEvent>.from(initialEvents ?? const <SosEvent>[]);
 
   final List<SosEvent> _events;
+  final AuthSessionUser? Function()? currentUserReader;
   int triggerCalls = 0;
   SosTier? lastTriggeredTier;
   int broadcastCalls = 0;
@@ -66,6 +70,11 @@ class _FakeSosRepository implements SosRepository {
   int cancelCalls = 0;
   int watchActiveCalls = 0;
   int watchHistoryCalls = 0;
+  final List<({String? userId, String token, DevicePlatform platform})>
+  registeredTokens =
+      <({String? userId, String token, DevicePlatform platform})>[];
+  final List<({String? userId, String token})> removedTokens =
+      <({String? userId, String token})>[];
 
   void setEvents(List<SosEvent> next) {
     _events
@@ -324,10 +333,32 @@ class _FakeSosRepository implements SosRepository {
   Future<void> registerDeviceFcmToken({
     required String fcmToken,
     required DevicePlatform platform,
-  }) async {}
+  }) async {
+    if (currentUserReader != null) {
+      final user = currentUserReader!();
+      if (user == null) {
+        throw const AuthFailure(
+          message: 'Silakan masuk terlebih dahulu.',
+          code: 'AUTH_REQUIRED',
+        );
+      }
+      registeredTokens.add((
+        userId: user.id,
+        token: fcmToken,
+        platform: platform,
+      ));
+      return;
+    }
+    registeredTokens.add((userId: null, token: fcmToken, platform: platform));
+  }
 
   @override
-  Future<void> removeDeviceFcmToken(String fcmToken) async {}
+  Future<void> removeDeviceFcmToken(String fcmToken) async {
+    removedTokens.add((
+      userId: currentUserReader?.call()?.id,
+      token: fcmToken,
+    ));
+  }
 }
 
 class _StubAuthSiteRepo implements AuthSiteRepository {
@@ -1983,6 +2014,147 @@ void main() {
     },
   );
 
+  test(
+    'PushNotificationService fetches real FCM token, handles onTokenRefresh, preserves cache across unregister, and background handler no-ops in test',
+    () async {
+      await firebaseMessagingBackgroundHandler(const RemoteMessage());
+
+      final refreshController = StreamController<String>.broadcast();
+      addTearDown(refreshController.close);
+
+      const initialToken = 'fcm_reg_token_real_alpha_0123456789abcdef';
+      const refreshedToken = 'fcm_reg_token_real_beta_fedcba9876543210';
+      final sosRepo = _FakeSosRepository();
+      final service = PushNotificationService(
+        fcmTokenFetcher: () async => initialToken,
+        fcmTokenRefreshStream: refreshController.stream,
+      );
+      addTearDown(service.dispose);
+
+      final ok = await service.initialize(
+        sosRepository: sosRepo,
+        onOpenSosRoute: (_) {},
+      );
+      expect(ok, isTrue);
+      expect(service.isFcmInitialized, isTrue);
+      expect(service.cachedDeviceFcmToken, initialToken);
+      expect(sosRepo.registeredTokens.length, 1);
+      expect(sosRepo.registeredTokens.single.token, initialToken);
+
+      // Token refresh updates cached token and registers the new token.
+      refreshController.add(refreshedToken);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.cachedDeviceFcmToken, refreshedToken);
+      expect(sosRepo.registeredTokens.length, 2);
+      expect(sosRepo.registeredTokens.last.token, refreshedToken);
+
+      // Unregister removes token server-side while preserving cached token for next account.
+      await service.unregisterCurrentToken(sosRepo);
+      expect(sosRepo.removedTokens.length, 1);
+      expect(sosRepo.removedTokens.single.token, refreshedToken);
+      expect(service.cachedDeviceFcmToken, refreshedToken);
+
+      // Next account login sync immediately re-registers the cached token.
+      await service.syncTokenForCurrentUser(sosRepo);
+      expect(sosRepo.registeredTokens.length, 3);
+      expect(sosRepo.registeredTokens.last.token, refreshedToken);
+    },
+  );
+
+  testWidgets(
+    'RoleShell syncs cached FCM token automatically on Guest -> Login transition, onTokenRefresh, and app resume',
+    (tester) async {
+      const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'initialize':
+              case 'requestNotificationsPermission':
+                return true;
+              default:
+                return null;
+            }
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final authRepo = _MutableAuthSiteRepo();
+      addTearDown(authRepo.dispose);
+
+      final refreshController = StreamController<String>.broadcast();
+      addTearDown(refreshController.close);
+
+      const deviceToken = 'fcm_reg_token_guest_to_login_v1';
+      const refreshedToken = 'fcm_reg_token_guest_to_login_v2';
+      final sosRepo = _FakeSosRepository(
+        currentUserReader: () => authRepo.currentUser,
+      );
+      final pushService = PushNotificationService(
+        fcmTokenFetcher: () async => deviceToken,
+        fcmTokenRefreshStream: refreshController.stream,
+      );
+      addTearDown(pushService.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(authRepo),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            pushNotificationServiceProvider.overrideWithValue(pushService),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const RoleShell(role: SiteRole.resident),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump();
+
+      // In Guest mode (currentUser == null), token is cached locally without persisting for null user.
+      expect(pushService.isFcmInitialized, isTrue);
+      expect(pushService.cachedDeviceFcmToken, deviceToken);
+      expect(sosRepo.registeredTokens, isEmpty);
+
+      // User logs in -> RoleShell authSessionProvider listener triggers syncTokenForCurrentUser.
+      authRepo.emitUser(
+        const AuthSessionUser(id: 'user-guest-1', email: 'warga@ronda.id'),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump();
+      expect(sosRepo.registeredTokens.length, 1);
+      expect(sosRepo.registeredTokens.single.userId, 'user-guest-1');
+      expect(sosRepo.registeredTokens.single.token, deviceToken);
+
+      // Token refresh updates registration for the active user.
+      refreshController.add(refreshedToken);
+      await tester.pumpAndSettle();
+      await tester.pump();
+      expect(sosRepo.registeredTokens.length, 2);
+      expect(sosRepo.registeredTokens.last.userId, 'user-guest-1');
+      expect(sosRepo.registeredTokens.last.token, refreshedToken);
+
+      // App resume re-syncs latest token for the signed-in user.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await tester.pump();
+      expect(sosRepo.registeredTokens.length, 3);
+      expect(sosRepo.registeredTokens.last.userId, 'user-guest-1');
+      expect(sosRepo.registeredTokens.last.token, refreshedToken);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'SosDetailTrackerScreen separates self-reported Staff caller UX from fellow Staff responder UX',
     (tester) async {
@@ -2101,6 +2273,27 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+}
+
+class _MutableAuthSiteRepo extends UnconfiguredAuthSiteRepository {
+  final StreamController<AuthSessionUser?> _controller =
+      StreamController<AuthSessionUser?>.broadcast();
+  AuthSessionUser? _user;
+
+  void emitUser(AuthSessionUser? user) {
+    _user = user;
+    if (!_controller.isClosed) {
+      _controller.add(user);
+    }
+  }
+
+  @override
+  AuthSessionUser? get currentUser => _user;
+
+  @override
+  Stream<AuthSessionUser?> watchAuthState() => _controller.stream;
+
+  Future<void> dispose() => _controller.close();
 }
 
 SosEvent _makeSos({

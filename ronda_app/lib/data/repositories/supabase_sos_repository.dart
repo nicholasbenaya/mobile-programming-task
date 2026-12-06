@@ -61,10 +61,12 @@ abstract interface class SosRemoteDataSource {
 
   Future<List<Map<String, dynamic>>> fetchProfilesByIds(List<String> userIds);
 
-  Future<void> upsertDeviceTokenRow(Map<String, dynamic> payload);
+  Future<void> rpcRegisterMyDeviceToken({
+    required String fcmToken,
+    required String platform,
+  });
 
-  Future<void> deleteDeviceTokenRow({
-    required String userId,
+  Future<void> rpcUnregisterMyDeviceToken({
     required String fcmToken,
   });
 }
@@ -75,10 +77,16 @@ typedef _SosRowsFetcher = Future<List<Map<String, dynamic>>> Function({
   required int limit,
 });
 
+typedef _RpcInvoker = Future<dynamic> Function(
+  String fn, {
+  Map<String, dynamic>? params,
+});
+
 class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
   const _SupabaseSosRemoteDataSource(
     this._client, {
     this.sosRowsFetcher,
+    this.rpcInvoker,
   });
 
   static int _channelCounter = 0;
@@ -90,6 +98,18 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
 
   final SupabaseClient _client;
   final _SosRowsFetcher? sosRowsFetcher;
+  final _RpcInvoker? rpcInvoker;
+
+  Future<dynamic> _invokeRpc(
+    String fn, {
+    Map<String, dynamic>? params,
+  }) {
+    final override = rpcInvoker;
+    if (override != null) {
+      return override(fn, params: params);
+    }
+    return _client.rpc(fn, params: params);
+  }
 
   @override
   String? get currentUserId => _client.auth.currentUser?.id;
@@ -316,22 +336,29 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
   }
 
   @override
-  Future<void> upsertDeviceTokenRow(Map<String, dynamic> payload) async {
-    await _client
-        .from('device_tokens')
-        .upsert(payload, onConflict: 'fcm_token');
+  Future<void> rpcRegisterMyDeviceToken({
+    required String fcmToken,
+    required String platform,
+  }) async {
+    await _invokeRpc(
+      'register_my_device_token',
+      params: <String, dynamic>{
+        'p_fcm_token': fcmToken,
+        'p_platform': platform,
+      },
+    );
   }
 
   @override
-  Future<void> deleteDeviceTokenRow({
-    required String userId,
+  Future<void> rpcUnregisterMyDeviceToken({
     required String fcmToken,
   }) async {
-    await _client
-        .from('device_tokens')
-        .delete()
-        .eq('user_id', userId)
-        .eq('fcm_token', fcmToken);
+    await _invokeRpc(
+      'unregister_my_device_token',
+      params: <String, dynamic>{
+        'p_fcm_token': fcmToken,
+      },
+    );
   }
 }
 
@@ -367,10 +394,16 @@ class SupabaseSosRepository implements SosRepository {
       required int limit,
     })?
     sosRowsFetcher,
+    Future<dynamic> Function(
+      String fn, {
+      Map<String, dynamic>? params,
+    })?
+    rpcInvoker,
   }) {
     return _SupabaseSosRemoteDataSource(
       client,
       sosRowsFetcher: sosRowsFetcher,
+      rpcInvoker: rpcInvoker,
     );
   }
 
@@ -603,7 +636,15 @@ class SupabaseSosRepository implements SosRepository {
           'acknowledged_at': _clock().toUtc().toIso8601String(),
         },
       );
-      return DtoMappers.sosEventFromMap(row);
+      final updated = DtoMappers.sosEventFromMap(row);
+
+      try {
+        await _remote.invokeDispatchSosAlert(sosId: updated.id);
+      } catch (_) {
+        // Non-fatal: DB status update and Realtime are already committed.
+      }
+
+      return updated;
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }
@@ -621,7 +662,15 @@ class SupabaseSosRepository implements SosRepository {
           'on_scene_at': _clock().toUtc().toIso8601String(),
         },
       );
-      return DtoMappers.sosEventFromMap(row);
+      final updated = DtoMappers.sosEventFromMap(row);
+
+      try {
+        await _remote.invokeDispatchSosAlert(sosId: updated.id);
+      } catch (_) {
+        // Non-fatal: DB status update and Realtime are already committed.
+      }
+
+      return updated;
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }
@@ -687,7 +736,15 @@ class SupabaseSosRepository implements SosRepository {
           'resolution_photo_path': ?remotePhotoPath,
         },
       );
-      return DtoMappers.sosEventFromMap(row);
+      final updated = DtoMappers.sosEventFromMap(row);
+
+      try {
+        await _remote.invokeDispatchSosAlert(sosId: updated.id);
+      } catch (_) {
+        // Non-fatal: DB resolution and Realtime are already committed.
+      }
+
+      return updated;
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }
@@ -743,6 +800,13 @@ class SupabaseSosRepository implements SosRepository {
       final updated = DtoMappers.sosEventFromMap(row);
       _lastTriggeredAtByKey.remove('${updated.siteId}:$userId');
       _lastTriggeredAtByKey.remove('nearby:$userId');
+
+      try {
+        await _remote.invokeDispatchSosAlert(sosId: updated.id);
+      } catch (_) {
+        // Non-fatal: DB cancellation and Realtime are already committed.
+      }
+
       return updated;
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
@@ -754,7 +818,7 @@ class SupabaseSosRepository implements SosRepository {
     required String fcmToken,
     required DevicePlatform platform,
   }) async {
-    final userId = _requireUserId();
+    _requireUserId();
     final trimmedToken = fcmToken.trim();
     if (trimmedToken.isEmpty) {
       throw const ValidationFailure(
@@ -764,12 +828,10 @@ class SupabaseSosRepository implements SosRepository {
     }
 
     try {
-      await _remote.upsertDeviceTokenRow(<String, dynamic>{
-        'user_id': userId,
-        'fcm_token': trimmedToken,
-        'platform': platform.value,
-        'updated_at': _clock().toUtc().toIso8601String(),
-      });
+      await _remote.rpcRegisterMyDeviceToken(
+        fcmToken: trimmedToken,
+        platform: platform.value,
+      );
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }
@@ -779,13 +841,12 @@ class SupabaseSosRepository implements SosRepository {
   Future<void> removeDeviceFcmToken(String fcmToken) async {
     final userId = _remote.currentUserId;
     final trimmedToken = fcmToken.trim();
-    if (userId == null || trimmedToken.isEmpty) {
+    if (userId == null || userId.isEmpty || trimmedToken.isEmpty) {
       return;
     }
 
     try {
-      await _remote.deleteDeviceTokenRow(
-        userId: userId,
+      await _remote.rpcUnregisterMyDeviceToken(
         fcmToken: trimmedToken,
       );
     } catch (error, stackTrace) {

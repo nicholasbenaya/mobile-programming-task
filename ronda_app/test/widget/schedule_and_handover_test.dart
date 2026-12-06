@@ -44,6 +44,8 @@ class _FakeScheduleRepository implements ScheduleRepository {
   int manualShiftCalls = 0;
   String? lastManualOfficerId;
   String? lastManualTemplateId;
+  int saveTemplateCalls = 0;
+  final List<String> deactivatedTemplateIds = <String>[];
   int swapRequestCalls = 0;
   String? lastSwapTargetOfficerId;
   String? lastSwapTargetScheduleId;
@@ -69,6 +71,7 @@ class _FakeScheduleRepository implements ScheduleRepository {
     required bool isOvernight,
     bool isActive = true,
   }) async {
+    saveTemplateCalls += 1;
     final tpl = ShiftTemplate(
       id: templateId ?? 'tpl-${_templates.length + 1}',
       siteId: siteId,
@@ -84,6 +87,7 @@ class _FakeScheduleRepository implements ScheduleRepository {
 
   @override
   Future<void> deactivateShiftTemplate(String templateId) async {
+    deactivatedTemplateIds.add(templateId);
     _templates.removeWhere((t) => t.id == templateId);
   }
 
@@ -769,7 +773,7 @@ void main() {
 
       await tester.tap(find.text('Kustom'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Shift Pagi (06:00-14:00)').last);
+      await tester.tap(find.text('Shift Pagi (06:00 - 14:00)').last);
       await tester.pumpAndSettle();
       expect(find.text('Shift Pagi'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -853,7 +857,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'Nama Shift'),
-        'Regu Pagi Cepat',
+        'Shift Pagi Cepat',
       );
       await tester.enterText(
         find.widgetWithText(TextField, 'Jam Mulai (HH:mm)'),
@@ -863,13 +867,11 @@ void main() {
         find.widgetWithText(TextField, 'Jam Selesai (HH:mm)'),
         '14:00',
       );
-      await tester.tap(find.text('Shift Lintas Malam'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Simpan Template'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(tester.takeException(), isNull);
       await tester.pumpAndSettle();
-      expect(find.text('Regu Pagi Cepat (06:00-14:00)'), findsOneWidget);
+      expect(find.text('Shift Pagi Cepat (06:00 - 14:00)'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('Susun Jadwal Regu Otomatis'),
@@ -883,7 +885,7 @@ void main() {
 
       expect(repo.autoScheduleCalls, 1);
       expect(
-        repo.lastAutoConfig?.templates.any((t) => t.name == 'Regu Pagi Cepat'),
+        repo.lastAutoConfig?.templates.any((t) => t.name == 'Shift Pagi Cepat'),
         isTrue,
       );
       expect(tester.takeException(), isNull);
@@ -1010,6 +1012,145 @@ void main() {
       expect(repo.swapRequestCalls, 1);
       expect(repo.lastSwapTargetOfficerId, 'off-3');
       expect(repo.lastSwapTargetScheduleId, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PBA-T02 Poin 1: Shift template presets, HH:mm formatting without :00, auto-overnight, and delete confirmation in Auto & Manual sheets',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      // Start empty so Admin can test seeding standard Shift Pagi / Shift Sore / Shift Malam presets.
+      final repo = _FakeScheduleRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            scheduleRepositoryProvider.overrideWithValue(repo),
+            siteMembersProvider('site-1').overrideWith(
+              (ref) => Stream.value(_staffMembers()),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ScheduleHubScreen(
+                activeMembership: _membership(SiteRole.admin, 'admin-1'),
+                initialDate: testDate,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Seed 3 standard presets via AutoScheduleSheet.
+      await tester.tap(find.text('Penyusun Jadwal Otomatis'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Muat 3 Shift Standar (06:00 / 14:00 / 22:00)'));
+      await tester.pumpAndSettle();
+
+      expect(repo.saveTemplateCalls, 3);
+      expect(find.text('Shift Pagi (06:00 - 14:00)'), findsOneWidget);
+      expect(find.text('Shift Sore (14:00 - 22:00)'), findsOneWidget);
+      expect(find.text('Shift Malam (22:00 - 06:00)'), findsOneWidget);
+      expect(find.textContaining('Regu Pagi'), findsNothing);
+
+      // 2. Quick template dialog starts empty with 14:00-22:00 and auto-enables overnight when end <= start.
+      await tester.tap(find.text('Template Baru'));
+      await tester.pumpAndSettle();
+      final nameField = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Nama Shift'),
+      );
+      expect(nameField.controller?.text, isEmpty);
+      expect(nameField.decoration?.hintText, 'Contoh: Shift Tambahan Sore');
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isFalse,
+      );
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nama Shift'),
+        'Shift Lembur',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Jam Mulai (HH:mm)'),
+        '23:00',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Jam Selesai (HH:mm)'),
+        '05:00',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isTrue,
+      );
+      await tester.tap(find.text('Simpan Template'));
+      await tester.pumpAndSettle();
+      expect(find.text('Shift Lembur (23:00 - 05:00)'), findsOneWidget);
+
+      // 3. Delete Shift Lembur chip via confirmation dialog.
+      final lemburChip = find.ancestor(
+        of: find.text('Shift Lembur (23:00 - 05:00)'),
+        matching: find.byType(InputChip),
+      );
+      await tester.tap(
+        find.descendant(of: lemburChip, matching: find.byIcon(Icons.close_rounded)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Hapus Template Shift?'), findsOneWidget);
+      await tester.tap(find.text('Hapus Template'));
+      await tester.pumpAndSettle();
+
+      expect(repo.deactivatedTemplateIds, hasLength(1));
+      expect(find.text('Shift Lembur (23:00 - 05:00)'), findsNothing);
+
+      // Close AutoScheduleSheet and verify ManualShiftSheet default name, HH:mm stripping, and delete button.
+      Navigator.of(tester.element(find.text('Penyusun Jadwal Otomatis').last)).pop();
+      await tester.pumpAndSettle();
+
+      // Inject a template with SQL :00 seconds and invalidate provider so ManualShiftSheet reads it.
+      await repo.saveShiftTemplate(
+        templateId: 'tpl-sql-sec',
+        siteId: 'site-1',
+        name: 'Shift Subuh',
+        startTime: '04:00:00',
+        endTime: '08:00:00',
+        isOvernight: false,
+      );
+      ProviderScope.containerOf(
+        tester.element(find.byType(ScheduleHubScreen)),
+      ).invalidate(siteShiftTemplatesProvider('site-1'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Tambah Shift Manual'));
+      await tester.pumpAndSettle();
+      expect(find.text('Shift Malam'), findsOneWidget);
+      expect(find.text('Regu Malam'), findsNothing);
+
+      await tester.tap(find.text('Kustom'));
+      await tester.pumpAndSettle();
+      expect(find.text('Shift Subuh (04:00 - 08:00)'), findsWidgets);
+      await tester.tap(find.text('Shift Subuh (04:00 - 08:00)').last);
+      await tester.pumpAndSettle();
+
+      // Applied text fields must strip :00 seconds.
+      expect(find.text('04:00'), findsOneWidget);
+      expect(find.text('08:00'), findsOneWidget);
+      expect(find.text('04:00:00'), findsNothing);
+
+      // Delete selected template via IconButton beside dropdown.
+      await tester.tap(find.byTooltip('Hapus Template Shift'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hapus Template Shift?'), findsOneWidget);
+      await tester.tap(find.text('Hapus Template'));
+      await tester.pumpAndSettle();
+
+      expect(repo.deactivatedTemplateIds, contains('tpl-sql-sec'));
       expect(tester.takeException(), isNull);
     },
   );

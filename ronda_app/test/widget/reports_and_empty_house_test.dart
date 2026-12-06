@@ -16,7 +16,10 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/report_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
 import 'package:ronda_app/presentation/reports/empty_house_checkin_screen.dart';
+import 'package:ronda_app/presentation/reports/incident_report_card.dart';
 import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
+import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
+import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
@@ -27,16 +30,22 @@ class _FakeReportRepository implements ReportRepository {
     List<IncidentReport>? initialReports,
     List<EmptyHouseWatch>? initialWatches,
     this.throwOnReports = false,
+    this.throwOnSignedUrl = false,
   }) : _reports = List<IncidentReport>.from(initialReports ?? const []),
        _watches = List<EmptyHouseWatch>.from(initialWatches ?? const []);
 
   final List<IncidentReport> _reports;
   final List<EmptyHouseWatch> _watches;
   final bool throwOnReports;
+  final bool throwOnSignedUrl;
 
   int submitReportCalls = 0;
   bool? lastReportAnonymous;
   int triageCalls = 0;
+  String? lastTriageSiteId;
+  String? lastTriageLocalPhotoPath;
+  Uint8List? lastTriagePhotoBytes;
+  final Map<String, int> signedUrlCallCounts = <String, int>{};
   int createWatchCalls = 0;
   int reviewWatchCalls = 0;
   int returnedCalls = 0;
@@ -109,6 +118,9 @@ class _FakeReportRepository implements ReportRepository {
     String? localResolutionPhotoPath,
   }) async {
     triageCalls += 1;
+    lastTriageSiteId = siteId;
+    lastTriageLocalPhotoPath = localResolutionPhotoPath;
+    lastTriagePhotoBytes = resolutionPhotoBytes;
     final idx = _reports.indexWhere((r) => r.id == reportId);
     final current = _reports[idx];
     final hasPhoto =
@@ -148,7 +160,14 @@ class _FakeReportRepository implements ReportRepository {
   Future<String> createEvidenceSignedUrl(
     String storagePath, {
     int expiresInSeconds = 3600,
-  }) async => 'https://signed.example.test/$storagePath';
+  }) async {
+    signedUrlCallCounts[storagePath] =
+        (signedUrlCallCounts[storagePath] ?? 0) + 1;
+    if (throwOnSignedUrl) {
+      throw const NetworkFailure(message: 'Gagal membuat tautan foto bukti.');
+    }
+    return 'https://signed.example.test/$storagePath';
+  }
 
   @override
   Stream<List<EmptyHouseWatch>> watchEmptyHouseWatches(String siteId) =>
@@ -352,6 +371,18 @@ EmptyHouseWatch _watch({
   residentName: residentName,
 );
 
+final Uint8List _kTransparentPng = Uint8List.fromList(<int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+  0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+  0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+  0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+  0x42, 0x60, 0x82,
+]);
+
 void main() {
   testWidgets(
     'Resident submits anonymous Laporan Lingkungan (5+1 categories), sees Warga (Anonim), creates Titip Rumah, and sees officer photo history',
@@ -550,12 +581,16 @@ void main() {
               _FakeCheckinRepository(),
             ),
             mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            evidenceImageProviderOverride.overrideWithValue(
+              (_) => MemoryImage(_kTransparentPng),
+            ),
           ],
           child: MaterialApp(
             theme: AppTheme.dark(),
             home: Scaffold(
               body: ReportsHubScreen(
                 activeMembership: _membership(SiteRole.admin, 'admin-1'),
+                reportPhotoPicker: (_) async => '/tmp/triage_selesai.jpg',
               ),
             ),
           ),
@@ -569,7 +604,20 @@ void main() {
         findsOneWidget,
       );
 
-      // Triage report to Selesai.
+      // Triage report to Selesai (photo required for closure).
+      final reportListScrollable = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Tindak Lanjuti'),
+        200,
+        scrollable: reportListScrollable,
+      );
+      await tester.ensureVisible(find.text('Tindak Lanjuti'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Tindak Lanjuti'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, 'Selesai').last);
@@ -577,6 +625,18 @@ void main() {
       await tester.enterText(
         find.byType(TextField),
         'Petugas sudah memeriksa kendaraan dan situasi aman.',
+      );
+      await tester.scrollUntilVisible(
+        find.text('Ambil Foto'),
+        150,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Ambil Foto'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Simpan Tindak Lanjut'),
+        150,
+        scrollable: find.byType(Scrollable).last,
       );
       await tester.tap(find.text('Simpan Tindak Lanjut'));
       await tester.pumpAndSettle();
@@ -780,6 +840,207 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Gagal memuat laporan lingkungan'), findsOneWidget);
       expect(find.text('Coba Lagi'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PBA-T02 Poin 3: Reporter & resolution evidence photos render cached, zoom in InteractiveViewer, enforce photo on Selesai, and handle error fallback',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final report = IncidentReport(
+        id: 'rep-photo-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: IncidentCategory.utilitas,
+        title: 'Lampu Pos 2 Padam',
+        description: 'Lampu tiang utama padam sejak sore.',
+        photoPath: 'site-1/incidents/res-1/rep-photo-1.jpg',
+        latitude: -6.2,
+        longitude: 106.8166,
+        status: IncidentStatus.open,
+        createdAt: DateTime.utc(2026, 4, 21, 10),
+        updatedAt: DateTime.utc(2026, 4, 21, 10),
+        reporterName: 'Warga Blok B',
+      );
+      final reportRepo = _FakeReportRepository(initialReports: [report]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            reportRepositoryProvider.overrideWithValue(reportRepo),
+            checkinRepositoryProvider.overrideWithValue(_FakeCheckinRepository()),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            evidenceImageProviderOverride.overrideWithValue(
+              (_) => MemoryImage(_kTransparentPng),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ReportsHubScreen(
+                activeMembership: _membership(SiteRole.officer, 'off-1'),
+                reportPhotoPicker: (_) async => '/tmp/resolution_proof.jpg',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Reporter photo loads via cached provider and opens full-screen InteractiveViewer on tap.
+      expect(find.byType(IncidentReportCard), findsOneWidget);
+      expect(find.byType(EvidencePhotoPreview), findsOneWidget);
+      expect(
+        reportRepo.signedUrlCallCounts['site-1/incidents/res-1/rep-photo-1.jpg'],
+        1,
+      );
+
+      await tester.tap(find.byType(EvidencePhotoPreview).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('Foto Laporan: Lampu Pos 2 Padam'), findsOneWidget);
+      await tester.tap(find.byTooltip('Tutup Pratinjau'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsNothing);
+
+      // 2. Triage: Diproses allows saving without photo; Selesai requires photo and supports Hapus/Ganti.
+      final listScrollable = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Tindak Lanjuti'),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.ensureVisible(find.text('Tindak Lanjuti'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tindak Lanjuti'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField),
+        'Petugas sedang menuju tiang lampu untuk pengecekan.',
+      );
+      await tester.scrollUntilVisible(
+        find.text('Simpan Tindak Lanjut'),
+        150,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Simpan Tindak Lanjut'));
+      await tester.pumpAndSettle();
+      expect(reportRepo.triageCalls, 1);
+
+      // Re-open triage and attempt Selesai without photo -> validation error shown.
+      ScaffoldMessenger.of(
+        tester.element(find.byType(Scaffold)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Tindak Lanjuti'),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.ensureVisible(find.text('Tindak Lanjuti'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tindak Lanjuti'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Selesai').last);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Simpan Tindak Lanjut'),
+        150,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Simpan Tindak Lanjut'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Lampirkan foto bukti penyelesaian'),
+        findsOneWidget,
+      );
+      expect(reportRepo.triageCalls, 1);
+
+      // Pick photo, verify Ganti/Hapus controls, remove and re-pick, then save.
+      await tester.scrollUntilVisible(
+        find.text('Ambil Foto'),
+        -150,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Ambil Foto'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ganti Foto'), findsOneWidget);
+      expect(find.text('Hapus Foto'), findsOneWidget);
+      await tester.tap(find.text('Hapus Foto'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pilih Galeri'), findsOneWidget);
+      await tester.tap(find.text('Pilih Galeri'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Simpan Tindak Lanjut'),
+        150,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Simpan Tindak Lanjut'));
+      await tester.pumpAndSettle();
+
+      expect(reportRepo.triageCalls, 2);
+      expect(reportRepo.lastTriageSiteId, 'site-1');
+      expect(reportRepo.lastTriageLocalPhotoPath, '/tmp/resolution_proof.jpg');
+
+      // 3. Resolved card shows dedicated Bukti Penyelesaian Petugas block with WIB timestamp and zoomable photo.
+      await tester.scrollUntilVisible(
+        find.text('Bukti Penyelesaian Petugas'),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Bukti Penyelesaian Petugas'), findsOneWidget);
+      expect(find.text('Petugas: Petugas Jaga A'), findsOneWidget);
+      expect(
+        find.text(
+          'Selesai: ${formatForensicWibDateTime(DateTime.utc(2026, 4, 21, 13))}',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(EvidencePhotoPreview), findsNWidgets(2));
+      // Reporter signed URL remained cached (1 call, not re-fetched).
+      expect(
+        reportRepo.signedUrlCallCounts['site-1/incidents/res-1/rep-photo-1.jpg'],
+        1,
+      );
+
+      // 4. Signed URL error state shows clean error fallback without crashing.
+      final brokenUrlRepo = _FakeReportRepository(
+        initialReports: [report],
+        throwOnSignedUrl: true,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            reportRepositoryProvider.overrideWithValue(brokenUrlRepo),
+            checkinRepositoryProvider.overrideWithValue(_FakeCheckinRepository()),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: ReportsHubScreen(
+                activeMembership: _membership(SiteRole.resident, 'res-1'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Gagal memuat foto bukti'), findsOneWidget);
+      expect(find.text('Muat Ulang'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

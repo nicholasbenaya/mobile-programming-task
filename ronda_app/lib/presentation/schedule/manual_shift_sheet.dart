@@ -28,7 +28,7 @@ class ManualShiftSheet extends ConsumerStatefulWidget {
 
 class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
   final _formKey = GlobalKey<FormState>();
-  final _shiftNameCtrl = TextEditingController(text: 'Regu Malam');
+  final _shiftNameCtrl = TextEditingController(text: 'Shift Malam');
   final _startCtrl = TextEditingController(text: '22:00');
   final _endCtrl = TextEditingController(text: '06:00');
   late DateTime _shiftDate;
@@ -56,11 +56,38 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
     _selectedTemplateId = template?.id;
     if (template != null) {
       _shiftNameCtrl.text = template.name;
-      _startCtrl.text = template.startTime;
-      _endCtrl.text = template.endTime;
+      _startCtrl.text = ShiftTemplate.formatHhMm(template.startTime);
+      _endCtrl.text = ShiftTemplate.formatHhMm(template.endTime);
       _isOvernight = template.isOvernight;
     }
   });
+
+  Future<void> _confirmDeactivateTemplate(ShiftTemplate tpl) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Template Shift?'),
+        content: Text('Template "${tpl.name} (${tpl.timeRangeLabel})" akan dihapus dari pilihan shift baru.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Hapus Template')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+    try {
+      await ref.read(scheduleActionControllerProvider.notifier).deactivateShiftTemplate(siteId: widget.siteId, templateId: tpl.id);
+      if (mounted) setState(() => _selectedTemplateId = null);
+    } catch (error) {
+      if (mounted) setState(() => _errorMessage = AppFailure.fromException(error).message);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
 
   DateTime? _parseWibInstant(DateTime date, String hhmm) {
     final parts = hhmm.trim().split(':');
@@ -157,6 +184,12 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
         templates.any((t) => t.id == _selectedTemplateId)
         ? _selectedTemplateId
         : null;
+    final ShiftTemplate? selectedTemplate = effectiveTemplateId == null
+        ? null
+        : templates.cast<ShiftTemplate?>().firstWhere(
+            (t) => t?.id == effectiveTemplateId,
+            orElse: () => null,
+          );
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -203,19 +236,33 @@ class _ManualShiftSheetState extends ConsumerState<ManualShiftSheet> {
               ),
               if (templates.isNotEmpty) ...[
                 const SizedBox(height: CivicTokens.spaceSm),
-                ControlledDropdownField<String?>(
-                  value: effectiveTemplateId,
-                  enabled: !_isSubmitting,
-                  decoration: const InputDecoration(labelText: 'Template Shift (Opsional)'),
-                  items: [
-                    const DropdownMenuItem<String?>(value: null, child: Text('Kustom')),
-                    for (final tpl in templates)
-                      DropdownMenuItem<String?>(
-                        value: tpl.id,
-                        child: Text('${tpl.name} (${tpl.startTime}-${tpl.endTime})', overflow: TextOverflow.ellipsis),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ControlledDropdownField<String?>(
+                        value: effectiveTemplateId,
+                        enabled: !_isSubmitting,
+                        decoration: const InputDecoration(labelText: 'Template Shift (Opsional)'),
+                        items: [
+                          const DropdownMenuItem<String?>(value: null, child: Text('Kustom')),
+                          for (final tpl in templates)
+                            DropdownMenuItem<String?>(
+                              value: tpl.id,
+                              child: Text('${tpl.name} (${tpl.timeRangeLabel})', overflow: TextOverflow.ellipsis),
+                            ),
+                        ],
+                        onChanged: (id) => _applyTemplate(id == null ? null : templates.firstWhere((t) => t.id == id)),
                       ),
+                    ),
+                    if (selectedTemplate != null) ...[
+                      const SizedBox(width: CivicTokens.spaceXs),
+                      IconButton(
+                        tooltip: 'Hapus Template Shift',
+                        onPressed: _isSubmitting ? null : () => _confirmDeactivateTemplate(selectedTemplate),
+                        icon: Icon(Icons.delete_outline_rounded, color: tokens.statusEmergencyText),
+                      ),
+                    ],
                   ],
-                  onChanged: (id) => _applyTemplate(id == null ? null : templates.firstWhere((t) => t.id == id)),
                 ),
               ],
               const SizedBox(height: CivicTokens.spaceSm),

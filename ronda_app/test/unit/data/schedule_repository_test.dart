@@ -95,6 +95,60 @@ class _InMemoryHandoverQueueStore implements OfflineQueueStore {
       const Stream<int>.empty();
 }
 
+class _RecordingScheduleChannel extends Fake implements RealtimeChannel {
+  _RecordingScheduleChannel(this.name);
+
+  final String name;
+  bool subscribed = false;
+  bool removed = false;
+
+  @override
+  RealtimeChannel onPostgresChanges({
+    required PostgresChangeEvent event,
+    String? schema,
+    String? table,
+    PostgresChangeFilter? filter,
+    List<PostgresChangeFilter>? filters,
+    List<String>? select,
+    required void Function(PostgresChangePayload payload) callback,
+  }) =>
+      this;
+
+  @override
+  RealtimeChannel subscribe([
+    void Function(RealtimeSubscribeStatus status, Object? error)? callback,
+    Duration? timeout,
+  ]) {
+    subscribed = true;
+    return this;
+  }
+}
+
+class _RecordingScheduleSupabaseClient extends Fake implements SupabaseClient {
+  final List<_RecordingScheduleChannel> createdChannels =
+      <_RecordingScheduleChannel>[];
+  final List<String> removedChannelNames = <String>[];
+
+  @override
+  RealtimeChannel channel(
+    String name, {
+    RealtimeChannelConfig opts = const RealtimeChannelConfig(),
+  }) {
+    final channel = _RecordingScheduleChannel(name);
+    createdChannels.add(channel);
+    return channel;
+  }
+
+  @override
+  Future<String> removeChannel(RealtimeChannel channel) async {
+    if (channel is _RecordingScheduleChannel) {
+      channel.removed = true;
+      removedChannelNames.add(channel.name);
+    }
+    return 'ok';
+  }
+}
+
 class _FakeScheduleRemoteDataSource implements ScheduleRemoteDataSource {
   String? userId = 'officer-a';
   Object? nextError;
@@ -915,6 +969,95 @@ void main() {
       final fallbackRow = remote.storedTemplates
           .firstWhere((t) => t['id'] == 'tpl-fallback');
       expect(fallbackRow['is_active'], isFalse);
+    });
+
+    test('maps PatrolSchedule.updatedAt in DTO, copyWith, equality, and hashCode', () {
+      final mappedWithUpdatedAt = DtoMappers.patrolScheduleFromMap(<String, dynamic>{
+        'id': 'sched-upd-1',
+        'site_id': 'site-1',
+        'officer_id': 'officer-a',
+        'shift_name': 'Shift Malam',
+        'shift_date': '2026-06-10',
+        'starts_at': '2026-06-10T15:00:00Z',
+        'ends_at': '2026-06-10T23:00:00Z',
+        'status': 'completed',
+        'created_at': '2026-06-09T08:00:00Z',
+        'updated_at': '2026-06-10T22:15:00Z',
+      });
+      expect(
+        mappedWithUpdatedAt.updatedAt,
+        DateTime.utc(2026, 6, 10, 22, 15),
+      );
+
+      final mappedWithoutUpdatedAt = DtoMappers.patrolScheduleFromMap(<String, dynamic>{
+        'id': 'sched-upd-1',
+        'site_id': 'site-1',
+        'officer_id': 'officer-a',
+        'shift_name': 'Shift Malam',
+        'shift_date': '2026-06-10',
+        'starts_at': '2026-06-10T15:00:00Z',
+        'ends_at': '2026-06-10T23:00:00Z',
+        'status': 'completed',
+        'created_at': '2026-06-09T08:00:00Z',
+      });
+      expect(mappedWithoutUpdatedAt.updatedAt, isNull);
+      expect(mappedWithoutUpdatedAt, isNot(equals(mappedWithUpdatedAt)));
+
+      final copied = mappedWithoutUpdatedAt.copyWith(
+        updatedAt: DateTime.utc(2026, 6, 10, 22, 15),
+      );
+      expect(copied, equals(mappedWithUpdatedAt));
+      expect(copied.hashCode, equals(mappedWithUpdatedAt.hashCode));
+    });
+
+    test('watchScheduleRows allocates unique Realtime channel names across overlapping subscriptions', () async {
+      final client = _RecordingScheduleSupabaseClient();
+      final dataSource = SupabaseScheduleRepository.createRemoteDataSourceForTest(
+        client: client,
+        scheduleRowsFetcher: ({
+          required String siteId,
+          required DateTime rangeStart,
+          required DateTime rangeEnd,
+        }) async =>
+            const <Map<String, dynamic>>[],
+      );
+
+      final rangeStart = DateTime.utc(2026, 6, 10);
+      final rangeEnd = DateTime.utc(2026, 6, 11);
+
+      final sub1 = dataSource
+          .watchScheduleRows(
+            siteId: 'site-1',
+            rangeStart: rangeStart,
+            rangeEnd: rangeEnd,
+          )
+          .listen((_) {});
+      final sub2 = dataSource
+          .watchScheduleRows(
+            siteId: 'site-1',
+            rangeStart: rangeStart,
+            rangeEnd: rangeEnd,
+          )
+          .listen((_) {});
+
+      await Future<void>.delayed(Duration.zero);
+
+      expect(client.createdChannels, hasLength(2));
+      final firstChannel = client.createdChannels[0];
+      final secondChannel = client.createdChannels[1];
+      expect(firstChannel.name, startsWith('patrol_schedules:site-1:'));
+      expect(secondChannel.name, startsWith('patrol_schedules:site-1:'));
+      expect(firstChannel.name, isNot(secondChannel.name));
+
+      await sub1.cancel();
+      expect(client.removedChannelNames, [firstChannel.name]);
+      expect(secondChannel.removed, isFalse);
+
+      await sub2.cancel();
+      expect(client.removedChannelNames, [
+        firstChannel.name,
+        secondChannel.name,
+      ]);
     });
   });
 }

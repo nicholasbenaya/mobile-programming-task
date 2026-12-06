@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/local/offline_queue_dao.dart';
 import 'package:ronda_app/data/remote/dto_mappers.dart';
@@ -92,10 +92,22 @@ abstract interface class ScheduleRemoteDataSource {
   Future<List<Map<String, dynamic>>> fetchProfilesByIds(List<String> userIds);
 }
 
+typedef _ScheduleRowsFetcher = Future<List<Map<String, dynamic>>> Function({
+  required String siteId,
+  required DateTime rangeStart,
+  required DateTime rangeEnd,
+});
+
 class _SupabaseScheduleRemoteDataSource implements ScheduleRemoteDataSource {
-  const _SupabaseScheduleRemoteDataSource(this._client);
+  const _SupabaseScheduleRemoteDataSource(
+    this._client, {
+    this.scheduleRowsFetcher,
+  });
+
+  static int _channelCounter = 0;
 
   final SupabaseClient _client;
+  final _ScheduleRowsFetcher? scheduleRowsFetcher;
 
   @override
   String? get currentUserId => _client.auth.currentUser?.id;
@@ -185,6 +197,16 @@ class _SupabaseScheduleRemoteDataSource implements ScheduleRemoteDataSource {
     required DateTime rangeStart,
     required DateTime rangeEnd,
   }) async {
+    final overrideFetcher = scheduleRowsFetcher;
+    if (overrideFetcher != null) {
+      return List<Map<String, dynamic>>.from(
+        await overrideFetcher(
+          siteId: siteId,
+          rangeStart: rangeStart,
+          rangeEnd: rangeEnd,
+        ),
+      );
+    }
     final rows = await _client
         .from('patrol_schedules')
         .select('*, profiles(full_name)')
@@ -395,7 +417,7 @@ class _SupabaseScheduleRemoteDataSource implements ScheduleRemoteDataSource {
       onListen: () {
         emitLatest();
         channel = _client
-            .channel(channelName)
+            .channel('$channelName:${++_channelCounter}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',
@@ -467,6 +489,22 @@ class SupabaseScheduleRepository implements ScheduleRepository {
   static final RegExp _timePattern = RegExp(
     r'^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$',
   );
+
+  @visibleForTesting
+  static ScheduleRemoteDataSource createRemoteDataSourceForTest({
+    required SupabaseClient client,
+    Future<List<Map<String, dynamic>>> Function({
+      required String siteId,
+      required DateTime rangeStart,
+      required DateTime rangeEnd,
+    })?
+    scheduleRowsFetcher,
+  }) {
+    return _SupabaseScheduleRemoteDataSource(
+      client,
+      scheduleRowsFetcher: scheduleRowsFetcher,
+    );
+  }
 
   final ScheduleRemoteDataSource _remote;
   final OfflineQueueStore? _queueStore;

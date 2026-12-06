@@ -17,7 +17,9 @@ import 'package:ronda_app/presentation/schedule/schedule_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
 import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
 import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
+import 'package:ronda_app/presentation/sos/sos_realtime_notification_watcher.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
 /// Unified V3 4-tab operational shell (`Beranda | Peta | Jadwal | Wilayah`).
@@ -35,10 +37,12 @@ class RoleShell extends ConsumerStatefulWidget {
 
 class _RoleShellState extends ConsumerState<RoleShell> {
   int _selectedIndex = 0;
+  AppLifecycleListener? _lifecycleListener;
 
   @override
   void initState() {
     super.initState();
+    _lifecycleListener = AppLifecycleListener(onResume: _handleAppResumed);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(
@@ -48,12 +52,29 @@ class _RoleShellState extends ConsumerState<RoleShell> {
               sosRepository: ref.read(sosRepositoryProvider),
               onOpenSosRoute: (route) {
                 if (mounted) {
-                  context.go(route);
+                  GoRouter.maybeOf(context)?.go(route);
                 }
               },
             ),
       );
     });
+  }
+
+  void _handleAppResumed() {
+    if (!mounted) return;
+    final active = ref.read(activeMembershipProvider);
+    if (active == null) return;
+    final siteId = active.site.id;
+    ref.invalidate(activeSosEventsProvider(siteId));
+    ref.invalidate(sosHistoryProvider(siteId));
+    ref.invalidate(siteMonthSchedulesProvider);
+    ref.invalidate(officerShiftGateProvider(siteId));
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    super.dispose();
   }
 
   @override
@@ -137,8 +158,10 @@ class _RoleShellState extends ConsumerState<RoleShell> {
         final mainContent = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (active != null)
+            if (active != null) ...[
+              SosRealtimeNotificationWatcher(activeMembership: active),
               ActiveSosBanner(siteId: active.site.id, role: effectiveRole),
+            ],
             Expanded(child: tabBody),
           ],
         );

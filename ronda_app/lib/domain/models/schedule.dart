@@ -71,6 +71,7 @@ class PatrolSchedule {
     required this.endsAt,
     required this.status,
     required this.createdAt,
+    this.updatedAt,
     this.templateId,
     this.officerName,
   });
@@ -85,6 +86,7 @@ class PatrolSchedule {
   final DateTime endsAt;
   final ScheduleStatus status;
   final DateTime createdAt;
+  final DateTime? updatedAt;
   final String? officerName;
 
   bool coversTimestamp(DateTime instant) {
@@ -97,6 +99,7 @@ class PatrolSchedule {
     String? officerId,
     String? officerName,
     ScheduleStatus? status,
+    DateTime? updatedAt,
   }) {
     return PatrolSchedule(
       id: id,
@@ -109,6 +112,7 @@ class PatrolSchedule {
       endsAt: endsAt,
       status: status ?? this.status,
       createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
       officerName: officerName ?? this.officerName,
     );
   }
@@ -127,6 +131,7 @@ class PatrolSchedule {
           other.endsAt == endsAt &&
           other.status == status &&
           other.createdAt == createdAt &&
+          other.updatedAt == updatedAt &&
           other.officerName == officerName;
 
   @override
@@ -141,6 +146,7 @@ class PatrolSchedule {
         endsAt,
         status,
         createdAt,
+        updatedAt,
         officerName,
       );
 }

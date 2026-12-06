@@ -8,6 +8,7 @@ import 'package:ronda_app/domain/services/patrol_round_engine.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/shared/v3_bento_metric_tile.dart';
 import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 
 /// Compact pill shortcut descriptor shown near the top of `SharedTimelineHomeScreen`.
@@ -147,7 +148,7 @@ class OfficerChecklistTimelineSection extends StatelessWidget {
   const OfficerChecklistTimelineSection({
     super.key, required this.currentRound, required this.checkpoints, required this.activeEmptyHouses,
     required this.pendingOfflineCount, required this.unreadHandoverCount, required this.onOpenOfflineQueue,
-    required this.onScanCheckpoint, required this.onOpenReports, required this.onOpenSchedule,
+    required this.onScanCheckpoint, required this.onOpenReports, required this.onOpenSchedule, this.currentUserId,
   });
 
   final PatrolRoundEvaluation currentRound;
@@ -159,6 +160,7 @@ class OfficerChecklistTimelineSection extends StatelessWidget {
   final ValueChanged<Checkpoint> onScanCheckpoint;
   final VoidCallback onOpenReports;
   final VoidCallback onOpenSchedule;
+  final String? currentUserId;
 
   @override
   Widget build(BuildContext context) {
@@ -211,7 +213,12 @@ class OfficerChecklistTimelineSection extends StatelessWidget {
                   const SizedBox(width: CivicTokens.spaceMd),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(cp.name, style: textTheme.titleMedium), Text(cp.code, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))])),
                   if (currentRound.verifiedCheckpointIds.contains(cp.id))
-                    const StatusBadge.custom(label: 'Selesai', icon: Icons.check_circle_outline, tone: StatusTone.verified, compact: true)
+                    StatusBadge.custom(
+                      label: collectiveCheckpointStatusLabel(CheckpointVisualStatus.verified, role: SiteRole.officer, verifiedInCurrentRound: true, verifiedByCurrentUser: currentRound.isCheckpointVerifiedBy(cp.id, currentUserId)),
+                      icon: Icons.check_circle_outline,
+                      tone: StatusTone.verified,
+                      compact: true,
+                    )
                   else
                     TextButton(onPressed: () => onScanCheckpoint(cp), child: const Text('Pindai')),
                 ],
@@ -228,7 +235,9 @@ class OfficerChecklistTimelineSection extends StatelessWidget {
               title: Text(w.houseLabel),
               subtitle: const Text('Prioritas cek foto tanpa QR'),
               trailing: StatusBadge.custom(
-                label: currentRound.verifiedEmptyHouseIds.contains(w.id) ? 'Selesai' : 'Prioritas',
+                label: currentRound.verifiedEmptyHouseIds.contains(w.id)
+                    ? collectiveCheckpointStatusLabel(CheckpointVisualStatus.verified, role: SiteRole.officer, verifiedInCurrentRound: true, verifiedByCurrentUser: currentRound.isEmptyHouseVerifiedBy(w.id, currentUserId))
+                    : 'Prioritas',
                 icon: currentRound.verifiedEmptyHouseIds.contains(w.id) ? Icons.check_circle_outline : Icons.camera_alt_outlined,
                 tone: currentRound.verifiedEmptyHouseIds.contains(w.id) ? StatusTone.verified : StatusTone.flagged,
                 compact: true,

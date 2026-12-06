@@ -6,6 +6,7 @@ import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/home/officer_shift_status_card.dart';
 import 'package:ronda_app/presentation/reports/empty_house_checkin_screen.dart';
 import 'package:ronda_app/presentation/reports/empty_house_form_sheet.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
@@ -21,11 +22,7 @@ enum _StaffWatchFilter { all, pending, active }
 /// Residents see only their own watches plus Officer patrol photo history.
 /// Admins approve/reject pending requests; Staff perform no-QR live photo check-ins.
 class EmptyHouseListView extends ConsumerStatefulWidget {
-  const EmptyHouseListView({
-    super.key,
-    required this.activeMembership,
-    this.onOpenOfficerCheckin,
-  });
+  const EmptyHouseListView({super.key, required this.activeMembership, this.onOpenOfficerCheckin});
 
   final SiteMembershipWithSite activeMembership;
   final Future<void> Function(EmptyHouseWatch watch)? onOpenOfficerCheckin;
@@ -61,6 +58,13 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
   }
 
   Future<void> _openOfficerCheckin(EmptyHouseWatch watch) async {
+    if (_role == SiteRole.officer) {
+      final gate = ref.read(officerShiftGateProvider(_siteId));
+      if (gate.activeShift == null) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(officerShiftBlockedMessage(gate))));
+        return;
+      }
+    }
     if (widget.onOpenOfficerCheckin != null) {
       await widget.onOpenOfficerCheckin!(watch);
       return;
@@ -81,6 +85,9 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final watchesAsync = ref.watch(emptyHouseWatchesProvider(_siteId));
+    final shiftGate = _role == SiteRole.officer ? ref.watch(officerShiftGateProvider(_siteId)) : const OfficerShiftGateState();
+    final canOfficerCheckIn = _role != SiteRole.officer || shiftGate.canCheckIn;
+    final shiftLockNotice = _role == SiteRole.officer && !canOfficerCheckIn ? officerShiftBlockedMessage(shiftGate) : null;
     final notifier = ref.read(reportActionControllerProvider.notifier);
 
     return watchesAsync.when(
@@ -117,11 +124,7 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
                         Row(
                           children: [
                             Expanded(child: Text('Pantauan Rumah Kosong', style: textTheme.titleMedium)),
-                            OutlinedButton.icon(
-                              onPressed: _openCreateForm,
-                              icon: const Icon(Icons.add_home_work_outlined, size: 18),
-                              label: const Text('Ajukan Titip Rumah'),
-                            ),
+                            OutlinedButton.icon(onPressed: _openCreateForm, icon: const Icon(Icons.add_home_work_outlined, size: 18), label: const Text('Ajukan Titip Rumah')),
                           ],
                         ),
                         const SizedBox(height: CivicTokens.spaceSm),
@@ -176,7 +179,8 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
                             () => notifier.reviewEmptyHouseWatch(siteId: _siteId, watchId: item.id, approve: false, note: 'Pengajuan ditolak pengurus.'),
                             'Pengajuan titip rumah kosong ditolak.',
                           ),
-                          onOfficerCheckin: () => _openOfficerCheckin(item),
+                          onOfficerCheckin: canOfficerCheckIn ? () => _openOfficerCheckin(item) : null,
+                          officerShiftLockNotice: shiftLockNotice,
                           onMarkReturned: () => _runWatchAction(
                             () => notifier.markResidentReturned(siteId: _siteId, watchId: item.id),
                             'Status rumah kosong ditandai sudah kembali ke rumah.',
@@ -198,15 +202,9 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
 
 class _EmptyHouseCard extends ConsumerWidget {
   const _EmptyHouseCard({
-    required this.item,
-    required this.role,
-    required this.currentUserId,
-    required this.tokens,
-    required this.onApprove,
-    required this.onReject,
-    required this.onOfficerCheckin,
-    required this.onMarkReturned,
-    required this.onCancel,
+    required this.item, required this.role, required this.currentUserId, required this.tokens,
+    required this.onApprove, required this.onReject, required this.onOfficerCheckin,
+    required this.onMarkReturned, required this.onCancel, this.officerShiftLockNotice,
   });
 
   final EmptyHouseWatch item;
@@ -215,9 +213,10 @@ class _EmptyHouseCard extends ConsumerWidget {
   final CivicTokens tokens;
   final VoidCallback onApprove;
   final VoidCallback onReject;
-  final VoidCallback onOfficerCheckin;
+  final VoidCallback? onOfficerCheckin;
   final VoidCallback onMarkReturned;
   final VoidCallback onCancel;
+  final String? officerShiftLockNotice;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -227,10 +226,7 @@ class _EmptyHouseCard extends ConsumerWidget {
     final checkinsAsync = showHistory ? ref.watch(emptyHouseCheckinsProvider(item.id)) : null;
 
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: tokens.surfaceElevated,
-        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-      ),
+      decoration: BoxDecoration(color: tokens.surfaceElevated, borderRadius: BorderRadius.circular(CivicTokens.radiusCard)),
       child: Padding(
         padding: const EdgeInsets.all(CivicTokens.spaceLg),
         child: Column(
@@ -308,7 +304,16 @@ class _EmptyHouseCard extends ConsumerWidget {
             ],
             if (role.isStaff && item.status == EmptyHouseStatus.active) ...[
               const SizedBox(height: CivicTokens.spaceMd),
-              FilledButton.icon(onPressed: onOfficerCheckin, icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Ambil Foto Pemeriksaan Rumah')),
+              if (onOfficerCheckin != null)
+                FilledButton.icon(onPressed: onOfficerCheckin, icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Ambil Foto Pemeriksaan Rumah'))
+              else if (officerShiftLockNotice != null)
+                DecoratedBox(
+                  decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(CivicTokens.radiusControl)),
+                  child: Padding(
+                    padding: const EdgeInsets.all(CivicTokens.spaceSm),
+                    child: Text(officerShiftLockNotice!, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
+                  ),
+                ),
             ],
             if (isOwn && item.status == EmptyHouseStatus.active) ...[
               const SizedBox(height: CivicTokens.spaceMd),

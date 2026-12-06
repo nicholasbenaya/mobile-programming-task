@@ -9,10 +9,12 @@ import 'package:ronda_app/core/theme/app_theme.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 import 'package:ronda_app/presentation/home/base_warga_emergency_section.dart';
+import 'package:ronda_app/presentation/home/officer_shift_status_card.dart';
 import 'package:ronda_app/presentation/home/shared_timeline_home_screen.dart';
 import 'package:ronda_app/presentation/home/timeline_role_sections.dart';
 import 'package:ronda_app/presentation/reports/empty_house_list_view.dart';
@@ -21,6 +23,7 @@ import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
 class _TestSosRepository implements SosRepository {
@@ -197,6 +200,19 @@ EmptyHouseWatch _ownWatch(String userId) => EmptyHouseWatch(
   residentName: 'Anggota Wilayah',
 );
 
+PatrolSchedule _activeOfficerShift(String officerId) => PatrolSchedule(
+  id: 'sch-active-$officerId',
+  siteId: 'site-1',
+  officerId: officerId,
+  shiftName: 'Shift Siang',
+  shiftDate: DateTime.utc(2026, 4, 21),
+  startsAt: DateTime.utc(2026, 4, 21, 12, 0),
+  endsAt: DateTime.utc(2026, 4, 21, 18, 0),
+  status: ScheduleStatus.scheduled,
+  createdAt: DateTime.utc(2026, 4, 1),
+  officerName: 'Petugas Jaga',
+);
+
 void main() {
   testWidgets(
     'SharedTimelineHomeScreen renders 2-Tier SOS and Base Warga actions for resident, officer, and admin while preserving role panels',
@@ -229,6 +245,12 @@ void main() {
               sitePatrolSummaryProvider('site-1').overrideWith(
                 (_) async => const <String, CheckpointPatrolSummary>{},
               ),
+              if (role == SiteRole.officer)
+                officerShiftGateProvider('site-1').overrideWithValue(
+                  OfficerShiftGateState(
+                    activeShift: _activeOfficerShift(userId),
+                  ),
+                ),
               mapNetworkTilesEnabledProvider.overrideWithValue(false),
             ],
             child: MaterialApp(
@@ -335,6 +357,12 @@ void main() {
                   .overrideWith((_) => Stream.value(const <EmptyHouseWatch>[])),
               incidentReportsProvider(const ReportQueryKey(siteId: 'site-1'))
                   .overrideWith((_) => Stream.value(const <IncidentReport>[])),
+              if (role == SiteRole.officer)
+                officerShiftGateProvider('site-1').overrideWithValue(
+                  OfficerShiftGateState(
+                    activeShift: _activeOfficerShift(userId),
+                  ),
+                ),
               mapNetworkTilesEnabledProvider.overrideWithValue(false),
             ],
             child: MaterialApp.router(
@@ -437,6 +465,98 @@ void main() {
         expect(find.text('Pantauan Aktif'), findsOneWidget, reason: role.name);
         expect(tester.takeException(), isNull, reason: role.name);
       }
+    },
+  );
+
+  testWidgets(
+    'Off-duty Officer renders OfficerOffDutyStatusCard and hides patrol check-in while keeping BaseWargaEmergencySection accessible',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final membership = _membership(SiteRole.officer, 'off-1');
+      final sosRepo = _TestSosRepository(reporterId: 'off-1');
+      final router = GoRouter(
+        initialLocation: AppRoutes.officerHome,
+        routes: [
+          GoRoute(
+            path: AppRoutes.officerHome,
+            builder: (_, _) => Scaffold(
+              body: SharedTimelineHomeScreen(
+                activeMembership: membership,
+                nowProvider: () => DateTime.utc(2026, 4, 21, 14, 0),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.sosDetailPattern,
+            builder: (_, state) =>
+                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            activeMembershipProvider.overrideWithValue(membership),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            officerShiftGateProvider('site-1').overrideWithValue(
+              const OfficerShiftGateState(),
+            ),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((_) => Stream.value([_sampleCheckpoint()])),
+            emptyHouseWatchesProvider('site-1')
+                .overrideWith((_) => Stream.value(const <EmptyHouseWatch>[])),
+            incidentReportsProvider(const ReportQueryKey(siteId: 'site-1'))
+                .overrideWith((_) => Stream.value(const <IncidentReport>[])),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.dark(),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(OfficerOffDutyStatusCard), findsOneWidget);
+      expect(find.text('Di Luar Jam Tugas Shift'), findsOneWidget);
+      expect(find.byType(OfficerChecklistTimelineSection), findsNothing);
+      expect(find.text('Pindai Pos Terdekat'), findsNothing);
+
+      final homeScrollable = find
+          .descendant(
+            of: find.byType(SharedTimelineHomeScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('+ Buat Laporan'),
+        220,
+        scrollable: homeScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BaseWargaEmergencySection), findsOneWidget);
+      expect(find.byType(SosHoldButton), findsOneWidget);
+      expect(find.text('+ Buat Laporan'), findsOneWidget);
+      expect(find.text('Titip Rumah'), findsOneWidget);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('SOS DARURAT')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 3100));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(sosRepo.triggerCalls, 1);
+      expect(find.byType(SosDetailTrackerScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

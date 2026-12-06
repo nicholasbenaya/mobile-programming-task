@@ -11,14 +11,20 @@ import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
+import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
 import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
 import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
 
 class FakeAuthSiteRepository implements AuthSiteRepository {
   FakeAuthSiteRepository({
@@ -835,9 +841,96 @@ void main() {
     );
 
     testWidgets(
-      'Petugas Aktif Shared Timeline exposes 1-thumb Pindai Pos Terdekat CTA and expanded checklist',
+      'Petugas Aktif Shared Timeline exposes 1-thumb Pindai Pos Terdekat CTA and expanded checklist with self vs peer labels',
       (tester) async {
         await setViewport(tester, width: 390, height: 844);
+        final nowUtc = DateTime.utc(2026, 4, 21, 18, 15);
+        final activeShift = PatrolSchedule(
+          id: 'sch-off-active',
+          siteId: 'site-1',
+          officerId: 'off-1',
+          shiftName: 'Shift Malam',
+          shiftDate: DateTime.utc(2026, 4, 21),
+          startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+          endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+          status: ScheduleStatus.scheduled,
+          createdAt: DateTime.utc(2026, 4, 20),
+        );
+        final cp1 = _sampleCheckpoint();
+        final cp2 = Checkpoint(
+          id: 'cp-2',
+          siteId: 'site-1',
+          code: 'POS-02',
+          name: 'Pos Timur',
+          description: 'Sisi timur klaster',
+          latitude: -7.28260,
+          longitude: 112.79555,
+          radiusMeters: 30,
+          sortOrder: 2,
+          qrTokenVersion: 1,
+          isActive: true,
+          createdAt: DateTime.utc(2026, 1, 1),
+        );
+        final cp3 = Checkpoint(
+          id: 'cp-3',
+          siteId: 'site-1',
+          code: 'POS-03',
+          name: 'Pos Barat',
+          description: 'Sisi barat klaster',
+          latitude: -7.28270,
+          longitude: 112.79565,
+          radiusMeters: 30,
+          sortOrder: 3,
+          qrTokenVersion: 1,
+          isActive: true,
+          createdAt: DateTime.utc(2026, 1, 1),
+        );
+        final selfCheckin = PatrolCheckin(
+          id: 'chk-self',
+          clientEventId: 'evt-self',
+          siteId: 'site-1',
+          checkpointId: 'cp-2',
+          officerId: 'off-1',
+          qrTokenVersionScanned: 1,
+          photoPath: 'site-1/checkins/off-1/self.jpg',
+          photoSha256: 'a' * 64,
+          capturedAtClient: nowUtc.subtract(const Duration(minutes: 5)),
+          syncedAtServer: nowUtc.subtract(const Duration(minutes: 5)),
+          latitude: -7.28260,
+          longitude: 112.79555,
+          accuracyMeters: 10,
+          distanceMeters: 3,
+          isMocked: false,
+          isOfflineSubmission: false,
+          officerNote: '',
+          autoStatus: AutoVerificationStatus.autoVerified,
+          flagReasons: const [],
+          effectiveStatus: EffectiveCheckinStatus.autoVerified,
+          createdAt: nowUtc.subtract(const Duration(minutes: 5)),
+        );
+        final peerCheckin = PatrolCheckin(
+          id: 'chk-peer',
+          clientEventId: 'evt-peer',
+          siteId: 'site-1',
+          checkpointId: 'cp-3',
+          officerId: 'off-2',
+          qrTokenVersionScanned: 1,
+          photoPath: 'site-1/checkins/off-2/peer.jpg',
+          photoSha256: 'b' * 64,
+          capturedAtClient: nowUtc.subtract(const Duration(minutes: 4)),
+          syncedAtServer: nowUtc.subtract(const Duration(minutes: 4)),
+          latitude: -7.28270,
+          longitude: 112.79565,
+          accuracyMeters: 10,
+          distanceMeters: 3,
+          isMocked: false,
+          isOfflineSubmission: false,
+          officerNote: '',
+          autoStatus: AutoVerificationStatus.autoVerified,
+          flagReasons: const [],
+          effectiveStatus: EffectiveCheckinStatus.autoVerified,
+          createdAt: nowUtc.subtract(const Duration(minutes: 4)),
+        );
         final repo = FakeAuthSiteRepository(
           initialUser: const AuthSessionUser(
             id: 'off-1',
@@ -854,8 +947,19 @@ void main() {
             overrides: [
               authSiteRepositoryProvider.overrideWithValue(repo),
               mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              scheduleClockProvider.overrideWithValue(() => nowUtc),
+              siteMonthSchedulesProvider(
+                ScheduleMonthKey(
+                  siteId: 'site-1',
+                  year: nowUtc.year,
+                  month: nowUtc.month,
+                ),
+              ).overrideWith((ref) => Stream.value([activeShift])),
+              checkinRepositoryProvider.overrideWithValue(
+                _TestShiftCheckinsRepo([selfCheckin, peerCheckin]),
+              ),
               siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
-                  .overrideWith((ref) => Stream.value([_sampleCheckpoint()])),
+                  .overrideWith((ref) => Stream.value([cp1, cp2, cp3])),
             ],
             child: const RondaApp(themeModeOverride: ThemeMode.dark),
           ),
@@ -867,6 +971,162 @@ void main() {
         expect(find.text('Buku Mutasi'), findsOneWidget);
         expect(find.text('Gerbang Utama'), findsOneWidget);
         expect(find.text('Pindai'), findsOneWidget);
+        expect(find.text('Selesai'), findsOneWidget);
+        expect(find.text('Selesai oleh rekan'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Off-duty Officer renders Di Luar Jam Tugas Shift, hides scan CTAs and checklist, and keeps Crimson SOS hero when SOS is active',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final nowUtc = DateTime.utc(2026, 4, 21, 10, 0);
+        final nextShift = PatrolSchedule(
+          id: 'sch-next',
+          siteId: 'site-1',
+          officerId: 'off-1',
+          shiftName: 'Shift Malam',
+          shiftDate: DateTime.utc(2026, 4, 21),
+          startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+          endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+          status: ScheduleStatus.scheduled,
+          createdAt: DateTime.utc(2026, 4, 20),
+        );
+        final activeSos = SosEvent(
+          id: 'sos-active-1',
+          siteId: 'site-1',
+          reporterId: 'warga-1',
+          category: SosCategory.kebakaran,
+          tier: SosTier.regu,
+          broadcastRadiusMeters: 200,
+          latitude: -7.28251,
+          longitude: 112.79548,
+          addressNote: 'Blok A No. 2',
+          note: 'Asap tebal dari dapur.',
+          status: SosStatus.open,
+          triggeredAt: nowUtc.subtract(const Duration(minutes: 2)),
+          reporterName: 'Pak Hendra',
+        );
+        final repo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'off-1',
+            email: 'petugas@ronda.id',
+          ),
+          initialSites: [
+            _membershipWithSite(role: SiteRole.officer, userId: 'off-1'),
+          ],
+        );
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              scheduleClockProvider.overrideWithValue(() => nowUtc),
+              siteMonthSchedulesProvider(
+                ScheduleMonthKey(
+                  siteId: 'site-1',
+                  year: nowUtc.year,
+                  month: nowUtc.month,
+                ),
+              ).overrideWith((ref) => Stream.value([nextShift])),
+              siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                  .overrideWith((ref) => Stream.value([_sampleCheckpoint()])),
+              activeSosEventsProvider('site-1')
+                  .overrideWith((ref) => Stream.value([activeSos])),
+            ],
+            child: const RondaApp(themeModeOverride: ThemeMode.light),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Crimson SOS hero remains available while scan CTA & checklist are strictly locked.
+        expect(find.text('Tanggapi Darurat SOS'), findsOneWidget);
+        expect(find.text('Pindai Pos Terdekat'), findsNothing);
+        expect(find.text('Gerbang Utama'), findsNothing);
+        expect(find.text('Di Luar Jam Tugas Shift'), findsOneWidget);
+        expect(find.textContaining('Shift Malam'), findsOneWidget);
+        expect(find.text('Lihat Jadwal Regu'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Completed-shift Officer renders Shift Jaga Telah Diselesaikan, hides scan CTAs, and preserves pendingOfflineCount banner',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final nowUtc = DateTime.utc(2026, 4, 21, 18, 0);
+        final completedShift = PatrolSchedule(
+          id: 'sch-done',
+          siteId: 'site-1',
+          officerId: 'off-1',
+          shiftName: 'Shift Malam',
+          shiftDate: DateTime.utc(2026, 4, 21),
+          startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+          endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+          status: ScheduleStatus.completed,
+          createdAt: DateTime.utc(2026, 4, 20),
+          updatedAt: DateTime.utc(2026, 4, 21, 17, 50),
+        );
+        final repo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'off-1',
+            email: 'petugas@ronda.id',
+          ),
+          initialSites: [
+            _membershipWithSite(role: SiteRole.officer, userId: 'off-1'),
+          ],
+        );
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+              scheduleClockProvider.overrideWithValue(() => nowUtc),
+              siteMonthSchedulesProvider(
+                ScheduleMonthKey(
+                  siteId: 'site-1',
+                  year: nowUtc.year,
+                  month: nowUtc.month,
+                ),
+              ).overrideWith((ref) => Stream.value([completedShift])),
+              siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                  .overrideWith((ref) => Stream.value([_sampleCheckpoint()])),
+              pendingOfflineCountProvider('site-1')
+                  .overrideWith((ref) => Stream.value(2)),
+              pendingOfflineItemsProvider('site-1')
+                  .overrideWith((ref) async => const <OfflineQueueItem>[]),
+            ],
+            child: const RondaApp(themeModeOverride: ThemeMode.dark),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pindai Pos Terdekat'), findsNothing);
+        expect(find.text('Gerbang Utama'), findsNothing);
+        expect(find.text('Shift Jaga Telah Diselesaikan'), findsOneWidget);
+        expect(find.text('Lihat Jadwal & Buku Mutasi'), findsOneWidget);
+        expect(
+          find.textContaining('2 check-in tersimpan tanpa sinyal'),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.textContaining('2 check-in tersimpan tanpa sinyal'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(OfflineQueueSheet), findsOneWidget);
+        Navigator.of(tester.element(find.byType(OfflineQueueSheet))).pop();
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('Lihat Jadwal & Buku Mutasi'));
+        await tester.tap(find.text('Lihat Jadwal & Buku Mutasi'));
+        await tester.pumpAndSettle();
+        expect(find.text('Jadwal Regu'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1019,4 +1279,16 @@ void main() {
       expect(find.byType(V3FloatingPillDock), findsOneWidget);
     });
   });
+}
+
+class _TestShiftCheckinsRepo extends UnconfiguredCheckinRepository {
+  const _TestShiftCheckinsRepo(this._checkins);
+  final List<PatrolCheckin> _checkins;
+
+  @override
+  Stream<List<PatrolCheckin>> watchShiftCheckins({
+    required String siteId,
+    DateTime? since,
+    String? officerId,
+  }) => Stream.value(_checkins);
 }

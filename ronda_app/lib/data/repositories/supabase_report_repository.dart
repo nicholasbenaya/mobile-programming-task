@@ -71,6 +71,8 @@ abstract interface class ReportRemoteDataSource {
 class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
   const _SupabaseReportRemoteDataSource(this._client);
 
+  static int _channelCounter = 0;
+
   final SupabaseClient _client;
 
   @override
@@ -111,7 +113,7 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
       onListen: () {
         emitLatest();
         channel = _client
-            .channel('incident_reports:$siteId')
+            .channel('incident_reports:$siteId:${++_channelCounter}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',
@@ -242,7 +244,7 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
       onListen: () {
         emitLatest();
         channel = _client
-            .channel('empty_house_watches:$siteId')
+            .channel('empty_house_watches:$siteId:${++_channelCounter}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',
@@ -336,7 +338,7 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
       onListen: () {
         emitLatest();
         channel = _client
-            .channel('empty_house_checkins:$watchId')
+            .channel('empty_house_checkins:$watchId:${++_channelCounter}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',

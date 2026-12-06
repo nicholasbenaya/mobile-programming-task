@@ -115,6 +115,8 @@ class PatrolRoundEvaluation {
     required this.flaggedEmptyHouseIds,
     required this.missedEmptyHouseIds,
     required this.reconciledOfflineCheckinIds,
+    this.verifiedCheckpointOfficerIds = const <String, Set<String>>{},
+    this.verifiedEmptyHouseOfficerIds = const <String, Set<String>>{},
   });
 
   final PatrolRoundWindow window;
@@ -127,6 +129,28 @@ class PatrolRoundEvaluation {
   final Set<String> flaggedEmptyHouseIds;
   final Set<String> missedEmptyHouseIds;
   final List<String> reconciledOfflineCheckinIds;
+  final Map<String, Set<String>> verifiedCheckpointOfficerIds;
+  final Map<String, Set<String>> verifiedEmptyHouseOfficerIds;
+
+  bool isCheckpointVerifiedBy(String checkpointId, String? userId) {
+    final normalizedUserId = userId?.trim();
+    if (normalizedUserId == null || normalizedUserId.isEmpty) {
+      return false;
+    }
+    return verifiedCheckpointOfficerIds[checkpointId]?.contains(
+          normalizedUserId,
+        ) ??
+        false;
+  }
+
+  bool isEmptyHouseVerifiedBy(String watchId, String? userId) {
+    final normalizedUserId = userId?.trim();
+    if (normalizedUserId == null || normalizedUserId.isEmpty) {
+      return false;
+    }
+    return verifiedEmptyHouseOfficerIds[watchId]?.contains(normalizedUserId) ??
+        false;
+  }
 
   int get verifiedTargetCount =>
       verifiedCheckpointIds.length + verifiedEmptyHouseIds.length;
@@ -329,6 +353,8 @@ abstract final class PatrolRoundEngine {
     final flaggedCheckpointIds = <String>{};
     final verifiedEmptyHouseIds = <String>{};
     final flaggedEmptyHouseIds = <String>{};
+    final verifiedCheckpointOfficerIds = <String, Set<String>>{};
+    final verifiedEmptyHouseOfficerIds = <String, Set<String>>{};
     final reconciledOfflineIds = <String>[];
 
     for (final checkin in checkins) {
@@ -346,6 +372,12 @@ abstract final class PatrolRoundEngine {
         }
         if (checkin.effectiveStatus.isApproved) {
           verifiedEmptyHouseIds.add(watchId);
+          final officerId = checkin.officerId.trim();
+          if (officerId.isNotEmpty) {
+            verifiedEmptyHouseOfficerIds
+                .putIfAbsent(watchId, () => <String>{})
+                .add(officerId);
+          }
           if (syncedAfterClose) {
             reconciledOfflineIds.add(checkin.id);
           }
@@ -359,6 +391,12 @@ abstract final class PatrolRoundEngine {
         }
         if (checkin.effectiveStatus.isApproved) {
           verifiedCheckpointIds.add(checkpointId);
+          final officerId = checkin.officerId.trim();
+          if (officerId.isNotEmpty) {
+            verifiedCheckpointOfficerIds
+                .putIfAbsent(checkpointId, () => <String>{})
+                .add(officerId);
+          }
           if (syncedAfterClose) {
             reconciledOfflineIds.add(checkin.id);
           }
@@ -407,6 +445,14 @@ abstract final class PatrolRoundEngine {
       reconciledOfflineCheckinIds: List<String>.unmodifiable(
         reconciledOfflineIds,
       ),
+      verifiedCheckpointOfficerIds: Map<String, Set<String>>.unmodifiable({
+        for (final entry in verifiedCheckpointOfficerIds.entries)
+          entry.key: Set<String>.unmodifiable(entry.value),
+      }),
+      verifiedEmptyHouseOfficerIds: Map<String, Set<String>>.unmodifiable({
+        for (final entry in verifiedEmptyHouseOfficerIds.entries)
+          entry.key: Set<String>.unmodifiable(entry.value),
+      }),
     );
   }
 

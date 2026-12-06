@@ -12,10 +12,12 @@ import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/report_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
 import 'package:ronda_app/presentation/reports/empty_house_checkin_screen.dart';
+import 'package:ronda_app/presentation/reports/empty_house_list_view.dart';
 import 'package:ronda_app/presentation/reports/incident_report_card.dart';
 import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
@@ -24,6 +26,7 @@ import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 
 class _FakeReportRepository implements ReportRepository {
   _FakeReportRepository({
@@ -1041,6 +1044,98 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Gagal memuat foto bukti'), findsOneWidget);
       expect(find.text('Muat Ulang'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'EmptyHouseListView hides Officer photo check-in button when off-duty or shift completed, and enables it on active shift',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final nowUtc = DateTime.utc(2026, 4, 21, 18, 0);
+      final officerMembership = _membership(SiteRole.officer, 'off-1');
+      final activeWatch = _watch(
+        id: 'w-active-gate',
+        residentId: 'res-1',
+        houseLabel: 'Blok D2 No. 7',
+        residentName: 'Warga D2',
+        status: EmptyHouseStatus.active,
+      );
+      final reportRepo = _FakeReportRepository(initialWatches: [activeWatch]);
+      final checkinRepo = _FakeCheckinRepository();
+
+      // 1. Off-duty Officer -> button hidden, shift-closed notice visible.
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            scheduleClockProvider.overrideWithValue(() => nowUtc),
+            siteMonthSchedulesProvider(
+              ScheduleMonthKey(siteId: 'site-1', year: nowUtc.year, month: nowUtc.month),
+            ).overrideWith((ref) => Stream.value(const <PatrolSchedule>[])),
+            reportRepositoryProvider.overrideWithValue(reportRepo),
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: EmptyHouseListView(activeMembership: officerMembership),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Blok D2 No. 7'), findsOneWidget);
+      expect(find.text('Ambil Foto Pemeriksaan Rumah'), findsNothing);
+      expect(find.textContaining('di luar jam tugas shift aktif'), findsOneWidget);
+
+      // 2. Active-shift Officer -> button visible and clickable.
+      final activeShift = PatrolSchedule(
+        id: 'sch-eh-active',
+        siteId: 'site-1',
+        officerId: 'off-1',
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(2026, 4, 21),
+        startsAt: nowUtc.subtract(const Duration(hours: 2)),
+        endsAt: nowUtc.add(const Duration(hours: 6)),
+        status: ScheduleStatus.scheduled,
+        createdAt: DateTime.utc(2026, 4, 20),
+      );
+      var checkinOpened = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            scheduleClockProvider.overrideWithValue(() => nowUtc),
+            siteMonthSchedulesProvider(
+              ScheduleMonthKey(siteId: 'site-1', year: nowUtc.year, month: nowUtc.month),
+            ).overrideWith((ref) => Stream.value([activeShift])),
+            reportRepositoryProvider.overrideWithValue(reportRepo),
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: EmptyHouseListView(
+                activeMembership: officerMembership,
+                onOpenOfficerCheckin: (_) async => checkinOpened = true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Ambil Foto Pemeriksaan Rumah'), findsOneWidget);
+      await tester.tap(find.text('Ambil Foto Pemeriksaan Rumah'));
+      await tester.pumpAndSettle();
+      expect(checkinOpened, isTrue);
       expect(tester.takeException(), isNull);
     },
   );

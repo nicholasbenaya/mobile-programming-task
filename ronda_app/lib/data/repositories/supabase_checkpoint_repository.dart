@@ -37,6 +37,8 @@ abstract interface class CheckpointDataSource {
 class _SupabaseCheckpointDataSource implements CheckpointDataSource {
   const _SupabaseCheckpointDataSource(this._client);
 
+  static int _channelCounter = 0;
+
   final SupabaseClient _client;
 
   @override
@@ -66,7 +68,7 @@ class _SupabaseCheckpointDataSource implements CheckpointDataSource {
       onListen: () {
         emitLatest();
         channel = _client
-            .channel('checkpoints:$siteId')
+            .channel('checkpoints:$siteId:${++_channelCounter}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',

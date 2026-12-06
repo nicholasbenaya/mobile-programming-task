@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +17,7 @@ import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
+import 'package:ronda_app/presentation/sos/sos_realtime_notification_watcher.dart';
 import 'package:ronda_app/presentation/sos/sos_resolve_dialog.dart';
 import 'package:ronda_app/presentation/sos/sos_tracker_action_panel.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
@@ -40,7 +43,49 @@ class SosDetailTrackerScreen extends ConsumerStatefulWidget {
 }
 
 class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen> {
+  static const Duration _activePollInterval = Duration(seconds: 5);
   bool _isBusy = false;
+  AppLifecycleListener? _lifecycleListener;
+  Timer? _activeRefreshTimer;
+  String? _pollingSiteId;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleListener = AppLifecycleListener(onResume: _refreshSosStreams);
+  }
+
+  @override
+  void dispose() {
+    _cancelActiveRefreshTimer();
+    _lifecycleListener?.dispose();
+    super.dispose();
+  }
+
+  void _refreshSosStreams() {
+    if (!mounted) return;
+    final siteId = ref.read(activeMembershipProvider)?.site.id;
+    if (siteId == null) return;
+    ref.invalidate(activeSosEventsProvider(siteId));
+    ref.invalidate(sosHistoryProvider(siteId));
+  }
+
+  void _cancelActiveRefreshTimer() {
+    _activeRefreshTimer?.cancel();
+    _activeRefreshTimer = null;
+    _pollingSiteId = null;
+  }
+
+  void _syncActiveRefreshTimer({required String? siteId, required bool shouldPoll}) {
+    if (!shouldPoll || siteId == null) {
+      _cancelActiveRefreshTimer();
+      return;
+    }
+    if ((_activeRefreshTimer?.isActive ?? false) && _pollingSiteId == siteId) return;
+    _cancelActiveRefreshTimer();
+    _pollingSiteId = siteId;
+    _activeRefreshTimer = Timer.periodic(_activePollInterval, (_) => _refreshSosStreams());
+  }
 
   Future<void> _runAction(Future<void> Function() action, String okMsg) async {
     setState(() => _isBusy = true);
@@ -91,28 +136,30 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
     return (sos.isEscalated || mins >= sla) ? 'SLA $sla mnt terlewati · $mins:$secs' : 'Target Respons $sla mnt · Berjalan $mins:$secs';
   }
 
+  Widget _buildEmptyTracker(BuildContext context, String homeRoute, String desc) => EmptyStateView(
+    title: 'Pelacak SOS #${widget.sosId}',
+    description: desc,
+    icon: Icons.emergency_outlined,
+    actionLabel: 'Kembali ke Beranda',
+    onAction: () => context.go(homeRoute),
+  );
+
   @override
   Widget build(BuildContext context) {
     final active = ref.watch(activeMembershipProvider);
     final homeRoute = active != null ? AppRoutes.homeForRole(active.membership.role) : AppRoutes.onboarding;
     if (active == null) {
+      _syncActiveRefreshTimer(siteId: null, shouldPoll: false);
       return Scaffold(
         appBar: AppBar(title: const Text('Pelacak Darurat SOS')),
-        body: SafeArea(
-          child: EmptyStateView(
-            title: 'Pelacak SOS #${widget.sosId}',
-            description: 'Pilih wilayah aktif terlebih dahulu untuk melihat status panggilan darurat.',
-            icon: Icons.emergency_outlined,
-            actionLabel: 'Kembali ke Beranda',
-            onAction: () => context.go(homeRoute),
-          ),
-        ),
+        body: SafeArea(child: _buildEmptyTracker(context, homeRoute, 'Pilih wilayah aktif terlebih dahulu untuk melihat status panggilan darurat.')),
       );
     }
 
     final site = active.site;
     final sosAsync = ref.watch(sosEventByIdProvider((siteId: site.id, sosId: widget.sosId)));
     final currentSos = sosAsync.asData?.value;
+    _syncActiveRefreshTimer(siteId: site.id, shouldPoll: currentSos != null && currentSos.isActive);
 
     return Scaffold(
       appBar: AppBar(
@@ -127,25 +174,19 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
         ],
       ),
       body: SafeArea(
-        child: sosAsync.when(
-          loading: () => const LoadingStateView(message: 'Memuat status respons darurat secara langsung...'),
-          error: (error, _) => ErrorStateView.fromFailure(
-            AppFailure.fromException(error),
-            title: 'Gagal memuat data panggilan darurat',
-            onRetry: () {
-              ref.invalidate(activeSosEventsProvider(site.id));
-              ref.invalidate(sosHistoryProvider(site.id));
-            },
-          ),
-          data: (sos) => sos == null
-              ? EmptyStateView(
-                  title: 'Pelacak SOS #${widget.sosId}',
-                  description: 'Kejadian SOS ini tidak ditemukan pada daftar aktif atau riwayat wilayah saat ini.',
-                  icon: Icons.emergency_outlined,
-                  actionLabel: 'Kembali ke Beranda',
-                  onAction: () => context.go(homeRoute),
-                )
-              : _buildContent(context, sos, site, active.membership.role, active.membership.userId),
+        child: Column(
+          children: [
+            SosRealtimeNotificationWatcher(activeMembership: active),
+            Expanded(
+              child: sosAsync.when(
+                loading: () => const LoadingStateView(message: 'Memuat status respons darurat secara langsung...'),
+                error: (error, _) => ErrorStateView.fromFailure(AppFailure.fromException(error), title: 'Gagal memuat data panggilan darurat', onRetry: _refreshSosStreams),
+                data: (sos) => sos == null
+                    ? _buildEmptyTracker(context, homeRoute, 'Kejadian SOS ini tidak ditemukan pada daftar aktif atau riwayat wilayah saat ini.')
+                    : _buildContent(context, sos, site, active.membership.role, active.membership.userId),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -172,8 +213,7 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
           eyebrowIcon: Icons.emergency_share_rounded,
           trailingBadgeLabel: _formatSlaTimer(sos, site),
           title: sos.category.labelId,
-          subtitle:
-              'Pelapor: ${sos.reporterName ?? 'Warga Wilayah'}${sos.addressNote.isNotEmpty ? ' · ${sos.addressNote}' : ''}${sos.note.trim().isNotEmpty ? '\nCatatan: ${sos.note}' : ''}',
+          subtitle: 'Pelapor: ${sos.reporterName ?? 'Warga Wilayah'}${sos.addressNote.isNotEmpty ? ' · ${sos.addressNote}' : ''}${sos.note.trim().isNotEmpty ? '\nCatatan: ${sos.note}' : ''}',
         ),
         const SizedBox(height: CivicTokens.spaceMd),
         ClipRRect(
@@ -183,38 +223,14 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
             child: ColoredBox(
               color: tokens.surfaceSubtle,
               child: FlutterMap(
-                options: MapOptions(
-                  initialCenter: point,
-                  initialZoom: 16.2,
-                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.pinchZoom | InteractiveFlag.doubleTapZoom),
-                ),
+                options: MapOptions(initialCenter: point, initialZoom: 16.2, interactionOptions: const InteractionOptions(flags: InteractiveFlag.pinchZoom | InteractiveFlag.doubleTapZoom)),
                 children: [
-                  if (enableTiles)
-                    TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'id.rondadigital.ronda_app'),
-                  CircleLayer(
-                    circles: [
-                      CircleMarker(
-                        point: point,
-                        radius: sos.broadcastRadiusMeters.toDouble(),
-                        useRadiusInMeter: true,
-                        color: tokens.statusEmergency.withValues(alpha: sos.isBroadcastToResidents ? 0.16 : 0.08),
-                        borderColor: tokens.statusEmergency,
-                        borderStrokeWidth: 2,
-                      ),
-                    ],
-                  ),
-                  MarkerLayer(
-                    markers: [
-                      Marker(point: point, width: 44, height: 44, child: Icon(Icons.emergency_rounded, color: tokens.statusEmergency, size: 38)),
-                      if (responderPoint != null)
-                        Marker(
-                          point: responderPoint,
-                          width: 22,
-                          height: 22,
-                          child: DecoratedBox(decoration: BoxDecoration(color: tokens.brandPrimary, shape: BoxShape.circle, border: Border.all(color: tokens.onBrandPrimary, width: 2))),
-                        ),
-                    ],
-                  ),
+                  if (enableTiles) TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'id.rondadigital.ronda_app'),
+                  CircleLayer(circles: [CircleMarker(point: point, radius: sos.broadcastRadiusMeters.toDouble(), useRadiusInMeter: true, color: tokens.statusEmergency.withValues(alpha: sos.isBroadcastToResidents ? 0.16 : 0.08), borderColor: tokens.statusEmergency, borderStrokeWidth: 2)]),
+                  MarkerLayer(markers: [
+                    Marker(point: point, width: 44, height: 44, child: Icon(Icons.emergency_rounded, color: tokens.statusEmergency, size: 38)),
+                    if (responderPoint != null) Marker(point: responderPoint, width: 22, height: 22, child: DecoratedBox(decoration: BoxDecoration(color: tokens.brandPrimary, shape: BoxShape.circle, border: Border.all(color: tokens.onBrandPrimary, width: 2)))),
+                  ]),
                 ],
               ),
             ),
@@ -226,20 +242,11 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
           borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
           child: Padding(
             padding: const EdgeInsets.all(CivicTokens.spaceMd),
-            child: Row(
-              children: [
-                Icon(Icons.directions_run_rounded, color: tokens.brandPrimary, size: 20),
-                const SizedBox(width: CivicTokens.spaceSm),
-                Expanded(
-                  child: Text(
-                    dist != null
-                        ? 'Jarak Anda ke lokasi darurat: ${dist.toStringAsFixed(0)} m (Ring ${sos.broadcastRadiusMeters} m)'
-                        : 'Ring siaran warga ${sos.broadcastRadiusMeters} m · Petugas aktif: ${sos.responderName ?? 'Menunggu tanggapan'}',
-                    style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
-                  ),
-                ),
-              ],
-            ),
+            child: Row(children: [
+              Icon(Icons.directions_run_rounded, color: tokens.brandPrimary, size: 20),
+              const SizedBox(width: CivicTokens.spaceSm),
+              Expanded(child: Text(dist != null ? 'Jarak Anda ke lokasi darurat: ${dist.toStringAsFixed(0)} m (Ring ${sos.broadcastRadiusMeters} m)' : 'Ring siaran warga ${sos.broadcastRadiusMeters} m · Petugas aktif: ${sos.responderName ?? 'Menunggu tanggapan'}', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))),
+            ]),
           ),
         ),
         const SizedBox(height: CivicTokens.spaceMd),
@@ -249,18 +256,12 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
           entries: [
             ForensicEntry(label: 'Koordinat Kejadian', value: ForensicStrip.formatCoordinates(sos.latitude, sos.longitude)),
             ForensicEntry(label: 'Waktu Dipicu', value: formatForensicWibDateTime(sos.triggeredAt)),
-            if (sos.broadcastToResidentsAt != null)
-              ForensicEntry(label: 'Siaran Warga (${sos.broadcastRadiusMeters} m)', value: formatForensicWibDateTime(sos.broadcastToResidentsAt!)),
-            if (sos.acknowledgedAt != null)
-              ForensicEntry(label: 'Ditanggapi (${sos.responderName ?? 'Petugas'})', value: formatForensicWibDateTime(sos.acknowledgedAt!)),
-            if (sos.onSceneAt != null)
-              ForensicEntry(label: 'Tiba di Lokasi', value: formatForensicWibDateTime(sos.onSceneAt!)),
-            if (sos.resolvedAt != null)
-              ForensicEntry(label: 'Diselesaikan', value: formatForensicWibDateTime(sos.resolvedAt!)),
-            if (sos.resolutionNote != null && sos.resolutionNote!.isNotEmpty)
-              ForensicEntry(label: 'Catatan Penanganan', value: sos.resolutionNote!),
-            if (sos.cancelReason != null && sos.cancelReason!.isNotEmpty)
-              ForensicEntry(label: 'Alasan Pembatalan', value: sos.cancelReason!),
+            if (sos.broadcastToResidentsAt != null) ForensicEntry(label: 'Siaran Warga (${sos.broadcastRadiusMeters} m)', value: formatForensicWibDateTime(sos.broadcastToResidentsAt!)),
+            if (sos.acknowledgedAt != null) ForensicEntry(label: 'Ditanggapi (${sos.responderName ?? 'Petugas'})', value: formatForensicWibDateTime(sos.acknowledgedAt!)),
+            if (sos.onSceneAt != null) ForensicEntry(label: 'Tiba di Lokasi', value: formatForensicWibDateTime(sos.onSceneAt!)),
+            if (sos.resolvedAt != null) ForensicEntry(label: 'Diselesaikan', value: formatForensicWibDateTime(sos.resolvedAt!)),
+            if (sos.resolutionNote != null && sos.resolutionNote!.isNotEmpty) ForensicEntry(label: 'Catatan Penanganan', value: sos.resolutionNote!),
+            if (sos.cancelReason != null && sos.cancelReason!.isNotEmpty) ForensicEntry(label: 'Alasan Pembatalan', value: sos.cancelReason!),
           ],
         ),
         if ((sos.resolutionPhotoPath?.trim().isNotEmpty ?? false)) ...[
@@ -270,19 +271,16 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
             borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
             child: Padding(
               padding: const EdgeInsets.all(CivicTokens.spaceMd),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Foto Bukti Penyelesaian SOS', style: textTheme.titleSmall),
-                  const SizedBox(height: CivicTokens.spaceSm),
-                  EvidencePhotoPreview(
-                    signedUrlAsync: ref.watch(sosEvidenceSignedUrlProvider(sos.resolutionPhotoPath!.trim())),
-                    title: 'Foto Bukti Penyelesaian SOS',
-                    caption: sos.resolutionNote,
-                    onRetry: () => ref.invalidate(sosEvidenceSignedUrlProvider(sos.resolutionPhotoPath!.trim())),
-                  ),
-                ],
-              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Foto Bukti Penyelesaian SOS', style: textTheme.titleSmall),
+                const SizedBox(height: CivicTokens.spaceSm),
+                EvidencePhotoPreview(
+                  signedUrlAsync: ref.watch(sosEvidenceSignedUrlProvider(sos.resolutionPhotoPath!.trim())),
+                  title: 'Foto Bukti Penyelesaian SOS',
+                  caption: sos.resolutionNote,
+                  onRetry: () => ref.invalidate(sosEvidenceSignedUrlProvider(sos.resolutionPhotoPath!.trim())),
+                ),
+              ]),
             ),
           ),
         ],
@@ -314,11 +312,7 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
               );
               if (reason != null) {
                 await _runAction(
-                  () => notifier.cancelFalseAlarm(
-                    siteId: site.id,
-                    sosId: sos.id,
-                    cancelReason: reason,
-                  ),
+                  () => notifier.cancelFalseAlarm(siteId: site.id, sosId: sos.id, cancelReason: reason),
                   'Panggilan darurat berhasil dibatalkan.',
                 );
               }

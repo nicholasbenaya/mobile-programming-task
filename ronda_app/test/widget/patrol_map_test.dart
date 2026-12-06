@@ -13,6 +13,7 @@ import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/checkpoint_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
@@ -21,6 +22,7 @@ import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
 class FakeCheckpointRepository implements CheckpointRepository {
@@ -267,8 +269,12 @@ void main() {
       expect(resolveCheckpointVisualStatus(checkpoint: cpUpcoming, now: now), CheckpointVisualStatus.upcoming);
       expect(resolveCheckpointVisualStatus(checkpoint: cpInactive, now: now), CheckpointVisualStatus.inactive);
       expect(
-        collectiveCheckpointStatusLabel(CheckpointVisualStatus.verified, role: SiteRole.officer, verifiedInCurrentRound: true),
+        collectiveCheckpointStatusLabel(CheckpointVisualStatus.verified, role: SiteRole.officer, verifiedInCurrentRound: true, verifiedByCurrentUser: false),
         'Selesai oleh rekan',
+      );
+      expect(
+        collectiveCheckpointStatusLabel(CheckpointVisualStatus.verified, role: SiteRole.officer, verifiedInCurrentRound: true, verifiedByCurrentUser: true),
+        'Selesai',
       );
     });
 
@@ -390,18 +396,37 @@ void main() {
       Checkpoint? startedCheckinFor;
       final watch = _sampleEmptyHouse(residentId: 'warga-99');
 
+      final officerMembership = _membershipFor(SiteRole.officer);
+      final nowUtc = DateTime.utc(2026, 11, 29, 15, 0);
+      final activeShift = PatrolSchedule(
+        id: 'sch-map-active',
+        siteId: _siteId,
+        officerId: officerMembership.membership.userId,
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(2026, 11, 29),
+        startsAt: nowUtc.subtract(const Duration(hours: 1)),
+        endsAt: nowUtc.add(const Duration(hours: 7)),
+        status: ScheduleStatus.scheduled,
+        createdAt: DateTime.utc(2026, 11, 28),
+      );
+
       final reading = LocationReading(
         latitude: -7.28255,
         longitude: 112.79550,
         accuracyMeters: 12.0,
         isMocked: false,
-        capturedAtUtc: DateTime.utc(2026, 11, 29, 15, 0),
+        capturedAtUtc: nowUtc,
         monotonicMs: 1000,
       );
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            scheduleClockProvider.overrideWithValue(() => nowUtc),
+            siteMonthSchedulesProvider(
+              ScheduleMonthKey(siteId: _siteId, year: nowUtc.year, month: nowUtc.month),
+            ).overrideWith((ref) => Stream.value([activeShift])),
             checkpointRepositoryProvider.overrideWithValue(repo),
             mapNetworkTilesEnabledProvider.overrideWithValue(false),
             liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(reading)),
@@ -414,7 +439,7 @@ void main() {
             theme: AppTheme.dark(),
             home: Scaffold(
               body: PatrolMapScreen(
-                activeMembership: _membershipFor(SiteRole.officer),
+                activeMembership: officerMembership,
                 onStartOfficerCheckin: (selected) => startedCheckinFor = selected,
               ),
             ),
@@ -520,6 +545,126 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(repo.deactivateCalls, 1);
+    });
+
+    testWidgets('Officer map distinguishes self (Selesai) vs peer (Selesai oleh rekan) and locks check-in CTAs when off-duty or shift completed', (tester) async {
+      await setViewport(tester, width: 390, height: 844);
+      final nowUtc = DateTime.utc(2026, 11, 29, 18, 15);
+      final officerMembership = _membershipFor(SiteRole.officer);
+      final cp1 = _sampleCheckpoint(id: 'cp-self', code: 'POS-01', name: 'Pos Sendiri');
+      final cp2 = _sampleCheckpoint(id: 'cp-peer', code: 'POS-02', name: 'Pos Rekan', lat: -7.28270, lng: 112.79570);
+      final watch = _sampleEmptyHouse(residentId: 'warga-99');
+      final repo = FakeCheckpointRepository(initialCheckpoints: [cp1, cp2]);
+      addTearDown(repo.dispose);
+
+      final completedShift = PatrolSchedule(
+        id: 'sch-done',
+        siteId: _siteId,
+        officerId: officerMembership.membership.userId,
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(2026, 11, 29),
+        startsAt: nowUtc.subtract(const Duration(hours: 2)),
+        endsAt: nowUtc.add(const Duration(hours: 6)),
+        status: ScheduleStatus.completed,
+        createdAt: DateTime.utc(2026, 11, 28),
+        updatedAt: nowUtc.subtract(const Duration(minutes: 5)),
+      );
+      final selfCheckin = PatrolCheckin(
+        id: 'chk-self',
+        clientEventId: 'evt-self',
+        siteId: _siteId,
+        checkpointId: 'cp-self',
+        officerId: officerMembership.membership.userId,
+        qrTokenVersionScanned: 1,
+        photoPath: '$_siteId/checkins/self.jpg',
+        photoSha256: 'a' * 64,
+        capturedAtClient: nowUtc.subtract(const Duration(minutes: 10)),
+        syncedAtServer: nowUtc.subtract(const Duration(minutes: 10)),
+        latitude: -7.28251,
+        longitude: 112.79548,
+        accuracyMeters: 10,
+        distanceMeters: 2,
+        isMocked: false,
+        isOfflineSubmission: false,
+        officerNote: '',
+        autoStatus: AutoVerificationStatus.autoVerified,
+        flagReasons: const [],
+        effectiveStatus: EffectiveCheckinStatus.autoVerified,
+        createdAt: nowUtc.subtract(const Duration(minutes: 10)),
+      );
+      final peerCheckin = PatrolCheckin(
+        id: 'chk-peer',
+        clientEventId: 'evt-peer',
+        siteId: _siteId,
+        checkpointId: 'cp-peer',
+        officerId: 'other-officer',
+        qrTokenVersionScanned: 1,
+        photoPath: '$_siteId/checkins/peer.jpg',
+        photoSha256: 'b' * 64,
+        capturedAtClient: nowUtc.subtract(const Duration(minutes: 8)),
+        syncedAtServer: nowUtc.subtract(const Duration(minutes: 8)),
+        latitude: -7.28270,
+        longitude: 112.79570,
+        accuracyMeters: 10,
+        distanceMeters: 2,
+        isMocked: false,
+        isOfflineSubmission: false,
+        officerNote: '',
+        autoStatus: AutoVerificationStatus.autoVerified,
+        flagReasons: const [],
+        effectiveStatus: EffectiveCheckinStatus.autoVerified,
+        createdAt: nowUtc.subtract(const Duration(minutes: 8)),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            scheduleClockProvider.overrideWithValue(() => nowUtc),
+            siteMonthSchedulesProvider(
+              ScheduleMonthKey(siteId: _siteId, year: nowUtc.year, month: nowUtc.month),
+            ).overrideWith((ref) => Stream.value([completedShift])),
+            checkpointRepositoryProvider.overrideWithValue(repo),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            liveLocationProvider.overrideWith((ref) => Stream<LocationReading?>.value(null)),
+            pendingOfflineCountProvider(_siteId).overrideWith((ref) => Stream<int>.value(1)),
+            activeSosEventsProvider(_siteId).overrideWith((ref) => Stream.value(const [])),
+            emptyHouseWatchesProvider(_siteId).overrideWith((ref) => Stream.value([watch])),
+            mapShiftCheckinsProvider(_siteId).overrideWith((ref) => Stream.value([selfCheckin, peerCheckin])),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(body: PatrolMapScreen(activeMembership: officerMembership)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Self checkpoint shows 'Selesai', peer shows 'Selesai oleh rekan', floating scan CTA is hidden, offline bar stays visible.
+      expect(find.text('Selesai'), findsOneWidget);
+      expect(find.text('Selesai oleh rekan'), findsOneWidget);
+      expect(find.text('Pindai QR & Ambil Foto'), findsNothing);
+      expect(find.text('1 Tersimpan Tanpa Sinyal'), findsOneWidget);
+
+      // Opening CheckpointDetailSheet for self checkpoint shows 'Selesai' and read-only lock notice (no scan CTA).
+      await tester.tap(find.text('Pos Sendiri'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pindai QR & Ambil Foto'), findsNothing);
+      expect(find.textContaining('diselesaikan pengurus'), findsOneWidget);
+      await tester.tap(find.byTooltip('Tutup detail pos'));
+      await tester.pumpAndSettle();
+
+      // Opening EmptyHousePrioritySheet hides photo check-in button and shows lock notice.
+      await tester.scrollUntilVisible(
+        find.text('Blok C No. 12'),
+        150,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Blok C No. 12'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ambil Foto Pemeriksaan Rumah'), findsNothing);
+      expect(find.textContaining('diselesaikan pengurus'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

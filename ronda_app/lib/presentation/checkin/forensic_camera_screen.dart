@@ -6,6 +6,7 @@ import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:ronda_app/presentation/checkin/checkin_confirm_sheet.dart';
@@ -30,10 +31,8 @@ class ForensicCameraScreen extends ConsumerStatefulWidget {
     this.qrScannedLng,
     this.qrScannedAt,
     this.qrScannedMonotonicMs,
-  }) : assert(
-         checkpoint != null || emptyHouseWatch != null,
-         'Either checkpoint or emptyHouseWatch must be provided.',
-       );
+    this.activeSchedule,
+  }) : assert(checkpoint != null || emptyHouseWatch != null, 'Either checkpoint or emptyHouseWatch must be provided.');
 
   final Site site;
   final Checkpoint? checkpoint;
@@ -44,6 +43,7 @@ class ForensicCameraScreen extends ConsumerStatefulWidget {
   final double? qrScannedLng;
   final DateTime? qrScannedAt;
   final int? qrScannedMonotonicMs;
+  final PatrolSchedule? activeSchedule;
 
   @override
   ConsumerState<ForensicCameraScreen> createState() =>
@@ -111,18 +111,10 @@ class _ForensicCameraScreenState extends ConsumerState<ForensicCameraScreen> {
         isScrollControlled: true,
         useSafeArea: true,
         builder: (_) => CheckinConfirmSheet(
-          site: widget.site,
-          checkpoint: widget.checkpoint,
-          emptyHouseWatch: widget.emptyHouseWatch,
-          clientEventId: clientEventId,
-          qrRawPayload: widget.qrRawPayload,
-          isQrDamagedBypass: widget.isQrDamagedBypass,
-          qrScannedLat: widget.qrScannedLat,
-          qrScannedLng: widget.qrScannedLng,
-          qrScannedAt: widget.qrScannedAt,
-          qrScannedMonotonicMs: widget.qrScannedMonotonicMs,
-          photo: processed,
-          location: location,
+          site: widget.site, checkpoint: widget.checkpoint, emptyHouseWatch: widget.emptyHouseWatch,
+          clientEventId: clientEventId, qrRawPayload: widget.qrRawPayload, isQrDamagedBypass: widget.isQrDamagedBypass,
+          qrScannedLat: widget.qrScannedLat, qrScannedLng: widget.qrScannedLng, qrScannedAt: widget.qrScannedAt,
+          qrScannedMonotonicMs: widget.qrScannedMonotonicMs, photo: processed, location: location, activeSchedule: widget.activeSchedule,
         ),
       );
       if (!mounted) return;

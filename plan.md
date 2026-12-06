@@ -328,6 +328,45 @@
 
 ---
 
+## Phase 12: Physical-Device Android QA Hotfixes (`P12`)
+
+> **Goal:** Resolve 4 issues verified during live physical Android device testing inside `ronda_app/`: (1) Firebase-independent local SOS alarm notifications via Supabase Realtime + Android 13+ runtime permission, (2) reliable SOS status auto-refresh without force close (`REPLICA IDENTITY FULL`, unique Realtime channel names, resume invalidation, and 5-second active fallback polling), (3) accurate self vs peer checkpoint completion label (`Selesai` vs `Selesai oleh rekan`), and (4) strict Officer active-shift check-in access lock (`scheduled` within `starts_at - 30m .. ends_at + 30m`, closed immediately when Admin marks shift `completed`).
+>
+> **Merge & Branch Policy:**
+> - `P12-T01`, `P12-T02`, and `P12-T03` go through PRs to `main` and may be merged directly into `main` once `flutter analyze` (0 issues), `flutter test`, and `supabase db push` to `mycdwryuxtapcaxpvxas` pass.
+> - After `P12-T01..P12-T03` merge to `main`, `P12-T04` syncs (merge/rebase) latest `main` into `feat/role-escalation-base-warga-sos` (PR #54) with all tests passing, keeping PR #54 **OPEN** (never merged to `main`).
+> - Legacy `Tugas-1/`..`Tugas-5/` remain strictly read-only. Zero em dashes (`U+2014`) or decorative emojis in UI copy, docs, or code comments.
+
+### `P12-T01` : Migration 0009 (Realtime Replica Identity & Strict Shift Check-In), Unique Realtime Channels & Round Officer Tracking
+- **Role:** Back End (`Jim`)
+- **Needs:** None
+- **Files:** `ronda_app/supabase/migrations/0009_realtime_replica_identity_and_strict_shift_checkin.sql`, `ronda_app/supabase/README.md`, `ronda_app/lib/domain/models/schedule.dart`, `ronda_app/lib/domain/services/patrol_round_engine.dart`, `ronda_app/lib/data/remote/dto_mappers.dart`, `ronda_app/lib/data/repositories/supabase_sos_repository.dart`, `ronda_app/lib/data/repositories/supabase_schedule_repository.dart`, `ronda_app/lib/data/repositories/offline_checkin_repository.dart`, `ronda_app/lib/data/repositories/supabase_checkpoint_repository.dart`, `ronda_app/lib/data/repositories/supabase_report_repository.dart`, `ronda_app/test/unit/domain/patrol_round_engine_test.dart`, `ronda_app/test/unit/data/sos_and_report_repository_test.dart`, `ronda_app/test/unit/data/schedule_repository_test.dart`
+- **Description:** Author idempotent migration `0009_realtime_replica_identity_and_strict_shift_checkin.sql` (`REPLICA IDENTITY FULL` + `supabase_realtime` check on `sos_events` and `patrol_schedules`, `patrol_schedules.updated_at` column + `BEFORE UPDATE` trigger, strict online/offline shift validation in `submit_patrol_checkin` rejecting closed/inactive shifts with `42501`), push to Supabase project `mycdwryuxtapcaxpvxas`, update `supabase/README.md`, add `PatrolSchedule.updatedAt` + DTO mapping, add unique `:${++_channelCounter}` Realtime channel names across repositories + 5-second active SOS fallback polling in `watchSosRows`, add `verifiedCheckpointOfficerIds`/`verifiedEmptyHouseOfficerIds` + `isCheckpointVerifiedBy`/`isEmptyHouseVerifiedBy` to `PatrolRoundEvaluation`, and add unit tests.
+- **Done when:** `0009` is pushed cleanly to `mycdwryuxtapcaxpvxas`, `flutter analyze` exits 0 with 0 issues, all `flutter test` suites pass, and PR is opened against `main`.
+
+### `P12-T02` : Firebase-Independent Local SOS Alarm Notifications, Android 13 Permission & Resume/Tracker Auto-Refresh
+- **Role:** Front End (`Dwight`) *(runs in parallel with `P12-T01`)*
+- **Needs:** None
+- **Files:** `ronda_app/lib/data/services/push_notification_service.dart`, `ronda_app/lib/providers/sos_providers.dart`, `ronda_app/lib/presentation/sos/sos_realtime_notification_watcher.dart`, `ronda_app/lib/presentation/shared/role_shell.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/test/widget/sos_flow_test.dart`
+- **Description:** Fix `PushNotificationService.initialize()` to complete `flutter_local_notifications` setup, Android `rondadigital_sos_alarm` channel (`Importance.max`, `Priority.max`, sound `sos_alarm`, vibration), Android 13+ `requestNotificationsPermission()`, and Android 11-15 safe heads-up `AndroidNotificationDetails` (`fullScreenIntent: false`) even when Firebase is absent. Add Realtime SOS notification watcher with initial-snapshot spam prevention and `(sosId, status, isEscalated)` deduplication for new `open` SOS (excluding self-reporter), escalation/200m broadcast, `acknowledged`/`on_scene` responder updates, and `resolved`/`cancelled_false_alarm` closure alerts navigating to `/sos/<sosId>`. Add `AppLifecycleListener` (`resumed` invalidation) in `RoleShell` and 5-second active SOS fallback refresh + lifecycle listener in `SosDetailTrackerScreen` (`<= 350` lines per file), plus full widget tests.
+- **Done when:** `flutter analyze` exits 0 with 0 issues, all `flutter test` suites pass with zero leaked timers, UI files remain `<= 350` lines, and PR is opened against `main`.
+
+### `P12-T03` : Fix Self vs Peer Checkpoint Label & Enforce Strict Officer Active-Shift Check-In Gate
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P12-T01`, `P12-T02`
+- **Files:** `ronda_app/lib/providers/map_checkpoint_providers.dart`, `ronda_app/lib/providers/schedule_providers.dart`, `ronda_app/lib/presentation/home/officer_shift_status_card.dart`, `ronda_app/lib/presentation/home/shared_timeline_home_screen.dart`, `ronda_app/lib/presentation/home/timeline_role_sections.dart`, `ronda_app/lib/presentation/shared/role_shell.dart`, `ronda_app/lib/presentation/map/patrol_map_screen.dart`, `ronda_app/lib/presentation/map/patrol_map_widgets.dart`, `ronda_app/lib/presentation/map/checkpoint_detail_sheet.dart`, `ronda_app/lib/presentation/reports/empty_house_list_view.dart`, `ronda_app/lib/presentation/checkin/qr_scan_screen.dart`, `ronda_app/lib/presentation/checkin/forensic_camera_screen.dart`, `ronda_app/lib/presentation/checkin/checkin_confirm_sheet.dart`, `ronda_app/test/unit/map_checkpoint_providers_test.dart`, `ronda_app/test/widget/patrol_map_test.dart`, `ronda_app/test/widget/auth_onboarding_test.dart`, `ronda_app/test/widget/forensic_checkin_flow_test.dart`, `ronda_app/test/widget/schedule_and_handover_test.dart`, `ronda_app/test/widget/reports_and_empty_house_test.dart`
+- **Description:** Update `collectiveCheckpointStatusLabel` (`verifiedByCurrentUser` -> `'Selesai'` for self vs `'Selesai oleh rekan'` for peer only, `'Selesai'` for Admin/Resident) across Map, Detail Sheet, and Officer Home checklist. Build `officerShiftGateProvider(siteId)` (`activeShift`, `recentlyCompletedShift`, `nextUpcomingShift`, 30-second ticker + resume refresh). Lock Officer check-in UI on `SharedTimelineHomeScreen` (render `OfficerOffDutyStatusCard` while preserving `pendingOfflineCount > 0` banner), `PatrolMapScreen`, `CheckpointDetailSheet`, `EmptyHousePrioritySheet`, and `EmptyHouseListView`, plus mid-flow guards in scan/submit flows and `scheduleId` propagation. Add `map_checkpoint_providers_test.dart`, update on-duty officer test fixtures, and add off-duty/completed shift regression tests.
+- **Done when:** `flutter analyze` exits 0 with 0 issues, all unit & widget tests pass, UI files remain `<= 350` lines with zero em dashes, and PR is opened against `main`.
+
+### `P12-T04` : Sync Branch `feat/role-escalation-base-warga-sos` with Latest `main` (DO NOT MERGE PR #54)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P12-T03`
+- **Files:** `ronda_app/lib/presentation/home/shared_timeline_home_screen.dart`, `ronda_app/lib/presentation/home/base_warga_emergency_section.dart`, `ronda_app/lib/presentation/reports/empty_house_list_view.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/lib/presentation/sos/sos_tracker_action_panel.dart`, `ronda_app/test/widget/shared_timeline_role_escalation_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`
+- **Description:** Sync (merge or rebase) `feat/role-escalation-base-warga-sos` onto latest `main`, resolve conflicts cleanly preserving all Phase 11 Base Warga role escalation features alongside all 4 Phase 12 physical-device fixes, update `shared_timeline_role_escalation_test.dart` for `officerShiftGateProvider`, verify `flutter analyze` (0 issues) and `flutter test` pass 100%, push to `origin/feat/role-escalation-base-warga-sos`, and keep PR #54 **OPEN** (never merge to `main`).
+- **Done when:** `origin/main` is an ancestor of `origin/feat/role-escalation-base-warga-sos`, `flutter analyze` and `flutter test` pass 100%, and PR #54 remains `OPEN`.
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

@@ -1,6 +1,6 @@
 -- demo_cleanup.sql
 -- DEV / TESTING ONLY: Idempotent teardown script for RondaDigital demo data.
--- Removes ONLY the demo site (invite_code = 'DEMO2026') and the 3 @rondadigital.test demo accounts.
+-- Removes ONLY the demo site (invite_code = 'DEMO2026') and the 6 @rondadigital.test demo accounts.
 -- Safe to run multiple times in Supabase Dashboard -> SQL Editor before production launch.
 
 BEGIN;
@@ -12,6 +12,9 @@ DECLARE
   v_demo_emails constant text[] := ARRAY[
     'admin.demo@rondadigital.test',
     'petugas.demo@rondadigital.test',
+    'petugas2.demo@rondadigital.test',
+    'petugas3.demo@rondadigital.test',
+    'petugas4.demo@rondadigital.test',
     'warga.demo@rondadigital.test'
   ];
   v_demo_user_ids uuid[];
@@ -19,7 +22,7 @@ DECLARE
   v_deleted_users integer := 0;
   v_remaining_owned_sites integer := 0;
 BEGIN
-  -- 1. Collect IDs of the 3 demo auth accounts (if present).
+  -- 1. Collect IDs of the 6 demo auth accounts (if present).
   SELECT coalesce(array_agg(u.id), ARRAY[]::uuid[])
   INTO v_demo_user_ids
   FROM auth.users u
@@ -34,7 +37,7 @@ BEGIN
      OR id = '22222222-2222-4222-8222-000000000001'::uuid;
   GET DIAGNOSTICS v_deleted_sites = ROW_COUNT;
 
-  -- 3. Remove the 3 @rondadigital.test demo accounts and profiles cleanly.
+  -- 3. Remove the 6 @rondadigital.test demo accounts and profiles cleanly.
   IF array_length(v_demo_user_ids, 1) IS NOT NULL THEN
     -- Guard: never silently delete non-demo sites created by a demo account during manual testing.
     SELECT count(*)
@@ -69,7 +72,11 @@ BEGIN
     SET handled_by = NULL
     WHERE handled_by = ANY(v_demo_user_ids);
 
-    -- Remove any remaining rows strictly owned by the 3 demo users (if they joined another test site).
+    UPDATE public.empty_house_watches
+    SET approved_by = NULL
+    WHERE approved_by = ANY(v_demo_user_ids);
+
+    -- Remove any remaining rows strictly owned by the 6 demo users (if they joined another test site).
     DELETE FROM public.shift_swaps
     WHERE requester_id = ANY(v_demo_user_ids)
        OR target_officer_id = ANY(v_demo_user_ids);

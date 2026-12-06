@@ -100,17 +100,20 @@ supabase functions deploy escalate-stale-sos
 Jadwalkan `escalate-stale-sos` via Supabase Cron setiap 1 menit agar panggilan SOS yang belum ditanggapi melewati SLA `sos_escalation_minutes` otomatis dieskalasi.
 
 ### C. Seed Data Demo Siap Pakai (`DEMO2026`)
-Untuk langsung menguji seluruh 3 peran tanpa registrasi manual, jalankan `ronda_app/supabase/seed/demo_seed.sql` di Supabase **SQL Editor**. Script ini idempoten dan membuat wilayah `Wilayah Uji Coba RT 01 (Demo)` (kode undangan **`DEMO2026`**), 3 pos (`POS-01`, `POS-02`, `POS-03`), template & jadwal shift, serta 1 catatan Buku Mutasi belum terbaca.
+Untuk langsung menguji seluruh 3 peran tanpa registrasi manual, jalankan `ronda_app/supabase/seed/demo_seed.sql` di Supabase **SQL Editor**. Script ini idempoten dan membuat wilayah `Wilayah Uji Coba RT 01 (Demo)` (kode undangan **`DEMO2026`**), 6 akun demo aktif (1 Admin, 4 Petugas untuk uji jadwal regu `officersPerShift >= 2` dan `Tukar Jaga` antar-petugas, serta 1 Warga), 3 pos (`POS-01`, `POS-02`, `POS-03`), 3 template shift 8 jam (`Shift Pagi`, `Shift Sore`, `Shift Malam`), jadwal regu 2 petugas per shift (hari ini `Shift Malam`, besok `Shift Sore`, dan besok `Shift Malam`), serta 1 catatan Buku Mutasi belum terbaca.
 
 Akun demo siap pakai (kata sandi untuk semua akun: **`RondaDemo123!`**):
 
-| Peran | Email | Kata Sandi | Nama Tampilan |
-| :--- | :--- | :--- | :--- |
-| `admin` | `admin.demo@rondadigital.test` | `RondaDemo123!` | Admin Demo |
-| `officer` | `petugas.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo |
-| `resident` | `warga.demo@rondadigital.test` | `RondaDemo123!` | Warga Demo |
+| Peran | Email | Kata Sandi | Nama Tampilan | Unit / Pos |
+| :--- | :--- | :--- | :--- | :--- |
+| `admin` | `admin.demo@rondadigital.test` | `RondaDemo123!` | Admin Demo | Sekretariat RT 01 |
+| `officer` | `petugas.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo | Pos Kamling Utama |
+| `officer` | `petugas2.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo 2 | Pos Gerbang Utama |
+| `officer` | `petugas3.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo 3 | Pos Simpang Blok B |
+| `officer` | `petugas4.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo 4 | Pos Taman Belakang |
+| `resident` | `warga.demo@rondadigital.test` | `RondaDemo123!` | Warga Demo | Blok A No. 12 |
 
-**Pembersihan sebelum produksi:** Jalankan `ronda_app/supabase/seed/demo_cleanup.sql` di Supabase **SQL Editor** untuk menghapus wilayah `DEMO2026` beserta ketiga akun `@rondadigital.test` secara bersih.
+**Pembersihan sebelum produksi:** Jalankan `ronda_app/supabase/seed/demo_cleanup.sql` di Supabase **SQL Editor** untuk menghapus wilayah `DEMO2026` beserta keenam akun `@rondadigital.test` secara bersih.
 
 ## 5. Cara Menjalankan Aplikasi di Lokal (3 Opsi)
 
@@ -160,7 +163,7 @@ Ikuti urutan ini untuk memverifikasi seluruh alur utama V3:
 3. **Alur Admin Wilayah (`admin.demo@rondadigital.test`)**:
    - Buka tab **Peta**, tambah atau ubah Pos Patroli, lalu buka **Poster QR Statis** pos untuk mencetak/membagikan stiker QR.
    - Buka tab **Jadwal**, lihat indikator `2j Normal / 1j Rawan (00:00 - 04:59 WIB)`, dan jalankan **Penyusun Jadwal Otomatis** dengan 2 petugas per shift.
-4. **Alur Petugas Patroli (`petugas.demo@rondadigital.test`)**:
+4. **Alur Petugas Patroli (`petugas.demo@rondadigital.test`, serta `petugas2.demo` hingga `petugas4.demo@rondadigital.test` untuk uji regu dan `Tukar Jaga`)**:
    - Ketuk **Pindai QR & Ambil Foto** (setujui dialog **Prominent Disclosure** pada penggunaan pertama). Uji pindai stiker QR pos atau ketuk **Laporkan Stiker QR Rusak / Hilang** saat berada dalam radius pos.
    - Aktifkan **Mode Pesawat**, lakukan 1 pemeriksaan pos untuk memastikan data masuk ke **Antrean Tanpa Sinyal**, lalu matikan Mode Pesawat dan amati sinkronisasi otomatis beserta rekonsiliasi waktu ronde.
    - Buka tab **Jadwal -> Buku Mutasi** untuk mengonfirmasi serah terima regu dan menulis catatan mutasi baru.

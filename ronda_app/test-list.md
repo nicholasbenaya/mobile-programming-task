@@ -16,10 +16,13 @@ Terapkan lima prinsip berikut sebelum dan selama menjalankan daftar uji agar has
 - **Catatan platform:** Jalankan pengujian di **Android (HP fisik / Emulator)** atau **iOS**. Target `flutter run -d chrome` belum didukung karena proyek memakai `dart:io`, SQLite OS native (`sqflite`), pemindai QR, dan kamera forensik native.
 
 ### 1.2 Pisahkan Data Uji, Akun Demo, dan Data Produksi
-- Gunakan [supabase/seed/demo_seed.sql](supabase/seed/demo_seed.sql) untuk menyiapkan wilayah `DEMO2026`, 3 pos awal (`POS-01` sampai `POS-03`), jadwal jaga, dan 3 akun aktif dengan kata sandi yang sama (`RondaDemo123!`):
-  - **Admin:** `admin.demo@rondadigital.test`
-  - **Petugas:** `petugas.demo@rondadigital.test`
-  - **Warga:** `warga.demo@rondadigital.test`
+- Gunakan [supabase/seed/demo_seed.sql](supabase/seed/demo_seed.sql) untuk menyiapkan wilayah `DEMO2026`, 3 pos awal (`POS-01` sampai `POS-03`), jadwal regu 2 petugas per shift (hari ini `Shift Malam`, besok `Shift Sore`, dan besok `Shift Malam`), serta 6 akun aktif (1 Admin, 4 Petugas, 1 Warga) dengan kata sandi yang sama (`RondaDemo123!`):
+  - **Admin:** `admin.demo@rondadigital.test` (`Admin Demo`, `Sekretariat RT 01`)
+  - **Petugas 1:** `petugas.demo@rondadigital.test` (`Petugas Demo`, `Pos Kamling Utama`)
+  - **Petugas 2:** `petugas2.demo@rondadigital.test` (`Petugas Demo 2`, `Pos Gerbang Utama`)
+  - **Petugas 3:** `petugas3.demo@rondadigital.test` (`Petugas Demo 3`, `Pos Simpang Blok B`)
+  - **Petugas 4:** `petugas4.demo@rondadigital.test` (`Petugas Demo 4`, `Pos Taman Belakang`)
+  - **Warga:** `warga.demo@rondadigital.test` (`Warga Demo`, `Blok A No. 12`)
 - **Lindungi akun demo utama saat menguji Hapus Akun:** Jangan jalankan skenario **Hapus Akun Permanen** (`TC-K01`) pada `admin.demo@rondadigital.test` sebelum seluruh pengujian Admin selesai. Daftarkan 1 akun baru khusus (misalnya `hapus.uji@example.com`) untuk menguji penghapusan akun.
 - Sebelum rilis produksi, hapus seluruh data uji menggunakan [supabase/seed/demo_cleanup.sql](supabase/seed/demo_cleanup.sql) dan bersihkan folder foto uji di bucket privat `patrol-evidence`.
 
@@ -54,7 +57,7 @@ Pastikan seluruh poin berikut tercentang sebelum menjalankan pengujian fitur:
 - [ ] **PF-02 (Edge Functions SOS V3):** `dispatch-sos-alert` dan `escalate-stale-sos` versi terbaru sudah di-deploy ke Supabase beserta secret `FIREBASE_PROJECT_ID` dan `FIREBASE_SERVICE_ACCOUNT_JSON`.
 - [ ] **PF-03 (Konfigurasi Lokal):** File `ronda_app/.env.local` sudah terisi `SUPABASE_URL` dan `SUPABASE_ANON_KEY` yang valid (tidak ter-commit ke Git).
 - [ ] **PF-04 (Konfigurasi FCM Opsional):** Jika menguji bunyi push alarm latar belakang di HP fisik, `ronda_app/android/app/google-services.json` (dengan `package_name` `id.rondadigital.ronda_app`) sudah terpasang.
-- [ ] **PF-05 (Data Demo):** `supabase/seed/demo_seed.sql` sudah dijalankan sehingga akun Admin, Petugas, dan Warga Demo siap dipakai.
+- [ ] **PF-05 (Data Demo):** `supabase/seed/demo_seed.sql` sudah dijalankan sehingga keenam akun demo (1 Admin, 4 Petugas, dan 1 Warga) beserta jadwal regu wilayah `DEMO2026` siap dipakai.
 - [ ] **PF-06 (Tes Otomatis Hijau):** `flutter analyze` menghasilkan 0 isu dan `flutter test --timeout=30s` meluluskan seluruh 170 tes.
 
 ---
@@ -230,7 +233,7 @@ Pastikan seluruh poin berikut tercentang sebelum menjalankan pengujian fitur:
   - **Hasil Diharapkan:** Penambahan pertama berhasil; penambahan kedua ditolak oleh validasi tabrakan (di klien maupun trigger PostgreSQL).
 
 - [ ] **TC-G04 | Tukar Jaga Peer-to-Peer (`>= H-3j`)**
-  - **Peran:** Petugas A & Petugas B
+  - **Peran:** Petugas A & Petugas B (misalnya `petugas3.demo@rondadigital.test` / `petugas4.demo@rondadigital.test` pada `Shift Sore` besok dan `petugas.demo@rondadigital.test` / `petugas2.demo@rondadigital.test` pada `Shift Malam` besok)
   - **Langkah:** (1) Coba ajukan tukar jaga pada shift yang dimulai `< 3 jam` lagi. (2) Ajukan tukar jaga pada shift yang dimulai `> 3 jam` lagi ke Petugas B -> login sebagai Petugas B -> tekan **Terima** pada kotak masuk tukar jaga.
   - **Hasil Diharapkan:** Pengajuan `< 3 jam` ditolak sesuai aturan. Pengajuan `>= 3 jam` yang diterima Petugas B langsung memindahkan kepemilikan shift secara atomik di kalender kedua petugas.
 

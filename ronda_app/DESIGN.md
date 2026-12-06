@@ -1,6 +1,6 @@
 # Design System & Visual Direction: RondaDigital (Multi-Tenant)
 
-> **Active V3 Direction (Pending User ACC):** Lihat [Bagian 11: V3 Design System](#11-v3-design-system-system-blackwhite-ambient-mood-widgets--shared-role-timeline-pending-user-acc) untuk revisi desain V3 terbaru (`System Light #FFFFFF` & `System Dark #000000`, permukaan lembut tanpa garis 1px, Ambient Mood Hero Widgets, Floating Pill Bottom Dock 4 tab seragam, dan Shared Role Timeline lintas peran) beserta tautan langsung ke 5 halaman Figma `V3.0` hingga `V3.4`. Bagian 9 dan 10 disimpan sebagai `[Archive V2]`.
+> **Active Design Direction (Phase 15 Pilar 4):** Lihat [Bagian 11: Warm Graphite & Deep Pine-Slate, Hierarki Radius & Expanding Pill Dock](#11-v3-design-system-warm-graphite--deep-pine-slate-ambient-mood-widgets--expanding-pill-dock) untuk sistem desain aktif (`Warm Alabaster #F8F9FA` & `Warm Graphite #111315`, aksen `Deep Pine-Slate #1E3A3A` & `Muted Brass`, hierarki radius proporsional `10/12/16/18/24/999`, Expanding Pill Dock 4 tab seragam `Beranda | Peta | Jadwal | Profil`, dan Shared Role Timeline lintas peran). Bagian 9 dan 10 disimpan sebagai `[Archive V2]`.
 
 | Field | Value |
 | :--- | :--- |
@@ -339,50 +339,68 @@ Before marking any UI task `in-review`, Front End must verify:
 
 ---
 
-## 11. V3 Design System: System Black/White, Ambient Mood Widgets & Shared Role Timeline (Pending User ACC)
+## 11. V3 Design System: Warm Graphite & Deep Pine-Slate, Ambient Mood Widgets & Expanding Pill Dock
 
-> Status: Seluruh **5 halaman Figma V3 (`V3.0` sampai `V3.4`)** beserta 3 koleksi variabel lokal Figma (`V3 Primitives`, `V3 System Theme`, `V3 Spacing & Radius`) dan komponen reusable (`V3 / Floating Pill Dock`, `V3 / Status Pill`) telah dibangun dan diverifikasi visual melalui tangkapan layar. **Menunggu review dan persetujuan (ACC) pengguna** sebelum perubahan kode Flutter (`lib/`) dimulai. Halaman V2 lama (`00..06`) diberi awalan `[Archive V2] ` tanpa dihapus.
+> Status: Sistem desain aktif pada `ronda_app/` (Phase 15 Pilar 4). Menyempurnakan pondasi V3 dengan palet **Warm Graphite & Deep Pine-Slate** yang terverifikasi WCAG AA pada Mode Terang dan Mode Gelap, hierarki radius proporsional (`10 / 12 / 16 / 18 / 24 / 999`), serta **Expanding Pill Dock** 4 tab seragam (`Beranda | Peta | Jadwal | Profil`). Halaman V2 lama (`00..06`) diberi awalan `[Archive V2] ` tanpa dihapus.
 
-### 11.1 Design Read V3 & Perbaikan atas 4 Kekurangan V2 (Berbasis `Inspirations` `17:2`)
+### 11.1 Design Read & Aturan Styling Pilar 4
 
-> Reading this as: multi-tenant neighborhood patrol, shift operations, forensic verification, and emergency SOS mobile app for Indonesian residents, patrol officers, and site admins, in a Borderless System Black/White + Ambient Mood visual language, dial `ENERGY 2 / RHYTHM 2 / MOTION 1`.
+> Reading this as: multi-tenant neighborhood patrol, shift operations, forensic verification, and emergency SOS mobile app for Indonesian residents, patrol officers, and site admins, in a Warm Graphite & Deep Pine-Slate Civic Operational visual language, dial `ENERGY 2 / RHYTHM 2 / MOTION 1`.
 
-1. **Menghapus Garis Kotak 1px Berlapis (Zero Box-in-Box Borders):** Seluruh kartu, ubin bento, input formulir, dan baris daftar kini memakai pemisahan tonal lembut tanpa stroke 1px (`#F4F6F9` di atas `#FFFFFF` pada Mode Terang; `#14161C` dan `#1E212B` di atas `#000000` pada Mode Gelap OLED), dipadukan dengan ruang napas lega (`20px` margin samping, `14-20px` jarak antar bagian, radius kartu `22-24px`, radius ubin bento `18px`).
+1. **Permukaan Tonal Hangat & Input Terbatas Rapi:** Mode Terang menggunakan kanvas Warm Alabaster `#F8F9FA` dengan kartu putih `#FFFFFF`, permukaan bersarang `#F3F5F7`, dan input berlatar `#F3F5F7` berbingkai `1 dp` `#E2E6EA` agar kolom isian di atas kartu putih tetap jelas. Mode Gelap menggunakan Warm Graphite `#111315`, permukaan kartu `#181B1F`, dan elevasi `#21262D` berbingkai halus `#262C34` agar ramah mata sepanjang shift malam tanpa efek hitam pekat keras.
 2. **Menghapus Jargon Developer dari UI:** Seluruh istilah internal (`Privat RLS`, `Q1-Q11`, `Opsi C`, `monotonic_ms`, `SQLite`, `FIFO`, `>= 5 kar`, `QR_BYPASSED_DAMAGED`, `MOCK_GPS_DETECTED`) diganti menjadi Bahasa Indonesia alami (`Hanya terlihat oleh Petugas & Pengurus`, `Tersinkron otomatis pukul 02:01 (Masuk Ronde 01:00)`, `Sembunyikan Nama Saya`, `Stiker QR Rusak`, `Lokasi Palsu Terdeteksi`, `Halo, Pak Budi`). Nihil tanda pisah em dash (`U+2014`) dan nihil emoji dekoratif.
-3. **Kanvas Sistem Murni (`#FFFFFF` / `#000000`) + Ambient Mood Hero Widgets:** Semua peran mengikuti tema sistem Terang (`#FFFFFF`) atau Gelap (`#000000`), sementara suasana operasional dibawa oleh Widget Hero:
-   - **Siang / Ronde Normal 2 Jam (Sky-Cerulean):** Gradien `#075985` ke `#0369A1` (kontras teks putih >= `5.93:1`, subjudul `#E0F2FE` >= `5.17:1`, tombol putih berteks `#075985` = `7.56:1`).
-   - **Jam Rawan `00:00 - 04:59` 1 Jam (Midnight Indigo + Lantern Amber):** Gradien `#111827` ke `#1E1B4B` dengan aksen Amber hangat `#FBBF24` (`10.63:1`) dan tombol pindai 1 ibu jari `#F59E0B` berteks `#111827` (`8.26:1`), memberi atmosfer jaga malam bahkan di atas kanvas Terang.
-   - **Darurat SOS Aktif (Crimson):** Gradien `#B91C1C` ke `#DC2626` (kontras putih `4.83:1` hingga `6.47:1`) dengan CTA putih `#991B1B`.
-4. **Floating Pill Bottom Dock 4 Tab Seragam (Semua Peran):** `Beranda | Peta | Jadwal | Wilayah` dalam kapsul mengambang `350x60` (`#111827` di Mode Terang, `#1C1F26` di Mode Gelap) dengan kapsul tab aktif `#FFFFFF` berteks `#09090B`.
+3. **3 Ambient Mood Hero Widgets:** Semua peran mengikuti tema sistem Terang (`#F8F9FA`) atau Gelap (`#111315`), sementara urgensi operasional dibawa oleh Widget Hero:
+   - **Siang / Ronde Normal 2 Jam (`daytimeSky` Deep Pine-Slate):** Gradien `#1E3A3A` ke `#264646` (judul `#FFFFFF` kontras `10.26:1`, subjudul `#E2ECE9` kontras `8.50:1`, tombol CTA `#FFFFFF` berteks `#1E3A3A` kontras `12.20:1`).
+   - **Jam Rawan `00:00 - 04:59` 1 Jam (`peakNightIndigoAmber` Night Graphite + Muted Brass):** Gradien `#161B22` ke `#1B222C` (judul `#FFFFFF` kontras `16.01:1`, subjudul `#E2E8F0` kontras `12.99:1`, lencana `#D4A857` dengan latar `0x33D4A857`, tombol CTA `#C89B54` berteks `#111315` kontras `7.33:1`).
+   - **Darurat SOS Aktif (`activeSosCrimson`):** Gradien `#B91C1C` ke `#DC2626` (judul `#FFFFFF` kontras `4.83:1` hingga `6.47:1`, subjudul `#FEE2E2`, tombol CTA `#FFFFFF` berteks `#991B1B` kontras `8.31:1`).
+4. **Hierarki Radius Proporsional (Nihil `StadiumBorder` pada Tombol/Chip Standar):**
+   - `radiusChip = 10 dp`: `StatusBadge`, `Chip`, dan lencana pil di dalam `V3AmbientHeroCard`.
+   - `radiusControl = 12 dp`: `FilledButton`, `ElevatedButton`, `OutlinedButton`, `TextButton`, `SegmentedButton`, `TextField`, `SnackBar`, dan tombol CTA di `V3AmbientHeroCard`.
+   - `radiusBento = 16 dp`: `V3BentoMetricTile` dan ubin ringkasan 2 kolom.
+   - `radiusCard = 18 dp`: Kartu utama (`CardTheme`), `V3AmbientHeroCard`, dan `Dialog`.
+   - `radiusSheet = 24 dp`: Sudut atas `BottomSheet`.
+   - `radiusFull = 999 dp`: Dibatasi HANYA untuk `V3FloatingPillDock`, tombol bulat tahan 3 detik SOS (`SosHoldButton`), serta indikator avatar/titik status.
+5. **Expanding Pill Dock 4 Tab Seragam (`Beranda | Peta | Jadwal | Profil`):**
+   - Kapsul mengambang `#181B1F` di Mode Terang (pil aktif `#FFFFFF` / teks `#181A1B`, ikon nonaktif `#C9CFD6`) dan `#1F242B` di Mode Gelap (pil aktif `#E8ECEF` / teks `#111315`, ikon nonaktif `#A0A6B1`).
+   - Tab aktif menampilkan **Ikon + Label Teks Penuh** (`Beranda`, `Peta`, `Jadwal`, `Profil`) tanpa pemotongan teks pada ponsel `360 dp` dengan animasi `200 ms` `Curves.easeOutCubic` (`AnimatedContainer` + `AnimatedSize`).
+   - Tab nonaktif menampilkan **Ikon saja** terpusat dengan area sentuh minimal `>= 48x48 dp`, dilengkapi `Semantics(label, button: true, selected)` dan `Tooltip(message: label)` untuk aksesibilitas penuh.
 
-### 11.2 Token Warna V3 & Matriks Kontras WCAG AA Terverifikasi
+### 11.2 Token Warna Warm Graphite & Deep Pine-Slate (Matriks Kontras WCAG AA Terverifikasi)
 
-| Mode | Token Figma (`V3 System Theme`) | Latar / Teks | Rasio Kontras | Status WCAG AA |
+| Mode | Token (`CivicTokens` / `AppColors`) | Latar / Teks | Rasio Kontras | Status WCAG AA |
 | :--- | :--- | :--- | :---: | :---: |
-| Light | `text/primary` on `bg/canvas` | `#09090B` on `#FFFFFF` | **19.90:1** | PASS |
-| Light | `text/primary` on `bg/surface-soft` | `#09090B` on `#F4F6F9` | **18.38:1** | PASS |
-| Light | `text/secondary` on `bg/surface-soft` | `#52525B` on `#F4F6F9` | **7.14:1** | PASS |
-| Light | `text/tertiary` on `bg/surface-chip` | `#475569` on `#E8ECF2` | **6.39:1** | PASS |
-| Light | `action/primary-fg` on `action/primary-bg` | `#FFFFFF` on `#111827` | **17.74:1** | PASS |
-| Light | `text/dock-inactive` on `bg/dock` | `#D4D4D8` on `#111827` | **12.00:1** | PASS |
-| Light | `status/verified-fg` on `status/verified-bg` | `#047857` on `#ECFDF5` | **5.21:1** | PASS |
-| Light | `status/warning-fg` on `status/warning-bg` | `#92400E` on `#FEF3C7` | **6.37:1** | PASS |
-| Light | `status/danger-fg` on `status/danger-bg` | `#B91C1C` on `#FEE2E2` | **5.30:1** | PASS |
-| Light | `status/priority-fg` on `status/priority-bg` | `#5B21B6` on `#F3E8FF` | **7.61:1** | PASS |
-| Dark | `text/primary` on `bg/canvas` | `#FAFAFA` on `#000000` | **20.12:1** | PASS |
-| Dark | `text/primary` on `bg/surface-soft` | `#FAFAFA` on `#14161C` | **17.33:1** | PASS |
-| Dark | `text/secondary` on `bg/surface-soft` | `#A1A1AA` on `#14161C` | **7.06:1** | PASS |
-| Dark | `text/secondary` on `bg/surface-nested` | `#A1A1AA` on `#1E212B` | **6.27:1** | PASS |
-| Dark | `action/primary-fg` on `action/primary-bg` | `#09090B` on `#FFFFFF` | **19.90:1** | PASS |
-| Dark | `text/dock-inactive` on `bg/dock` | `#A1A1AA` on `#1C1F26` | **6.43:1** | PASS |
-| Dark | `status/verified-fg` on `status/verified-bg` | `#34D399` on `#0B2E26` | **7.62:1** | PASS |
-| Dark | `status/warning-fg` on `status/warning-bg` | `#FBBF24` on `#332207` | **9.16:1** | PASS |
-| Dark | `status/danger-fg` on `status/danger-bg` | `#FCA5A5` on `#3B1219` | **8.60:1** | PASS |
-| Dark | `status/priority-fg` on `status/priority-bg` | `#DDD6FE` on `#271745` | **11.68:1** | PASS |
-| Ambient | Sky-Cerulean Hero (`#FFFFFF` / `#E0F2FE`) | on `#0369A1` | **5.93:1 / 5.17:1** | PASS |
-| Ambient | Peak Night Indigo Hero (`#FFFFFF` / `#FBBF24`) | on `#111827` / `#1E1B4B` | **15.99:1 / 10.63:1** | PASS |
-| Ambient | Peak Night 1-Thumb CTA (`#111827`) | on `#F59E0B` | **8.26:1** | PASS |
-| Ambient | Active SOS Crimson Hero (`#FFFFFF`) | on `#B91C1C` / `#DC2626` | **6.47:1 / 4.83:1** | PASS |
+| Light | `inkPrimary` on `canvas` | `#181A1B` on `#F8F9FA` | **16.57:1** | PASS |
+| Light | `inkPrimary` on `surface` | `#181A1B` on `#FFFFFF` | **17.46:1** | PASS |
+| Light | `inkSecondary` on `surface` / `surfaceNested` | `#525860` on `#FFFFFF` / `#F3F5F7` | **7.18:1 / 6.57:1** | PASS |
+| Light | `onBrandPrimary` on `brandPrimary` | `#FFFFFF` on `#1E3A3A` | **12.20:1** | PASS |
+| Light | `accentOperational` on `surface` | `#8A5A19` on `#FFFFFF` | **5.90:1** | PASS |
+| Light | `onAccentFill` on `accentFill` | `#181A1B` on `#D4A359` | **7.64:1** | PASS |
+| Light | `borderInteractive` on `surface` | `#687078` on `#FFFFFF` | **5.03:1** | PASS (UI >= 3:1) |
+| Light | `dockInactiveForeground` on `dockBackground` | `#C9CFD6` on `#181B1F` | **11.01:1** | PASS |
+| Light | `dockActiveForeground` on `dockActiveBackground` | `#181A1B` on `#FFFFFF` | **17.46:1** | PASS |
+| Light | `statusVerified` on `statusVerifiedTint` | `#047857` on `#ECFDF5` | **5.21:1** | PASS |
+| Light | `statusFlagged` on `statusFlaggedTint` | `#92400E` on `#FEF3C7` | **6.37:1** | PASS |
+| Light | `statusEmergencyText` on `statusEmergencyTint` | `#991B1B` on `#FEE2E2` | **6.97:1** | PASS |
+| Light | `statusPriority` on `statusPriorityTint` | `#1E3A3A` on `#E6EFEF` | **10.43:1** | PASS |
+| Dark | `inkPrimary` on `canvas` | `#F3F4F6` on `#111315` | **16.92:1** | PASS |
+| Dark | `inkPrimary` on `surface` | `#F3F4F6` on `#181B1F` | **15.70:1** | PASS |
+| Dark | `inkSecondary` on `surface` / `surfaceElevated` | `#A0A6B1` on `#181B1F` / `#21262D` | **7.06:1 / 6.22:1** | PASS |
+| Dark | `onBrandPrimary` on `brandPrimary` | `#111315` on `#E8ECEF` | **15.67:1** | PASS |
+| Dark | `accentOperational` on `surface` | `#D4A857` on `#181B1F` | **7.85:1** | PASS |
+| Dark | `onAccentFill` on `accentFill` | `#111315` on `#C89B54` | **7.33:1** | PASS |
+| Dark | `borderInteractive` on `surface` | `#6E7681` on `#181B1F` | **3.76:1** | PASS (UI >= 3:1) |
+| Dark | `dockInactiveForeground` on `dockBackground` | `#A0A6B1` on `#1F242B` | **6.38:1** | PASS |
+| Dark | `dockActiveForeground` on `dockActiveBackground` | `#111315` on `#E8ECEF` | **15.67:1** | PASS |
+| Dark | `statusVerified` on `statusVerifiedTint` | `#34D399` on `#0B2E26` | **7.62:1** | PASS |
+| Dark | `statusFlagged` on `statusFlaggedTint` | `#FBBF24` on `#332207` | **9.16:1** | PASS |
+| Dark | `statusEmergencyText` on `statusEmergencyTint` | `#FCA5A5` on `#3B1219` | **8.60:1** | PASS |
+| Dark | `statusPriority` on `statusPriorityTint` | `#A7D3CE` on `#192B2B` | **9.04:1** | PASS |
+| Ambient | Deep Pine-Slate Hero (`#FFFFFF` / `#E2ECE9`) | on `#1E3A3A` -> `#264646` | **10.26:1 / 8.50:1** | PASS |
+| Ambient | Deep Pine-Slate Hero CTA (`#1E3A3A`) | on `#FFFFFF` | **12.20:1** | PASS |
+| Ambient | Night Graphite Hero (`#FFFFFF` / `#D4A857`) | on `#161B22` -> `#1B222C` | **16.01:1 / 7.27:1** | PASS |
+| Ambient | Night Graphite 1-Thumb CTA (`#111315`) | on `#C89B54` | **7.33:1** | PASS |
+| Ambient | Active SOS Crimson Hero (`#FFFFFF`) | on `#B91C1C` -> `#DC2626` | **6.47:1 / 4.83:1** | PASS |
+| Ambient | Active SOS CTA (`#991B1B`) | on `#FFFFFF` | **8.31:1** | PASS |
 
 ### 11.3 Arsitektur Shared Role Timeline (Granularitas Progresif & Anti-Bocor)
 
@@ -403,11 +421,12 @@ Before marking any UI task `in-review`, Front End must verify:
 
 ### 11.5 Log Keputusan Desain V3 (Kepatuhan R-31)
 
-| Keputusan V3 | Alasan Satu Baris |
+| Keputusan Desain | Alasan Satu Baris |
 | :--- | :--- |
-| Kanvas Sistem `#FFFFFF` & `#000000` dengan kartu tanpa border `#F4F6F9` / `#14161C` | Menghilangkan kebisingan visual kotak-dalam-kotak 1px sekaligus menghormati preferensi tema sistem setiap pengguna di semua peran. |
-| 3 Ambient Mood Hero Widgets (Sky `#0369A1`, Night Indigo `#111827/#1E1B4B`, Crimson `#B91C1C`) | Menyampaikan urgensi jam patroli (2j normal, 1j jam rawan, SOS aktif) seketika tanpa mengorbankan kesederhanaan kanvas dasar. |
-| Floating Pill Dock 4 tab seragam (`Beranda | Peta | Jadwal | Wilayah`) | Memastikan warga yang merangkap peran petugas atau pengurus di wilayah berbeda tidak pernah bingung dengan susunan navigasi yang berubah. |
+| Warm Alabaster (`#F8F9FA`) & Warm Graphite (`#111315`) dengan Deep Pine-Slate (`#1E3A3A` / `#E8ECEF`) | Menjaga kenyamanan baca siang dan malam tanpa glare kontras ekstrem sekaligus memberi karakter sipil yang tenang dan berwibawa. |
+| Hierarki radius proporsional (`10 / 12 / 16 / 18 / 24 / 999`) | Membedakan chip, tombol/input, ubin bento, kartu, dan bottom sheet secara konsisten sementara bentuk kapsul penuh dibatasi khusus untuk Dock dan tombol SOS bulat. |
+| 3 Ambient Mood Hero Widgets (Pine-Slate `#1E3A3A/#264646`, Night Graphite `#161B22/#1B222C`, Crimson `#B91C1C/#DC2626`) | Menyampaikan urgensi jam patroli (2j normal, 1j jam rawan, SOS aktif) seketika tanpa mengorbankan kesederhanaan kanvas dasar. |
+| Expanding Pill Dock 4 tab seragam (`Beranda | Peta | Jadwal | Profil`) | Menampilkan label penuh pada tab aktif tanpa pemotongan di layar `360 dp` sambil menjaga target sentuh `>= 48x48 dp`, `Tooltip`, dan `Semantics` pada ikon tab nonaktif. |
 | Shared Role Timeline progresif dengan pembatasan agregat untuk Warga | Menjaga transparansi keamanan bagi warga tanpa membocorkan celah waktu pindai pos kepada pihak yang tidak berwenang. |
 | `JetBrains Mono` dibatasi hanya pada HUD Kamera dan Panel Forensik Admin | Menjaga angka koordinat, jarak, dan checksum sejajar akurat saat audit sementara seluruh layar warga tetap hangat dan mudah dipindai. |
 

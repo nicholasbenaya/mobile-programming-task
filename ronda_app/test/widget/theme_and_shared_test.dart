@@ -66,19 +66,19 @@ void main() {
     );
   }
 
-  group('V3 System Black & White theme tokens', () {
+  group('Warm Graphite & Deep Pine-Slate theme tokens', () {
     test(
-      'Light Mode tokens match V3 DESIGN.md Section 11 with borderless cards',
+      'Light Mode tokens match DESIGN.md Section 11 with proportional radii and crisp input borders',
       () {
         final theme = AppTheme.light();
         final tokens = theme.extension<CivicTokens>()!;
 
         expect(theme.brightness, Brightness.light);
-        expect(theme.scaffoldBackgroundColor, const Color(0xFFFFFFFF));
-        expect(theme.colorScheme.surface, const Color(0xFFF4F6F9));
-        expect(theme.colorScheme.onSurface, const Color(0xFF0F172A));
-        expect(theme.colorScheme.onSurfaceVariant, const Color(0xFF475569));
-        expect(theme.colorScheme.primary, const Color(0xFF111827));
+        expect(theme.scaffoldBackgroundColor, const Color(0xFFF8F9FA));
+        expect(theme.colorScheme.surface, const Color(0xFFFFFFFF));
+        expect(theme.colorScheme.onSurface, const Color(0xFF181A1B));
+        expect(theme.colorScheme.onSurfaceVariant, const Color(0xFF525860));
+        expect(theme.colorScheme.primary, const Color(0xFF1E3A3A));
         expect(theme.colorScheme.onPrimary, const Color(0xFFFFFFFF));
         expect(theme.colorScheme.error, const Color(0xFFB91C1C));
 
@@ -89,15 +89,24 @@ void main() {
           BorderRadius.circular(CivicTokens.radiusCard),
         );
 
-        expect(tokens.canvas, const Color(0xFFFFFFFF));
-        expect(tokens.surface, const Color(0xFFF4F6F9));
-        expect(tokens.surfaceNested, const Color(0xFFFFFFFF));
-        expect(tokens.surfaceSubtle, const Color(0xFFE8ECF2));
-        expect(tokens.inkPrimary, const Color(0xFF0F172A));
-        expect(tokens.inkSecondary, const Color(0xFF475569));
-        expect(tokens.brandPrimary, const Color(0xFF111827));
+        expect(tokens.canvas, const Color(0xFFF8F9FA));
+        expect(tokens.surface, const Color(0xFFFFFFFF));
+        expect(tokens.surfaceElevated, const Color(0xFFFFFFFF));
+        expect(tokens.surfaceNested, const Color(0xFFF3F5F7));
+        expect(tokens.surfaceSubtle, const Color(0xFFE9ECEF));
+        expect(tokens.inkPrimary, const Color(0xFF181A1B));
+        expect(tokens.inkSecondary, const Color(0xFF525860));
+        expect(tokens.brandPrimary, const Color(0xFF1E3A3A));
         expect(tokens.onBrandPrimary, const Color(0xFFFFFFFF));
-        expect(tokens.dockBackground, const Color(0xFF111827));
+        expect(tokens.accentOperational, const Color(0xFF8A5A19));
+        expect(tokens.accentFill, const Color(0xFFD4A359));
+        expect(tokens.onAccentFill, const Color(0xFF181A1B));
+        expect(tokens.borderHairline, const Color(0xFFE2E6EA));
+        expect(tokens.borderInteractive, const Color(0xFF687078));
+        expect(tokens.dockBackground, const Color(0xFF181B1F));
+        expect(tokens.dockActiveBackground, const Color(0xFFFFFFFF));
+        expect(tokens.dockActiveForeground, const Color(0xFF181A1B));
+        expect(tokens.dockInactiveForeground, const Color(0xFFC9CFD6));
         expect(tokens.statusVerified, const Color(0xFF047857));
         expect(tokens.statusVerifiedTint, const Color(0xFFECFDF5));
         expect(tokens.statusFlagged, const Color(0xFF92400E));
@@ -105,42 +114,50 @@ void main() {
         expect(tokens.statusEmergency, const Color(0xFFB91C1C));
         expect(tokens.statusEmergencyText, const Color(0xFF991B1B));
         expect(tokens.statusEmergencyTint, const Color(0xFFFEE2E2));
-        expect(tokens.statusPriority, const Color(0xFF5B21B6));
-        expect(tokens.statusPriorityTint, const Color(0xFFF3E8FF));
+        expect(tokens.statusPriority, const Color(0xFF1E3A3A));
+        expect(tokens.statusPriorityTint, const Color(0xFFE6EFEF));
       },
     );
 
     test(
-      'Dark OLED Mode tokens match V3 DESIGN.md Section 11 with borderless cards',
+      'Dark Mode tokens match Warm Graphite & Deep Pine-Slate DESIGN.md Section 11',
       () {
         final theme = AppTheme.dark();
         final tokens = theme.extension<CivicTokens>()!;
 
         expect(theme.brightness, Brightness.dark);
-        expect(theme.scaffoldBackgroundColor, const Color(0xFF000000));
-        expect(theme.colorScheme.surface, const Color(0xFF14161C));
+        expect(theme.scaffoldBackgroundColor, const Color(0xFF111315));
+        expect(theme.colorScheme.surface, const Color(0xFF181B1F));
         expect(
           theme.colorScheme.surfaceContainerHigh,
-          const Color(0xFF1E212B),
+          const Color(0xFF21262D),
         );
-        expect(theme.colorScheme.onSurface, const Color(0xFFF8FAFC));
-        expect(theme.colorScheme.onSurfaceVariant, const Color(0xFFA1A1AA));
-        expect(theme.colorScheme.primary, const Color(0xFFFFFFFF));
-        expect(theme.colorScheme.onPrimary, const Color(0xFF09090B));
+        expect(theme.colorScheme.onSurface, const Color(0xFFF3F4F6));
+        expect(theme.colorScheme.onSurfaceVariant, const Color(0xFFA0A6B1));
+        expect(theme.colorScheme.primary, const Color(0xFFE8ECEF));
+        expect(theme.colorScheme.onPrimary, const Color(0xFF111315));
         expect(theme.colorScheme.error, const Color(0xFFDC2626));
 
         final cardShape = theme.cardTheme.shape! as RoundedRectangleBorder;
         expect(cardShape.side, BorderSide.none);
 
-        expect(tokens.canvas, const Color(0xFF000000));
-        expect(tokens.surface, const Color(0xFF14161C));
-        expect(tokens.surfaceElevated, const Color(0xFF1E212B));
-        expect(tokens.surfaceNested, const Color(0xFF1E212B));
-        expect(tokens.inkPrimary, const Color(0xFFF8FAFC));
-        expect(tokens.inkSecondary, const Color(0xFFA1A1AA));
-        expect(tokens.brandPrimary, const Color(0xFFFFFFFF));
-        expect(tokens.onBrandPrimary, const Color(0xFF09090B));
-        expect(tokens.dockBackground, const Color(0xFF1C1F26));
+        expect(tokens.canvas, const Color(0xFF111315));
+        expect(tokens.surface, const Color(0xFF181B1F));
+        expect(tokens.surfaceElevated, const Color(0xFF21262D));
+        expect(tokens.surfaceNested, const Color(0xFF21262D));
+        expect(tokens.inkPrimary, const Color(0xFFF3F4F6));
+        expect(tokens.inkSecondary, const Color(0xFFA0A6B1));
+        expect(tokens.brandPrimary, const Color(0xFFE8ECEF));
+        expect(tokens.onBrandPrimary, const Color(0xFF111315));
+        expect(tokens.accentOperational, const Color(0xFFD4A857));
+        expect(tokens.accentFill, const Color(0xFFC89B54));
+        expect(tokens.onAccentFill, const Color(0xFF111315));
+        expect(tokens.borderHairline, const Color(0xFF262C34));
+        expect(tokens.borderInteractive, const Color(0xFF6E7681));
+        expect(tokens.dockBackground, const Color(0xFF1F242B));
+        expect(tokens.dockActiveBackground, const Color(0xFFE8ECEF));
+        expect(tokens.dockActiveForeground, const Color(0xFF111315));
+        expect(tokens.dockInactiveForeground, const Color(0xFFA0A6B1));
         expect(tokens.statusVerified, const Color(0xFF34D399));
         expect(tokens.statusVerifiedTint, const Color(0xFF0B2E26));
         expect(tokens.statusFlagged, const Color(0xFFFBBF24));
@@ -148,13 +165,69 @@ void main() {
         expect(tokens.statusEmergency, const Color(0xFFDC2626));
         expect(tokens.statusEmergencyText, const Color(0xFFFCA5A5));
         expect(tokens.statusEmergencyTint, const Color(0xFF3B1219));
-        expect(tokens.statusPriority, const Color(0xFFDDD6FE));
-        expect(tokens.statusPriorityTint, const Color(0xFF271745));
+        expect(tokens.statusPriority, const Color(0xFFA7D3CE));
+        expect(tokens.statusPriorityTint, const Color(0xFF192B2B));
       },
     );
 
     test(
-      'WCAG AA contrast (>= 4.5:1) holds for Light, Dark, and all 3 Ambient Hero moods',
+      'Proportional radius hierarchy removes StadiumBorder from standard controls and chips',
+      () {
+        expect(CivicTokens.radiusChip, 10);
+        expect(CivicTokens.radiusControl, 12);
+        expect(CivicTokens.radiusBento, 16);
+        expect(CivicTokens.radiusCard, 18);
+        expect(CivicTokens.radiusSheet, 24);
+        expect(CivicTokens.radiusFull, 999);
+
+        final expectedControl = RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+        );
+        final expectedChip = RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
+        );
+
+        for (final theme in <ThemeData>[AppTheme.light(), AppTheme.dark()]) {
+          final tokens = theme.extension<CivicTokens>()!;
+          expect(
+            theme.filledButtonTheme.style?.shape?.resolve(const {}),
+            expectedControl,
+          );
+          expect(
+            theme.elevatedButtonTheme.style?.shape?.resolve(const {}),
+            expectedControl,
+          );
+          expect(
+            theme.outlinedButtonTheme.style?.shape?.resolve(const {}),
+            expectedControl,
+          );
+          expect(
+            theme.segmentedButtonTheme.style?.shape?.resolve(const {}),
+            expectedControl,
+          );
+          expect(theme.chipTheme.shape, expectedChip);
+          expect(
+            theme.inputDecorationTheme.fillColor,
+            theme.brightness == Brightness.light
+                ? tokens.surfaceNested
+                : tokens.surface,
+          );
+          final enabledBorder =
+              theme.inputDecorationTheme.enabledBorder! as OutlineInputBorder;
+          expect(
+            enabledBorder.borderRadius,
+            BorderRadius.circular(CivicTokens.radiusControl),
+          );
+          expect(
+            enabledBorder.borderSide,
+            BorderSide(color: tokens.borderHairline, width: 1),
+          );
+        }
+      },
+    );
+
+    test(
+      'WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 UI borders) holds for Light, Dark, and all 3 Ambient Hero moods',
       () {
         const light = CivicTokens.light;
         const dark = CivicTokens.dark;
@@ -162,8 +235,14 @@ void main() {
         expect(_contrastRatio(light.inkPrimary, light.canvas), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(light.inkPrimary, light.surface), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(light.inkSecondary, light.surface), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.inkSecondary, light.surfaceNested), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(light.onBrandPrimary, light.brandPrimary), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.accentOperational, light.surface), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.onAccentFill, light.accentFill), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(light.dockInactiveForeground, light.dockBackground), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.dockActiveForeground, light.dockActiveBackground), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(light.borderInteractive, light.surface), greaterThanOrEqualTo(3.0));
+        expect(_contrastRatio(light.borderInteractive, light.canvas), greaterThanOrEqualTo(3.0));
         expect(_contrastRatio(light.statusVerified, light.statusVerifiedTint), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(light.statusFlagged, light.statusFlaggedTint), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(light.statusEmergencyText, light.statusEmergencyTint), greaterThanOrEqualTo(4.5));
@@ -171,9 +250,14 @@ void main() {
 
         expect(_contrastRatio(dark.inkPrimary, dark.canvas), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(dark.inkPrimary, dark.surface), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.inkSecondary, dark.surface), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(dark.inkSecondary, dark.surfaceElevated), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(dark.onBrandPrimary, dark.brandPrimary), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.accentOperational, dark.surface), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.onAccentFill, dark.accentFill), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(dark.dockInactiveForeground, dark.dockBackground), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.dockActiveForeground, dark.dockActiveBackground), greaterThanOrEqualTo(4.5));
+        expect(_contrastRatio(dark.borderInteractive, dark.surface), greaterThanOrEqualTo(3.0));
         expect(_contrastRatio(dark.statusVerified, dark.statusVerifiedTint), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(dark.statusFlagged, dark.statusFlaggedTint), greaterThanOrEqualTo(4.5));
         expect(_contrastRatio(dark.statusEmergencyText, dark.statusEmergencyTint), greaterThanOrEqualTo(4.5));
@@ -391,59 +475,93 @@ void main() {
     });
   });
 
-  group('V3FloatingPillDock', () {
+  group('V3FloatingPillDock (Expanding Pill Dock)', () {
     for (final mode in <(String, ThemeData)>[
       ('Light', AppTheme.light()),
       ('Dark', AppTheme.dark()),
     ]) {
       testWidgets(
-        'renders uniform 4 tabs and fires tap callbacks in ${mode.$1} mode',
+        'renders active label with icon-only inactive tabs (>= 48dp + semantics) and switches tabs in ${mode.$1} mode',
         (tester) async {
           await setNarrowPhoneSurface(tester);
           var selected = 0;
 
-          await tester.pumpWidget(
-            StatefulBuilder(
-              builder: (context, setState) {
-                return wrapInTheme(
-                  theme: mode.$2,
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: V3FloatingPillDock(
-                      selectedIndex: selected,
-                      onDestinationSelected: (idx) =>
-                          setState(() => selected = idx),
+          expect(V3DockTab.values.last, V3DockTab.profil);
+          expect(V3DockItem.defaults[3].label, 'Profil');
+
+          final semanticsHandle = tester.ensureSemantics();
+          try {
+            await tester.pumpWidget(
+              StatefulBuilder(
+                builder: (context, setState) {
+                  return wrapInTheme(
+                    theme: mode.$2,
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: V3FloatingPillDock(
+                        selectedIndex: selected,
+                        onDestinationSelected: (idx) =>
+                            setState(() => selected = idx),
+                      ),
                     ),
-                  ),
-                );
-              },
-            ),
-          );
+                  );
+                },
+              ),
+            );
 
-          expect(tester.takeException(), isNull);
-          expect(find.text('Beranda'), findsOneWidget);
-          expect(find.text('Peta'), findsOneWidget);
-          expect(find.text('Jadwal'), findsOneWidget);
-          expect(find.text('Wilayah'), findsOneWidget);
+            expect(tester.takeException(), isNull);
+            expect(find.text('Beranda'), findsOneWidget);
+            expect(find.text('Peta'), findsNothing);
+            expect(find.text('Jadwal'), findsNothing);
+            expect(find.text('Profil'), findsNothing);
 
-          final dockRect = tester.getRect(find.byType(V3FloatingPillDock));
-          expect(dockRect.height, greaterThanOrEqualTo(60));
+            for (final item in V3DockItem.defaults) {
+              final tabFinder = find.byKey(
+                ValueKey<String>('dock-tab-${item.tab.name}'),
+              );
+              expect(tabFinder, findsOneWidget);
+              final size = tester.getSize(tabFinder);
+              expect(size.width, greaterThanOrEqualTo(CivicTokens.minTapTarget));
+              expect(size.height, greaterThanOrEqualTo(CivicTokens.minTapTarget));
+              expect(find.byTooltip(item.label), findsOneWidget);
+              expect(find.bySemanticsLabel(item.label), findsOneWidget);
+            }
 
-          await tester.tap(find.text('Peta'));
-          await tester.pump();
-          expect(selected, 1);
+            final dockRect = tester.getRect(find.byType(V3FloatingPillDock));
+            expect(dockRect.height, greaterThanOrEqualTo(60));
 
-          await tester.tap(find.text('Jadwal'));
-          await tester.pump();
-          expect(selected, 2);
+            await tester.tap(find.byKey(const ValueKey<String>('dock-tab-peta')));
+            await tester.pumpAndSettle();
+            expect(selected, 1);
+            expect(find.text('Peta'), findsOneWidget);
+            expect(find.text('Beranda'), findsNothing);
 
-          await tester.tap(find.text('Wilayah'));
-          await tester.pump();
-          expect(selected, 3);
+            await tester.tap(
+              find.byKey(const ValueKey<String>('dock-tab-jadwal')),
+            );
+            await tester.pumpAndSettle();
+            expect(selected, 2);
+            expect(find.text('Jadwal'), findsOneWidget);
+            expect(find.text('Peta'), findsNothing);
 
-          await tester.tap(find.text('Beranda'));
-          await tester.pump();
-          expect(selected, 0);
+            await tester.tap(
+              find.byKey(const ValueKey<String>('dock-tab-profil')),
+            );
+            await tester.pumpAndSettle();
+            expect(selected, 3);
+            expect(find.text('Profil'), findsOneWidget);
+            expect(find.text('Jadwal'), findsNothing);
+
+            await tester.tap(
+              find.byKey(const ValueKey<String>('dock-tab-beranda')),
+            );
+            await tester.pumpAndSettle();
+            expect(selected, 0);
+            expect(find.text('Beranda'), findsOneWidget);
+            expect(find.text('Profil'), findsNothing);
+          } finally {
+            semanticsHandle.dispose();
+          }
         },
       );
     }

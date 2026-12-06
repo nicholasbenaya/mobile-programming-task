@@ -743,8 +743,8 @@ void main() {
         expect(find.text('Menunggu Persetujuan Pengurus'), findsOneWidget);
         expect(find.textContaining('Perumahan Melati'), findsOneWidget);
 
-        // Navigate to Wilayah tab and run Google Play permanent account deletion flow.
-        await tester.tap(find.text('Wilayah'));
+        // Navigate to 4th dock tab (Profil) and run Google Play permanent account deletion flow.
+        await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
         await tester.pumpAndSettle();
 
         await tester.ensureVisible(find.text('Hapus Akun Permanen'));
@@ -791,8 +791,15 @@ void main() {
           expect(tester.takeException(), isNull);
           expect(find.byType(V3FloatingPillDock), findsOneWidget);
           expect(find.byType(NavigationRail), findsNothing);
-          for (final label in const ['Beranda', 'Peta', 'Jadwal', 'Wilayah']) {
-            expect(find.text(label), findsOneWidget);
+          expect(find.text('Beranda'), findsOneWidget);
+          expect(find.text('Peta'), findsNothing);
+          expect(find.text('Jadwal'), findsNothing);
+          expect(find.text('Profil'), findsNothing);
+          for (final tabName in const ['beranda', 'peta', 'jadwal', 'profil']) {
+            expect(
+              find.byKey(ValueKey<String>('dock-tab-$tabName')),
+              findsOneWidget,
+            );
           }
 
           await setViewport(tester, width: 900, height: 800);
@@ -810,6 +817,9 @@ void main() {
           expect(tester.takeException(), isNull);
           expect(find.byType(NavigationRail), findsOneWidget);
           expect(find.byType(V3FloatingPillDock), findsNothing);
+          for (final label in const ['Beranda', 'Peta', 'Jadwal', 'Profil']) {
+            expect(find.text(label), findsOneWidget);
+          }
         },
       );
     }
@@ -1247,7 +1257,7 @@ void main() {
         expect(find.text('Petugas Jaga A'), findsOneWidget);
         expect(find.byType(V3RoundBarChart), findsOneWidget);
 
-        await tester.tap(find.text('Wilayah'));
+        await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
         await tester.pumpAndSettle();
 
         expect(find.text('MELATI01'), findsOneWidget);

@@ -104,7 +104,7 @@ class StatusBadge extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: background,
-          borderRadius: BorderRadius.circular(CivicTokens.radiusFull),
+          borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(

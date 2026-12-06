@@ -991,9 +991,9 @@ void main() {
       expect(find.byType(SosHoldButton), findsOneWidget);
       expect(find.text('Profil & Tema'), findsOneWidget);
 
-      await tester.tap(find.text('Beranda'));
+      await tester.tap(find.byKey(const ValueKey<String>('dock-tab-beranda')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Wilayah'));
+      await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
       await tester.pumpAndSettle();
       expect(find.byType(OfficerSosProfileTab), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -1952,7 +1952,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Switch to Jadwal tab so siteMonthSchedulesProvider has an active listener.
-      await tester.tap(find.text('Jadwal'));
+      await tester.tap(find.byKey(const ValueKey<String>('dock-tab-jadwal')));
       await tester.pumpAndSettle();
 
       final activeBeforeResume = sosRepo.watchActiveCalls;

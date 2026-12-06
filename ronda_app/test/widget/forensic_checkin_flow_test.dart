@@ -9,10 +9,12 @@ import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/repositories/checkin_repository.dart';
 import 'package:ronda_app/domain/repositories/checkpoint_repository.dart';
 import 'package:ronda_app/domain/services/qr_codec.dart';
+import 'package:ronda_app/presentation/checkin/checkin_confirm_sheet.dart';
 import 'package:ronda_app/presentation/checkin/forensic_camera_screen.dart';
 import 'package:ronda_app/presentation/checkin/qr_scan_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
@@ -20,6 +22,7 @@ import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
 class _FakeForensicPhotoService extends ForensicPhotoService {
@@ -261,6 +264,18 @@ void main() {
       addTearDown(checkinRepo.dispose);
 
       final nowUtc = DateTime.now().toUtc();
+      final officerMembership = _officerMembership();
+      final activeShift = PatrolSchedule(
+        id: 'sch-active-1',
+        siteId: _siteId,
+        officerId: officerMembership.membership.userId,
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day),
+        startsAt: nowUtc.subtract(const Duration(hours: 2)),
+        endsAt: nowUtc.add(const Duration(hours: 6)),
+        status: ScheduleStatus.scheduled,
+        createdAt: nowUtc.subtract(const Duration(days: 1)),
+      );
       final fakePhoto = ProcessedForensicPhoto(
         localFilePath: 'nonexistent_test_photo.jpg',
         sha256Hex: 'a3f9c1209b4e8d71c6f20a145d3c8e7f9012a4b6c8d0e2f4a6b8c0d2e4f68b4d',
@@ -281,6 +296,11 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            scheduleClockProvider.overrideWithValue(() => nowUtc),
+            siteMonthSchedulesProvider(
+              ScheduleMonthKey(siteId: _siteId, year: nowUtc.year, month: nowUtc.month),
+            ).overrideWith((ref) => Stream.value([activeShift])),
             checkpointRepositoryProvider.overrideWithValue(_StubCheckpointRepository([cp])),
             checkinRepositoryProvider.overrideWithValue(checkinRepo),
             forensicPhotoServiceProvider.overrideWithValue(photoService),
@@ -295,7 +315,7 @@ void main() {
             theme: AppTheme.dark(),
             home: Scaffold(
               body: PatrolMapScreen(
-                activeMembership: _officerMembership(),
+                activeMembership: officerMembership,
                 qrScannerBuilder: (context, onDetected, torchOn) => Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -346,6 +366,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(checkinRepo.submittedDrafts, hasLength(1));
+      expect(checkinRepo.submittedDrafts.first.scheduleId, 'sch-active-1');
       expect(checkinRepo.submittedDrafts.first.officerNote, 'Gerbang terkunci rapat');
       expect(checkinRepo.submittedDrafts.first.isQrDamagedBypass, isFalse);
 
@@ -459,6 +480,95 @@ void main() {
       expect(checkinRepo.submittedDrafts, isEmpty);
       expect(find.text('Kirim Check-In'), findsNothing);
       expect(find.textContaining('Foto langsung dari kamera wajib diambil'), findsOneWidget);
+    });
+
+    testWidgets('mid-flow CheckinConfirmSheet guard aborts submit and shows SnackBar if shift closes before submit', (tester) async {
+      await setPhoneViewport(tester);
+      final nowUtc = DateTime.utc(2026, 4, 21, 18, 20);
+      final officerMembership = _officerMembership();
+      final checkinRepo = _FakeCheckinRepository();
+      addTearDown(checkinRepo.dispose);
+
+      final schedulesCtrl = StreamController<List<PatrolSchedule>>.broadcast();
+      addTearDown(schedulesCtrl.close);
+      final activeShift = PatrolSchedule(
+        id: 'sch-midflow',
+        siteId: _siteId,
+        officerId: officerMembership.membership.userId,
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(2026, 4, 21),
+        startsAt: nowUtc.subtract(const Duration(hours: 2)),
+        endsAt: nowUtc.add(const Duration(hours: 6)),
+        status: ScheduleStatus.scheduled,
+        createdAt: DateTime.utc(2026, 4, 20),
+      );
+      final fakePhoto = ProcessedForensicPhoto(
+        localFilePath: 'nonexistent_midflow.jpg',
+        sha256Hex: 'a3f9c1209b4e8d71c6f20a145d3c8e7f9012a4b6c8d0e2f4a6b8c0d2e4f68b4d',
+        sizeBytes: 180000,
+        capturedAtUtc: nowUtc,
+        monotonicMs: 5100,
+      );
+      final reading = LocationReading(
+        latitude: -7.28251,
+        longitude: 112.79548,
+        accuracyMeters: 8.0,
+        isMocked: false,
+        capturedAtUtc: nowUtc,
+        monotonicMs: 5100,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            scheduleClockProvider.overrideWithValue(() => nowUtc),
+            siteMonthSchedulesProvider(
+              ScheduleMonthKey(siteId: _siteId, year: nowUtc.year, month: nowUtc.month),
+            ).overrideWith((ref) async* {
+              yield [activeShift];
+              yield* schedulesCtrl.stream;
+            }),
+            checkinRepositoryProvider.overrideWithValue(checkinRepo),
+            isOnlineProvider.overrideWith((ref) => Stream<bool>.value(true)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: CheckinConfirmSheet(
+                site: _site(),
+                checkpoint: _checkpoint(),
+                clientEventId: 'evt-midflow-1',
+                qrRawPayload: _validQrPayload,
+                photo: fakePhoto,
+                location: reading,
+                activeSchedule: activeShift,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Admin marks the shift completed while Officer is reviewing CheckinConfirmSheet.
+      schedulesCtrl.add([
+        activeShift.copyWith(
+          status: ScheduleStatus.completed,
+          updatedAt: nowUtc,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Kirim Check-In'));
+      await tester.tap(find.text('Kirim Check-In'));
+      await tester.pumpAndSettle();
+
+      expect(checkinRepo.submittedDrafts, isEmpty);
+      expect(
+        find.textContaining('Shift jaga Anda telah diselesaikan pengurus'),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
     });
   });
 }

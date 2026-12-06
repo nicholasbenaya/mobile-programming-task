@@ -982,6 +982,21 @@ void main() {
             sitePatrolSummaryProvider('site-1').overrideWith(
               (ref) async => const <String, CheckpointPatrolSummary>{},
             ),
+            officerShiftGateProvider('site-1').overrideWithValue(
+              OfficerShiftGateState(
+                activeShift: PatrolSchedule(
+                  id: 'sch-sos-active',
+                  siteId: 'site-1',
+                  officerId: 'off-1',
+                  shiftName: 'Shift Malam',
+                  shiftDate: DateTime.utc(2026, 4, 21),
+                  startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+                  endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+                  status: ScheduleStatus.scheduled,
+                  createdAt: DateTime.utc(2026, 4, 20),
+                ),
+              ),
+            ),
             mapNetworkTilesEnabledProvider.overrideWithValue(false),
           ],
           child: MaterialApp.router(

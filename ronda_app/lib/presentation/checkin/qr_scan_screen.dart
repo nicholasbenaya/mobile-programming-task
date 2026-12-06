@@ -6,6 +6,7 @@ import 'package:ronda_app/data/services/forensic_photo_service.dart';
 import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:ronda_app/domain/services/qr_codec.dart';
@@ -20,11 +21,12 @@ typedef QrScannerViewBuilder =
 /// Step 1 of Officer check-in: QR viewfinder with torch, live GPS-in-radius pill, and damaged-QR fallback.
 /// Never renders any QR image or payload on the Officer device.
 class QrScanScreen extends ConsumerStatefulWidget {
-  const QrScanScreen({super.key, required this.site, required this.checkpoints, this.expectedCheckpoint, this.scannerBuilder});
+  const QrScanScreen({super.key, required this.site, required this.checkpoints, this.expectedCheckpoint, this.activeSchedule, this.scannerBuilder});
 
   final Site site;
   final List<Checkpoint> checkpoints;
   final Checkpoint? expectedCheckpoint;
+  final PatrolSchedule? activeSchedule;
   final QrScannerViewBuilder? scannerBuilder;
 
   @override
@@ -129,14 +131,9 @@ class _QrScanScreenState extends ConsumerState<QrScanScreen> {
     final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
       MaterialPageRoute<CheckinSubmitOutcome>(
         builder: (_) => ForensicCameraScreen(
-          site: widget.site,
-          checkpoint: checkpoint,
-          qrRawPayload: qrRawPayload,
-          isQrDamagedBypass: isQrDamagedBypass,
-          qrScannedLat: qrReading?.latitude,
-          qrScannedLng: qrReading?.longitude,
-          qrScannedAt: DateTime.now().toUtc(),
-          qrScannedMonotonicMs: MonotonicUptimeClock.nowMs(),
+          site: widget.site, checkpoint: checkpoint, qrRawPayload: qrRawPayload, isQrDamagedBypass: isQrDamagedBypass,
+          qrScannedLat: qrReading?.latitude, qrScannedLng: qrReading?.longitude, qrScannedAt: DateTime.now().toUtc(),
+          qrScannedMonotonicMs: MonotonicUptimeClock.nowMs(), activeSchedule: widget.activeSchedule,
         ),
       ),
     );

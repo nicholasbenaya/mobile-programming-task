@@ -8,6 +8,7 @@ import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/services/patrol_round_engine.dart';
@@ -16,6 +17,7 @@ import 'package:ronda_app/presentation/checkin/admin_audit_detail_screen.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
 import 'package:ronda_app/presentation/checkin/qr_scan_screen.dart';
+import 'package:ronda_app/presentation/home/officer_shift_status_card.dart';
 import 'package:ronda_app/presentation/home/timeline_role_sections.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/presentation/reports/empty_house_form_sheet.dart';
@@ -71,8 +73,17 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
   );
 
   Future<void> _launchScan(List<Checkpoint> checkpoints, [Checkpoint? expected]) async {
+    PatrolSchedule? activeSchedule;
+    if (_role == SiteRole.officer) {
+      final gate = ref.read(officerShiftGateProvider(_site.id));
+      activeSchedule = gate.activeShift;
+      if (activeSchedule == null) {
+        _showSnack(officerShiftBlockedMessage(gate));
+        return;
+      }
+    }
     final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
-      MaterialPageRoute<CheckinSubmitOutcome>(builder: (_) => QrScanScreen(site: _site, checkpoints: checkpoints, expectedCheckpoint: expected)),
+      MaterialPageRoute<CheckinSubmitOutcome>(builder: (_) => QrScanScreen(site: _site, checkpoints: checkpoints, expectedCheckpoint: expected, activeSchedule: activeSchedule)),
     );
     if (!mounted || outcome == null) return;
     _showSnack(outcome.isQueuedOffline ? 'Check-in tersimpan di antrean tanpa sinyal. Akan dikirim otomatis saat terhubung.' : 'Check-in pos berhasil dikirim dan tercatat.');
@@ -109,9 +120,10 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
 
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
-    final nowUtc = (widget.nowProvider?.call() ?? DateTime.now()).toUtc();
+    final nowUtc = (widget.nowProvider?.call() ?? ref.watch(scheduleClockProvider)()).toUtc();
     final roundConfig = PatrolRoundConfig.fromSite(_site);
     final currentWindow = PatrolRoundEngine.resolveWindowForTimestamp(timestamp: nowUtc, config: roundConfig);
+    final shiftGate = _role == SiteRole.officer ? ref.watch(officerShiftGateProvider(_site.id)) : const OfficerShiftGateState();
 
     final profile = ref.watch(myProfileProvider).asData?.value;
     final user = ref.watch(authSessionProvider).asData?.value;
@@ -148,7 +160,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
           const SizedBox(height: CivicTokens.spaceMd),
           V3QuickActionPillRow(actions: _quickActions(activeSos)),
           const SizedBox(height: CivicTokens.spaceLg),
-          _buildRoleHero(mood: heroMood, currentRound: currentRound, rounds: rounds, checkpoints: checkpoints, activeSos: activeSos, flaggedCount: flaggedCheckins.length),
+          _buildRoleHero(mood: heroMood, currentRound: currentRound, rounds: rounds, checkpoints: checkpoints, activeSos: activeSos, flaggedCount: flaggedCheckins.length, shiftGate: shiftGate),
           const SizedBox(height: CivicTokens.spaceLg),
           if (_role == SiteRole.admin)
             AdminAuditTimelineSection(
@@ -160,16 +172,24 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
               onOpenWilayahTab: () => widget.onSelectShellTab?.call(3),
               onReviewEmptyHouse: _reviewEmptyHouse,
             )
-          else if (_role == SiteRole.officer)
+          else if (_role == SiteRole.officer && shiftGate.canCheckIn)
             OfficerChecklistTimelineSection(
               currentRound: currentRound,
               checkpoints: checkpoints,
               activeEmptyHouses: watches.where((w) => w.status == EmptyHouseStatus.active).toList(growable: false),
               pendingOfflineCount: ref.watch(pendingOfflineCountProvider(_site.id)).asData?.value ?? 0,
               unreadHandoverCount: ref.watch(siteHandoversProvider(_site.id)).asData?.value.where((h) => !h.isAcknowledged).length ?? 0,
+              currentUserId: widget.activeMembership.membership.userId,
               onOpenOfflineQueue: () => _openSheet(OfflineQueueSheet(siteId: _site.id)),
               onScanCheckpoint: (cp) => _launchScan(checkpoints, cp),
               onOpenReports: () => setState(() => _subView = _HomeSubView.reports),
+              onOpenSchedule: () => widget.onSelectShellTab?.call(2),
+            )
+          else if (_role == SiteRole.officer)
+            OfficerOffDutyStatusCard(
+              shiftGate: shiftGate,
+              pendingOfflineCount: ref.watch(pendingOfflineCountProvider(_site.id)).asData?.value ?? 0,
+              onOpenOfflineQueue: () => _openSheet(OfflineQueueSheet(siteId: _site.id)),
               onOpenSchedule: () => widget.onSelectShellTab?.call(2),
             )
           else ...[
@@ -234,18 +254,16 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
   Widget _buildRoleHero({
     required V3HeroMood mood, required PatrolRoundEvaluation currentRound, required List<PatrolRoundEvaluation> rounds,
     required List<Checkpoint> checkpoints, required List<SosEvent> activeSos, required int flaggedCount,
+    required OfficerShiftGateState shiftGate,
   }) {
     if (_role == SiteRole.admin) {
       final completed = rounds.where((r) => r.status == PatrolRoundStatus.completed).length;
       return V3AmbientHeroCard(
-        mood: mood,
-        eyebrowLabel: 'PENGAWASAN WILAYAH',
-        eyebrowIcon: Icons.shield_outlined,
+        mood: mood, eyebrowLabel: 'PENGAWASAN WILAYAH', eyebrowIcon: Icons.shield_outlined,
         trailingBadgeLabel: flaggedCount > 0 ? '$flaggedCount Perlu Tinjauan' : '$completed/${rounds.length} Ronde',
         title: flaggedCount > 0 ? '$flaggedCount check-in menunggu tinjauan pengurus' : 'Operasional patroli wilayah berjalan tertib',
         subtitle: 'Ronde aktif ${currentRound.window.displayRangeLabel} · ${currentRound.verifiedTargetCount}/${currentRound.totalTargetCount} titik selesai.',
-        primaryActionLabel: 'Buka Tabel Audit Lengkap',
-        primaryActionIcon: Icons.table_chart_outlined,
+        primaryActionLabel: 'Buka Tabel Audit Lengkap', primaryActionIcon: Icons.table_chart_outlined,
         onPrimaryAction: () => setState(() => _subView = _HomeSubView.adminAudit),
       );
     }
@@ -253,29 +271,24 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
       if (activeSos.isNotEmpty) {
         final sos = activeSos.first;
         return V3AmbientHeroCard(
-          mood: V3HeroMood.activeSosCrimson,
-          eyebrowLabel: sos.isEscalated ? 'ESKALASI DARURAT AKTIF' : 'DARURAT SOS AKTIF',
-          eyebrowIcon: Icons.emergency_share_rounded,
-          trailingBadgeLabel: sos.status.labelId,
+          mood: V3HeroMood.activeSosCrimson, eyebrowLabel: sos.isEscalated ? 'ESKALASI DARURAT AKTIF' : 'DARURAT SOS AKTIF',
+          eyebrowIcon: Icons.emergency_share_rounded, trailingBadgeLabel: sos.status.labelId,
           title: 'SOS Aktif: ${sos.category.labelId} · ${sos.reporterName ?? 'Warga'}',
           subtitle: sos.addressNote.trim().isNotEmpty
               ? 'Lokasi: ${sos.addressNote} · Ronde aktif ${currentRound.verifiedTargetCount}/${currentRound.totalTargetCount} pos.'
               : 'Segera tanggapi panggilan darurat · Ronde aktif ${currentRound.verifiedTargetCount}/${currentRound.totalTargetCount} pos.',
-          primaryActionLabel: 'Tanggapi Darurat SOS',
-          primaryActionIcon: Icons.directions_run_rounded,
+          primaryActionLabel: 'Tanggapi Darurat SOS', primaryActionIcon: Icons.directions_run_rounded,
           onPrimaryAction: () => context.go(AppRoutes.sosDetail(sos.id)),
         );
       }
+      if (!shiftGate.canCheckIn) return buildOfficerOffDutyHeroCard(mood: mood, shiftGate: shiftGate);
       final nextTarget = checkpoints.cast<Checkpoint?>().firstWhere((cp) => cp != null && !currentRound.verifiedCheckpointIds.contains(cp.id), orElse: () => null);
       return V3AmbientHeroCard(
-        mood: mood,
-        eyebrowLabel: currentRound.window.isPeakNight ? 'JAM RAWAN · RONDE 1 JAM' : 'RONDE AKTIF ${currentRound.window.displayRangeLabel}',
-        eyebrowIcon: Icons.nightlight_round,
-        trailingBadgeLabel: '${currentRound.verifiedTargetCount}/${currentRound.totalTargetCount} Pos',
+        mood: mood, eyebrowLabel: currentRound.window.isPeakNight ? 'JAM RAWAN · RONDE 1 JAM' : 'RONDE AKTIF ${currentRound.window.displayRangeLabel}',
+        eyebrowIcon: Icons.nightlight_round, trailingBadgeLabel: '${currentRound.verifiedTargetCount}/${currentRound.totalTargetCount} Pos',
         title: nextTarget != null ? 'Pos berikutnya: ${nextTarget.name}' : 'Semua pos ronde ini telah selesai',
         subtitle: 'Lakukan pindai kode pos dan foto langsung pada setiap titik jaga.',
-        primaryActionLabel: 'Pindai Pos Terdekat',
-        primaryActionIcon: Icons.qr_code_scanner_rounded,
+        primaryActionLabel: 'Pindai Pos Terdekat', primaryActionIcon: Icons.qr_code_scanner_rounded,
         onPrimaryAction: () => _launchScan(checkpoints, nextTarget),
       );
     }
@@ -286,24 +299,16 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
         : '$verified24h dari ${checkpoints.length} pos patroli terverifikasi dalam 24 jam terakhir.';
     if (activeSos.isNotEmpty) {
       return V3AmbientHeroCard(
-        mood: V3HeroMood.activeSosCrimson,
-        eyebrowLabel: 'DARURAT AKTIF',
-        eyebrowIcon: Icons.emergency_share_rounded,
-        trailingBadgeLabel: activeSos.first.status.labelId,
-        title: 'SOS Aktif: ${activeSos.first.category.labelId}',
-        subtitle: reassurance,
-        primaryActionLabel: 'Buka Pelacak SOS',
-        primaryActionIcon: Icons.track_changes_outlined,
+        mood: V3HeroMood.activeSosCrimson, eyebrowLabel: 'DARURAT AKTIF', eyebrowIcon: Icons.emergency_share_rounded,
+        trailingBadgeLabel: activeSos.first.status.labelId, title: 'SOS Aktif: ${activeSos.first.category.labelId}',
+        subtitle: reassurance, primaryActionLabel: 'Buka Pelacak SOS', primaryActionIcon: Icons.track_changes_outlined,
         onPrimaryAction: () => context.go(AppRoutes.sosDetail(activeSos.first.id)),
       );
     }
     return V3AmbientHeroCard(
-      mood: mood,
-      eyebrowLabel: currentRound.window.isPeakNight ? 'PATROLI JAM RAWAN' : 'STATUS KEAMANAN',
-      eyebrowIcon: Icons.verified_user_outlined,
-      trailingBadgeLabel: 'Ronde ${currentRound.window.shortLabel}',
-      title: 'Lingkungan dipantau regu jaga',
-      subtitle: reassurance,
+      mood: mood, eyebrowLabel: currentRound.window.isPeakNight ? 'PATROLI JAM RAWAN' : 'STATUS KEAMANAN',
+      eyebrowIcon: Icons.verified_user_outlined, trailingBadgeLabel: 'Ronde ${currentRound.window.shortLabel}',
+      title: 'Lingkungan dipantau regu jaga', subtitle: reassurance,
     );
   }
 

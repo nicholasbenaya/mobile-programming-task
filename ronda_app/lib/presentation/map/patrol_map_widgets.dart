@@ -229,6 +229,7 @@ class CheckpointListPanel extends StatelessWidget {
     this.userLocation,
     this.onAddCheckpoint,
     this.roundVerifiedCheckpointIds = const <String>{},
+    this.roundVerifiedByCurrentUserIds = const <String>{},
     this.activeEmptyHouses = const <EmptyHouseWatch>[],
     this.onSelectEmptyHouse,
   });
@@ -240,6 +241,7 @@ class CheckpointListPanel extends StatelessWidget {
   final LocationReading? userLocation;
   final VoidCallback? onAddCheckpoint;
   final Set<String> roundVerifiedCheckpointIds;
+  final Set<String> roundVerifiedByCurrentUserIds;
   final List<EmptyHouseWatch> activeEmptyHouses;
   final ValueChanged<EmptyHouseWatch>? onSelectEmptyHouse;
 
@@ -294,12 +296,8 @@ class CheckpointListPanel extends StatelessWidget {
 
   Widget _buildCheckpointTile(CivicTokens tokens, TextTheme textTheme, Checkpoint cp) {
     final verifiedInRound = roundVerifiedCheckpointIds.contains(cp.id);
-    final status = resolveCheckpointVisualStatus(
-      checkpoint: cp,
-      summary: summaryById[cp.id],
-      isVerifiedInCurrentRound: verifiedInRound,
-    );
-    final statusLabel = collectiveCheckpointStatusLabel(status, role: role, verifiedInCurrentRound: verifiedInRound);
+    final status = resolveCheckpointVisualStatus(checkpoint: cp, summary: summaryById[cp.id], isVerifiedInCurrentRound: verifiedInRound);
+    final statusLabel = collectiveCheckpointStatusLabel(status, role: role, verifiedInCurrentRound: verifiedInRound, verifiedByCurrentUser: roundVerifiedByCurrentUserIds.contains(cp.id));
     final distanceMeters = userLocation == null
         ? null
         : HaversineCalculator.distanceMeters(
@@ -323,13 +321,14 @@ class CheckpointListPanel extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: CivicTokens.spaceSm,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(cp.code, style: textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700, color: tokens.brandPrimary)),
-                        if (distanceMeters != null) ...[
-                          const SizedBox(width: CivicTokens.spaceSm),
+                        if (distanceMeters != null)
                           Text('${distanceMeters.toStringAsFixed(0)} m', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
-                        ],
                       ],
                     ),
                     const SizedBox(height: 2),
@@ -338,7 +337,13 @@ class CheckpointListPanel extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: CivicTokens.spaceSm),
-              StatusBadge.custom(label: statusLabel, icon: status.icon, tone: status.badgeTone, compact: true),
+              Flexible(
+                flex: 0,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 168),
+                  child: StatusBadge.custom(label: statusLabel, icon: status.icon, tone: status.badgeTone, compact: true),
+                ),
+              ),
             ],
           ),
         ),

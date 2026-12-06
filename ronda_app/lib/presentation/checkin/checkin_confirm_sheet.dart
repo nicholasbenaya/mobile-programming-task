@@ -15,9 +15,12 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/services/auto_verification_engine.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:ronda_app/domain/services/patrol_round_engine.dart';
+import 'package:ronda_app/presentation/home/officer_shift_status_card.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 
 /// Step 3 of Officer check-in: photo preview, V3 Dual-GPS/EXIF metadata, verdict, and submit CTA.
 class CheckinConfirmSheet extends ConsumerStatefulWidget {
@@ -108,6 +111,18 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
+    var effectiveSchedule = widget.activeSchedule;
+    final activeMembership = ref.read(activeMembershipProvider);
+    if (activeMembership?.membership.role == SiteRole.officer) {
+      final shiftGate = ref.read(officerShiftGateProvider(widget.site.id));
+      if (shiftGate.activeShift == null) {
+        final msg = officerShiftBlockedMessage(shiftGate);
+        setState(() => _errorMessage = msg);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+        return;
+      }
+      effectiveSchedule = shiftGate.activeShift;
+    }
     setState(() {
       _isSubmitting = true;
       _errorMessage = null;
@@ -117,7 +132,7 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
       siteId: widget.site.id,
       checkpointId: widget.checkpoint?.id ?? '',
       emptyHouseWatchId: widget.emptyHouseWatch?.id,
-      scheduleId: widget.activeSchedule?.id,
+      scheduleId: effectiveSchedule?.id,
       qrRawPayload: widget.qrRawPayload,
       isQrDamagedBypass: widget.isQrDamagedBypass,
       qrScannedLat: widget.qrScannedLat,
@@ -155,6 +170,10 @@ class _CheckinConfirmSheetState extends ConsumerState<CheckinConfirmSheet> {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final isOnline = ref.watch(isOnlineProvider).asData?.value ?? true;
+    final activeMembership = ref.watch(activeMembershipProvider);
+    if (activeMembership?.membership.role == SiteRole.officer) {
+      ref.watch(officerShiftGateProvider(widget.site.id));
+    }
     final preview = _evaluatePreview(isOnline: isOnline);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final roundNote = formatOfflineRoundAssignment(widget.photo.capturedAtUtc, config: PatrolRoundConfig.fromSite(widget.site));

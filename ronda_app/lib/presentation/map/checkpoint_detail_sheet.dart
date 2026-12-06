@@ -21,6 +21,8 @@ class CheckpointDetailSheet extends StatelessWidget {
     this.summary,
     this.userLocation,
     this.verifiedInCurrentRound = false,
+    this.verifiedByCurrentUser = false,
+    this.shiftLockNotice,
     this.onFocusMap,
     this.onStartCheckin,
     this.onOpenQrPoster,
@@ -35,6 +37,8 @@ class CheckpointDetailSheet extends StatelessWidget {
   final CheckpointPatrolSummary? summary;
   final LocationReading? userLocation;
   final bool verifiedInCurrentRound;
+  final bool verifiedByCurrentUser;
+  final String? shiftLockNotice;
   final VoidCallback? onFocusMap;
   final VoidCallback? onStartCheckin;
   final VoidCallback? onOpenQrPoster;
@@ -50,6 +54,7 @@ class CheckpointDetailSheet extends StatelessWidget {
       visualStatus,
       role: role,
       verifiedInCurrentRound: verifiedInCurrentRound,
+      verifiedByCurrentUser: verifiedByCurrentUser,
     );
 
     double? distanceMeters;
@@ -206,20 +211,23 @@ class CheckpointDetailSheet extends StatelessWidget {
                 ],
               ),
             ] else if (role == SiteRole.officer) ...[
-              if (withinRadius == false) ...[
-                Text(
-                  'Anda berada di luar radius pos. Pemeriksaan tetap bisa dikirim namun akan ditandai untuk tinjauan pengurus.',
-                  style: textTheme.bodySmall?.copyWith(
-                    color: tokens.statusFlagged,
+              if (onStartCheckin != null) ...[
+                if (withinRadius == false) ...[
+                  Text(
+                    'Anda berada di luar radius pos. Pemeriksaan tetap bisa dikirim namun akan ditandai untuk tinjauan pengurus.',
+                    style: textTheme.bodySmall?.copyWith(color: tokens.statusFlagged),
                   ),
+                  const SizedBox(height: CivicTokens.spaceSm),
+                ],
+                FilledButton.icon(
+                  onPressed: onStartCheckin,
+                  icon: const Icon(Icons.qr_code_scanner_rounded),
+                  label: const Text('Pindai QR & Ambil Foto'),
                 ),
-                const SizedBox(height: CivicTokens.spaceSm),
-              ],
-              FilledButton.icon(
-                onPressed: onStartCheckin,
-                icon: const Icon(Icons.qr_code_scanner_rounded),
-                label: const Text('Pindai QR & Ambil Foto'),
-              ),
+              ] else
+                _ShiftClosedNoticeBox(
+                  message: shiftLockNotice ?? 'Akses check-in pos ditutup di luar jam shift aktif.',
+                ),
               const SizedBox(height: CivicTokens.spaceSm),
               OutlinedButton.icon(
                 onPressed: onFocusMap,
@@ -272,6 +280,29 @@ class _InfoChip extends StatelessWidget {
   }
 }
 
+class _ShiftClosedNoticeBox extends StatelessWidget {
+  const _ShiftClosedNoticeBox({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(CivicTokens.radiusControl)),
+      child: Padding(
+        padding: const EdgeInsets.all(CivicTokens.spaceMd),
+        child: Row(
+          children: [
+            Icon(Icons.lock_clock_outlined, size: 18, color: tokens.inkSecondary),
+            const SizedBox(width: CivicTokens.spaceSm),
+            Expanded(child: Text(message, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Staff-only bottom sheet for approved Empty House priority pins on the V3 map.
 class EmptyHousePrioritySheet extends StatelessWidget {
   const EmptyHousePrioritySheet({
@@ -279,11 +310,13 @@ class EmptyHousePrioritySheet extends StatelessWidget {
     required this.watch,
     required this.role,
     this.onStartPhotoCheckin,
+    this.shiftLockNotice,
   });
 
   final EmptyHouseWatch watch;
   final SiteRole role;
   final VoidCallback? onStartPhotoCheckin;
+  final String? shiftLockNotice;
 
   @override
   Widget build(BuildContext context) {
@@ -297,26 +330,18 @@ class EmptyHousePrioritySheet extends StatelessWidget {
           Text('Prioritas Rumah Kosong', style: textTheme.titleLarge),
           const SizedBox(height: CivicTokens.spaceXs),
           Text(watch.houseLabel, style: textTheme.titleMedium),
-          Text(
-            'Periode: ${formatIndonesianDate(watch.startDate)} - ${formatIndonesianDate(watch.endDate)}',
-            style: textTheme.bodyMedium,
-          ),
+          Text('Periode: ${formatIndonesianDate(watch.startDate)} - ${formatIndonesianDate(watch.endDate)}', style: textTheme.bodyMedium),
           Text('Kontak Darurat: ${watch.emergencyContact}', style: textTheme.bodyMedium),
-          if (watch.notes.trim().isNotEmpty)
-            Text('Catatan: ${watch.notes}', style: textTheme.bodyMedium),
+          if (watch.notes.trim().isNotEmpty) Text('Catatan: ${watch.notes}', style: textTheme.bodyMedium),
           const SizedBox(height: CivicTokens.spaceLg),
           if (role == SiteRole.officer && onStartPhotoCheckin != null) ...[
-            FilledButton.icon(
-              onPressed: onStartPhotoCheckin,
-              icon: const Icon(Icons.camera_alt_outlined),
-              label: const Text('Ambil Foto Pemeriksaan Rumah'),
-            ),
+            FilledButton.icon(onPressed: onStartPhotoCheckin, icon: const Icon(Icons.camera_alt_outlined), label: const Text('Ambil Foto Pemeriksaan Rumah')),
+            const SizedBox(height: CivicTokens.spaceSm),
+          ] else if (role == SiteRole.officer) ...[
+            _ShiftClosedNoticeBox(message: shiftLockNotice ?? 'Pemeriksaan foto rumah kosong hanya tersedia saat shift aktif.'),
             const SizedBox(height: CivicTokens.spaceSm),
           ],
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Tutup'),
-          ),
+          OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Tutup')),
         ],
       ),
     );

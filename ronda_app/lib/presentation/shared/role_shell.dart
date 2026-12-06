@@ -68,6 +68,7 @@ class _RoleShellState extends ConsumerState<RoleShell> {
     ref.invalidate(activeSosEventsProvider(siteId));
     ref.invalidate(sosHistoryProvider(siteId));
     ref.invalidate(siteMonthSchedulesProvider);
+    ref.invalidate(officerShiftGateProvider(siteId));
   }
 
   @override

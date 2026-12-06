@@ -286,6 +286,32 @@
 
 ---
 
+## Phase 10: Physical-Device QA Follow-Up - Bagian A (Shift Cleanup, SOS History & Evidence Photos)
+
+> **Goal:** Deliver physical-device QA improvements for Bagian A (Poin 1: Shift template cleanup, `HH:mm - HH:mm` formatting & deactivate/delete; Poin 2: SOS resolution history log & resolution photo; Poin 3: Incident report reporter photo + staff resolution photo upload/display). After passing `flutter analyze`, `flutter test`, and applying migration `0008` to Supabase project `mycdwryuxtapcaxpvxas`, Bagian A PRs may be merged directly into `main`.
+>
+> **Follow-Up Policy for Bagian B (Poin 4):** Role escalation base Warga & SOS for all roles will be scheduled in a dedicated follow-up phase on branch `feat/role-escalation-base-warga-sos` created from the latest `main` AFTER Bagian A merges. Its PR must pass all tests and **must NOT be merged to `main`** until manual user testing is completed.
+
+### `P10-T01` : Migration 0008, Shift Cleanup & Evidence Photo Repo Contracts
+- **Role:** Back End (`Jim`)
+- **Needs:** None
+- **Files:** `ronda_app/supabase/migrations/0008_incident_resolution_photo_and_shift_cleanup.sql`, `ronda_app/supabase/seed/demo_seed.sql`, `ronda_app/supabase/README.md`, `ronda_app/lib/domain/models/report.dart`, `ronda_app/lib/domain/models/schedule.dart`, `ronda_app/lib/domain/repositories/schedule_repository.dart`, `ronda_app/lib/domain/repositories/report_repository.dart`, `ronda_app/lib/domain/repositories/sos_repository.dart`, `ronda_app/lib/data/remote/dto_mappers.dart`, `ronda_app/lib/data/repositories/supabase_schedule_repository.dart`, `ronda_app/lib/data/repositories/supabase_report_repository.dart`, `ronda_app/lib/data/repositories/supabase_sos_repository.dart`, `ronda_app/lib/providers/schedule_providers.dart`, `ronda_app/lib/providers/report_providers.dart`, `ronda_app/lib/providers/sos_providers.dart`, `ronda_app/test/unit/domain/domain_models_test.dart`, `ronda_app/test/unit/data/schedule_repository_test.dart`, `ronda_app/test/unit/data/sos_and_report_repository_test.dart`, `ronda_app/test/widget/schedule_and_handover_test.dart`, `ronda_app/test/widget/reports_and_empty_house_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`
+- **Description:** Author idempotent SQL migration `0008_incident_resolution_photo_and_shift_cleanup.sql` (clean/deactivate duplicate or erroneous `Regu *` shift templates safely against `patrol_schedules`, add `resolution_photo_path` & `resolved_at` + auto-timestamp trigger on `incident_reports`, update `incident_reports_feed` `security_invoker = true` view, and update `patrol_evidence_select` storage RLS for site-wide `incidents` and reporter/broadcast `sos` resolution photos), update `demo_seed.sql` & `supabase/README.md`, add `IncidentReport.resolutionPhotoPath`/`resolvedAt`, `ShiftTemplate` `HH:mm` formatting, `ScheduleRepository.deactivateShiftTemplate` + active template deduplication, `ReportRepository`/`SosRepository.createEvidenceSignedUrl`, `ReportRepository.updateReportStatus` resolution photo upload, `SosRepository.resolveSos` `{site_id}/sos/{auth.uid()}/resolved_{sosId}.jpg` path, minimal compile-safe stubs in `Unconfigured*Repository` & `_Fake*Repository`, and unit tests.
+
+### `P10-T02` : Shift Template Cleanup/Delete UI & Incident Report Evidence Photos
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P10-T01`
+- **Files:** `ronda_app/lib/providers/schedule_providers.dart`, `ronda_app/lib/providers/report_providers.dart`, `ronda_app/lib/presentation/schedule/auto_schedule_sheet.dart`, `ronda_app/lib/presentation/schedule/manual_shift_sheet.dart`, `ronda_app/lib/presentation/shared/evidence_photo_viewer.dart`, `ronda_app/lib/presentation/reports/incident_triage_sheet.dart`, `ronda_app/lib/presentation/reports/incident_report_list_view.dart`, `ronda_app/lib/presentation/reports/incident_report_card.dart`, `ronda_app/test/widget/schedule_and_handover_test.dart`, `ronda_app/test/widget/reports_and_empty_house_test.dart`
+- **Description:** Standardize 8h presets (`Shift Pagi`/`Shift Sore`/`Shift Malam`) with deduplication, remove hardcoded `Regu Malam` default in `_QuickShiftTemplateDialog` with auto-overnight when `endTime <= startTime`, add Admin template delete/deactivate confirmation UI, format template times as `HH:mm - HH:mm` without `:00`, add cached `reportEvidenceSignedUrlProvider`, reusable `EvidencePhotoPreview` (`InteractiveViewer` zoom), Camera/Gallery resolution photo picker with `Selesai` validation in `IncidentTriageSheet`, and reporter + resolution photo rendering in `IncidentReportListView`/`IncidentReportCard` (`<= 350` lines per file) with widget tests.
+
+### `P10-T03` : SOS Resolution History Hub, SOS Evidence Photo & Admin Audit SOS Switch
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P10-T02`
+- **Files:** `ronda_app/lib/providers/sos_providers.dart`, `ronda_app/lib/presentation/reports/reports_hub_screen.dart`, `ronda_app/lib/presentation/sos/sos_history_list_view.dart`, `ronda_app/lib/presentation/sos/sos_resolve_dialog.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/lib/presentation/checkin/admin_audit_list_screen.dart`, `ronda_app/test/widget/sos_flow_test.dart`, `ronda_app/test/widget/admin_audit_test.dart`
+- **Description:** Add cached `sosEvidenceSignedUrlProvider`, expand `ReportsHubScreen` to 3 compact tabs (`Laporan`, `Riwayat SOS`, `Rumah Kosong`) fitting cleanly on 360 dp, create `SosHistoryListView` with status filters (`Semua`, `Aktif`, `Selesai`, `Alarm Palsu`), WIB chronology + response duration + resolution photo thumbnails and tap-to-open `SosDetailTrackerScreen`, add resolution photo attachment on `Selesaikan SOS` via `SosResolveDialog` and resolved photo rendering on `SosDetailTrackerScreen` (with `canPop()` back navigation), add `Log Patroli Pos | Log SOS` switch on `AdminAuditListScreen` (`<= 350` lines per file), and add widget tests.
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

@@ -43,25 +43,38 @@ class _RoleShellState extends ConsumerState<RoleShell> {
   void initState() {
     super.initState();
     _lifecycleListener = AppLifecycleListener(onResume: _handleAppResumed);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      unawaited(
-        ref
-            .read(pushNotificationServiceProvider)
-            .initialize(
-              sosRepository: ref.read(sosRepositoryProvider),
-              onOpenSosRoute: (route) {
-                if (mounted) {
-                  GoRouter.maybeOf(context)?.go(route);
-                }
-              },
-            ),
+      final pushService = ref.read(pushNotificationServiceProvider);
+      final wasFcmInitialized = pushService.isFcmInitialized;
+      await pushService.initialize(
+        sosRepository: ref.read(sosRepositoryProvider),
+        onOpenSosRoute: (route) {
+          if (mounted) {
+            GoRouter.maybeOf(context)?.go(route);
+          }
+        },
       );
+      if (!mounted) return;
+      if (wasFcmInitialized) {
+        _syncTokenIfAuthenticated();
+      }
     });
+  }
+
+  void _syncTokenIfAuthenticated() {
+    if (!mounted) return;
+    if (ref.read(authSessionProvider).asData?.value == null) return;
+    unawaited(
+      ref
+          .read(pushNotificationServiceProvider)
+          .syncTokenForCurrentUser(ref.read(sosRepositoryProvider)),
+    );
   }
 
   void _handleAppResumed() {
     if (!mounted) return;
+    _syncTokenIfAuthenticated();
     final active = ref.read(activeMembershipProvider);
     if (active == null) return;
     final siteId = active.site.id;
@@ -139,6 +152,13 @@ class _RoleShellState extends ConsumerState<RoleShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(authSessionProvider, (prev, next) {
+      final prevId = prev?.asData?.value?.id;
+      final nextId = next.asData?.value?.id;
+      if (nextId != null && nextId != prevId) {
+        _syncTokenIfAuthenticated();
+      }
+    });
     final active = ref.watch(activeMembershipProvider);
     final effectiveRole = active?.membership.role ?? widget.role ?? SiteRole.resident;
     final tokens = context.civicTokens;

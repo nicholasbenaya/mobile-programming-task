@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ronda_app/app.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
+import 'package:ronda_app/data/services/push_notification_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
@@ -34,6 +35,7 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
     Map<String, List<SiteMemberDetail>>? initialMembersBySite,
     List<NearbySiteSummary>? nearbySites,
     this.joinReturnsPending = true,
+    Map<String, String>? userIdByEmail,
   }) : _currentUser = initialUser,
        _profile = initialProfile,
        _mySites = List<SiteMembershipWithSite>.from(
@@ -44,11 +46,15 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
        ),
        _nearbySites = List<NearbySiteSummary>.from(
          nearbySites ?? const <NearbySiteSummary>[],
+       ),
+       _userIdByEmail = Map<String, String>.from(
+         userIdByEmail ?? const <String, String>{},
        );
 
   final _authController = StreamController<AuthSessionUser?>.broadcast();
   final _membersControllers =
       <String, StreamController<List<SiteMemberDetail>>>{};
+  final Map<String, String> _userIdByEmail;
 
   AuthSessionUser? _currentUser;
   UserProfile? _profile;
@@ -84,9 +90,10 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
     if (password == 'wrong') {
       throw const AuthFailure(message: 'Email atau kata sandi salah.');
     }
-    _currentUser = AuthSessionUser(id: 'user-1', email: email);
+    final resolvedUserId = _userIdByEmail[email.trim().toLowerCase()] ?? 'user-1';
+    _currentUser = AuthSessionUser(id: resolvedUserId, email: email);
     _profile ??= UserProfile(
-      id: 'user-1',
+      id: resolvedUserId,
       fullName: 'Pengguna Uji',
       phoneWhatsapp: '081234567890',
       createdAt: DateTime.utc(2026, 1, 1),
@@ -1278,7 +1285,148 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(V3FloatingPillDock), findsOneWidget);
     });
+
+    testWidgets(
+      'FCM token lifecycle: Guest -> User A login -> onTokenRefresh -> pre-signOut cleanup -> User B re-claim & deleteMyAccount cleanup',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final repo = FakeAuthSiteRepository(
+          initialUser: null,
+          userIdByEmail: const <String, String>{
+            'usera@ronda.id': 'user-a',
+            'userb@ronda.id': 'user-b',
+          },
+        );
+        addTearDown(repo.dispose);
+
+        final refreshController = StreamController<String>.broadcast();
+        addTearDown(refreshController.close);
+
+        const initialToken = 'fcm_reg_token_device_v1_real_token';
+        const refreshedToken = 'fcm_reg_token_device_v2_refreshed';
+        final sosRepo = _AuthAwareFcmSosRepository(repo);
+        final pushService = PushNotificationService(
+          fcmTokenFetcher: () async => initialToken,
+          fcmTokenRefreshStream: refreshController.stream,
+        );
+        addTearDown(pushService.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(repo),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            pushNotificationServiceProvider.overrideWithValue(pushService),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Starts unauthenticated on /login with zero registered tokens.
+        expect(find.text('Masuk'), findsOneWidget);
+        expect(sosRepo.registered, isEmpty);
+
+        // (a) User A logs in -> RoleShell initializes and registers real FCM token for user-a.
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'usera@ronda.id',
+        );
+        await tester.enterText(
+          find.byType(TextFormField).at(1),
+          'secret123',
+        );
+        await tester.tap(find.text('Masuk'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(V3FloatingPillDock), findsOneWidget);
+        expect(sosRepo.registered.length, 1);
+        expect(sosRepo.registered.last.userId, 'user-a');
+        expect(sosRepo.registered.last.token, initialToken);
+
+        // (c) Token refresh updates registerDeviceFcmToken for User A.
+        refreshController.add(refreshedToken);
+        await tester.pumpAndSettle();
+        expect(sosRepo.registered.length, 2);
+        expect(sosRepo.registered.last.userId, 'user-a');
+        expect(sosRepo.registered.last.token, refreshedToken);
+
+        // (b) User A signs out -> removeDeviceFcmToken runs BEFORE authSiteRepository.signOut().
+        await container.read(authActionControllerProvider.notifier).signOut();
+        await tester.pumpAndSettle();
+
+        expect(sosRepo.removed.length, 1);
+        expect(sosRepo.removed.single.userIdAtCall, 'user-a');
+        expect(sosRepo.removed.single.token, refreshedToken);
+        expect(pushService.cachedDeviceFcmToken, refreshedToken);
+        expect(find.text('Masuk'), findsOneWidget);
+
+        // User B logs in immediately in the same app run -> cached FCM token is re-claimed for user-b.
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'userb@ronda.id',
+        );
+        await tester.enterText(
+          find.byType(TextFormField).at(1),
+          'secret456',
+        );
+        await tester.tap(find.text('Masuk'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(V3FloatingPillDock), findsOneWidget);
+        expect(sosRepo.registered.length, 3);
+        expect(sosRepo.registered.last.userId, 'user-b');
+        expect(sosRepo.registered.last.token, refreshedToken);
+
+        // deleteMyAccount also removes the token while auth.uid() is still active.
+        final deleted = await container
+            .read(authActionControllerProvider.notifier)
+            .deleteMyAccount();
+        await tester.pumpAndSettle();
+        expect(deleted, isTrue);
+        expect(sosRepo.removed.length, 2);
+        expect(sosRepo.removed.last.userIdAtCall, 'user-b');
+        expect(sosRepo.removed.last.token, refreshedToken);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _AuthAwareFcmSosRepository extends UnconfiguredSosRepository {
+  _AuthAwareFcmSosRepository(this._authRepo);
+
+  final FakeAuthSiteRepository _authRepo;
+  final List<({String userId, String token, DevicePlatform platform})>
+  registered = <({String userId, String token, DevicePlatform platform})>[];
+  final List<({String? userIdAtCall, String token})> removed =
+      <({String? userIdAtCall, String token})>[];
+
+  @override
+  Future<void> registerDeviceFcmToken({
+    required String fcmToken,
+    required DevicePlatform platform,
+  }) async {
+    final user = _authRepo.currentUser;
+    if (user == null) {
+      throw const AuthFailure(
+        message: 'Silakan masuk terlebih dahulu.',
+        code: 'AUTH_REQUIRED',
+      );
+    }
+    registered.add((userId: user.id, token: fcmToken, platform: platform));
+  }
+
+  @override
+  Future<void> removeDeviceFcmToken(String fcmToken) async {
+    removed.add((userIdAtCall: _authRepo.currentUser?.id, token: fcmToken));
+  }
 }
 
 class _TestShiftCheckinsRepo extends UnconfiguredCheckinRepository {

@@ -54,6 +54,7 @@ class PushNotificationService {
   PushNotificationService({
     FlutterLocalNotificationsPlugin? localNotifications,
     this.onShowLocalNotification,
+    this.firebaseInitializer,
   }) : _localNotifications =
            localNotifications ?? FlutterLocalNotificationsPlugin();
 
@@ -65,6 +66,7 @@ class PushNotificationService {
 
   final FlutterLocalNotificationsPlugin _localNotifications;
   final LocalSosNotificationSpy? onShowLocalNotification;
+  final Future<bool> Function()? firebaseInitializer;
   final LinkedHashSet<String> _deliveredDedupeKeys = LinkedHashSet<String>();
 
   ValueChanged<String>? _onOpenSosRoute;
@@ -294,6 +296,16 @@ class PushNotificationService {
   }
 
   Future<bool> _ensureFirebaseInitialized() async {
+    if (firebaseInitializer != null) {
+      try {
+        return await firebaseInitializer!();
+      } catch (_) {
+        return false;
+      }
+    }
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return false;
+    }
     try {
       if (Firebase.apps.isNotEmpty) {
         return true;

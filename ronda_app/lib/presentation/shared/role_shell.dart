@@ -7,24 +7,24 @@ import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
-import 'package:ronda_app/presentation/admin/site_members_settings_screen.dart';
+import 'package:ronda_app/presentation/auth/create_site_screen.dart';
 import 'package:ronda_app/presentation/auth/join_site_sheet.dart';
-import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
 import 'package:ronda_app/presentation/home/shared_timeline_home_screen.dart';
 import 'package:ronda_app/presentation/home/unregistered_home_view.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
+import 'package:ronda_app/presentation/profile/unified_profile_tab.dart';
 import 'package:ronda_app/presentation/schedule/schedule_hub_screen.dart';
+import 'package:ronda_app/presentation/shared/site_quick_switcher_sheet.dart';
 import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
 import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
-import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
 import 'package:ronda_app/presentation/sos/sos_realtime_notification_watcher.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
-/// Unified V3 4-tab operational shell (`Beranda | Peta | Jadwal | Wilayah`).
+/// Unified 4-tab operational shell (`Beranda | Peta | Jadwal | Profil`).
 /// Renders [V3FloatingPillDock] on `< 840 dp` and [NavigationRail] on `>= 840 dp`.
-/// Supports unregistered Base Warga (`activeMembership == null`) and all active roles.
+/// Wraps content in [PopScope] so Back on non-Beranda tabs returns to `Beranda`.
 class RoleShell extends ConsumerStatefulWidget {
   const RoleShell({super.key, this.role, this.nowProvider});
 
@@ -63,12 +63,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
   }
 
   void _syncTokenIfAuthenticated() {
-    if (!mounted) return;
-    if (ref.read(authSessionProvider).asData?.value == null) return;
+    if (!mounted || ref.read(authSessionProvider).asData?.value == null) return;
     unawaited(
-      ref
-          .read(pushNotificationServiceProvider)
-          .syncTokenForCurrentUser(ref.read(sosRepositoryProvider)),
+      ref.read(pushNotificationServiceProvider).syncTokenForCurrentUser(
+        ref.read(sosRepositoryProvider),
+      ),
     );
   }
 
@@ -98,23 +97,23 @@ class _RoleShellState extends ConsumerState<RoleShell> {
     }
   }
 
-  void _openJoinSiteSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => const JoinSiteSheet(),
-    );
-  }
+  void _openJoinSiteSheet() => showModalBottomSheet<void>(
+    context: context, isScrollControlled: true, useSafeArea: true,
+    builder: (_) => const JoinSiteSheet(),
+  );
 
   void _openCreateSite() {
-    context.go(AppRoutes.createSite);
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(AppRoutes.createSite);
+    } else {
+      Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const CreateSiteScreen()));
+    }
   }
 
   Widget _buildTabBody({
     required int index,
     required SiteMembershipWithSite? active,
-    required SiteRole effectiveRole,
   }) {
     if (active == null) {
       return switch (index) {
@@ -130,7 +129,7 @@ class _RoleShellState extends ConsumerState<RoleShell> {
           onOpenJoinSheet: _openJoinSiteSheet,
           onOpenCreateSite: _openCreateSite,
         ),
-        _ => const MemberProfilePanel(active: null, allowUnitEdit: false),
+        _ => const UnifiedProfileTab(activeMembership: null),
       };
     }
 
@@ -142,11 +141,7 @@ class _RoleShellState extends ConsumerState<RoleShell> {
       ),
       1 => PatrolMapScreen(activeMembership: active),
       2 => ScheduleHubScreen(activeMembership: active),
-      _ => switch (effectiveRole) {
-        SiteRole.admin => SiteMembersSettingsScreen(activeMembership: active),
-        SiteRole.officer => OfficerSosProfileTab(activeMembership: active),
-        SiteRole.resident => MemberProfilePanel(active: active, allowUnitEdit: true),
-      },
+      _ => UnifiedProfileTab(activeMembership: active),
     };
   }
 
@@ -160,116 +155,118 @@ class _RoleShellState extends ConsumerState<RoleShell> {
       }
     });
     final active = ref.watch(activeMembershipProvider);
-    final effectiveRole = active?.membership.role ?? widget.role ?? SiteRole.resident;
+    final effectiveRole =
+        active?.membership.role ?? widget.role ?? SiteRole.resident;
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     const dockItems = V3DockItem.defaults;
     final currentIndex = _selectedIndex.clamp(0, dockItems.length - 1);
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final useRail = constraints.maxWidth >= 840;
-        final tabBody = _buildTabBody(
-          index: currentIndex,
-          active: active,
-          effectiveRole: effectiveRole,
-        );
+    return PopScope(
+      canPop: currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectedIndex != 0) {
+          setState(() => _selectedIndex = 0);
+        }
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final useRail = constraints.maxWidth >= 840;
+          final tabBody = _buildTabBody(index: currentIndex, active: active);
 
-        final mainContent = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (active != null) ...[
-              SosRealtimeNotificationWatcher(activeMembership: active),
-              ActiveSosBanner(siteId: active.site.id, role: effectiveRole),
+          final mainContent = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (active != null) ...[
+                SosRealtimeNotificationWatcher(activeMembership: active),
+                ActiveSosBanner(siteId: active.site.id, role: effectiveRole),
+              ],
+              Expanded(child: tabBody),
             ],
-            Expanded(child: tabBody),
-          ],
-        );
+          );
 
-        return Scaffold(
-          appBar: AppBar(
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  active?.site.name ?? 'RondaDigital',
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.titleLarge,
-                ),
-                Text(
-                  active != null
-                      ? effectiveRole.labelId
-                      : 'Warga (Belum Gabung Wilayah)',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: tokens.inkSecondary,
+          return Scaffold(
+            appBar: AppBar(
+              title: InkWell(
+                key: const ValueKey<String>('role-shell-site-switcher'),
+                borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                onTap: () => showSiteQuickSwitcherSheet(context),
+                child: Padding(
+                  padding: const EdgeInsets.all(CivicTokens.spaceXs),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              active?.site.name ?? 'RondaDigital',
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleLarge,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.keyboard_arrow_down_rounded, size: 22, color: tokens.inkPrimary),
+                        ],
+                      ),
+                      Text(
+                        active != null ? effectiveRole.labelId : 'Warga (Belum Gabung Wilayah)',
+                        style: textTheme.labelSmall?.copyWith(color: tokens.inkSecondary),
+                      ),
+                    ],
                   ),
                 ),
+              ),
+              actions: [
+                if (active == null)
+                  TextButton.icon(onPressed: _openJoinSiteSheet, icon: const Icon(Icons.vpn_key_outlined, size: 18), label: const Text('Gabung')),
+                const SizedBox(width: CivicTokens.spaceXs),
               ],
             ),
-            actions: [
-              if (active != null)
-                if (useRail)
-                  TextButton.icon(
-                    onPressed: () => context.go(AppRoutes.onboarding),
-                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                    label: const Text('Ganti Wilayah'),
-                  )
-                else
-                  IconButton(
-                    tooltip: 'Ganti Wilayah',
-                    onPressed: () => context.go(AppRoutes.onboarding),
-                    icon: const Icon(Icons.swap_horiz_rounded),
-                  )
-              else
-                TextButton.icon(
-                  onPressed: _openJoinSiteSheet,
-                  icon: const Icon(Icons.vpn_key_outlined, size: 18),
-                  label: const Text('Gabung'),
-                ),
-              const SizedBox(width: CivicTokens.spaceXs),
-            ],
-          ),
-          body: SafeArea(
-            child: useRail
-                ? Row(
-                    children: [
-                      NavigationRail(
-                        selectedIndex: currentIndex,
-                        onDestinationSelected: (index) =>
-                            setState(() => _selectedIndex = index),
-                        labelType: NavigationRailLabelType.all,
-                        backgroundColor: tokens.surface,
-                        indicatorColor: tokens.dockActiveBackground,
-                        selectedIconTheme: IconThemeData(
-                          color: tokens.dockActiveForeground,
+            body: SafeArea(
+              child: useRail
+                  ? Row(
+                      children: [
+                        NavigationRail(
+                          selectedIndex: currentIndex,
+                          onDestinationSelected: (index) =>
+                              setState(() => _selectedIndex = index),
+                          labelType: NavigationRailLabelType.all,
+                          backgroundColor: tokens.surface,
+                          indicatorColor: tokens.dockActiveBackground,
+                          selectedIconTheme: IconThemeData(
+                            color: tokens.dockActiveForeground,
+                          ),
+                          unselectedIconTheme: IconThemeData(
+                            color: tokens.inkSecondary,
+                          ),
+                          destinations: dockItems
+                              .map(
+                                (item) => NavigationRailDestination(
+                                  icon: Icon(item.icon),
+                                  selectedIcon: Icon(item.activeIcon),
+                                  label: Text(item.label),
+                                ),
+                              )
+                              .toList(growable: false),
                         ),
-                        unselectedIconTheme: IconThemeData(
-                          color: tokens.inkSecondary,
-                        ),
-                        destinations: dockItems
-                            .map(
-                              (item) => NavigationRailDestination(
-                                icon: Icon(item.icon),
-                                selectedIcon: Icon(item.activeIcon),
-                                label: Text(item.label),
-                              ),
-                            )
-                            .toList(growable: false),
-                      ),
-                      Expanded(child: mainContent),
-                    ],
-                  )
-                : mainContent,
-          ),
-          bottomNavigationBar: useRail
-              ? null
-              : V3FloatingPillDock(
-                  selectedIndex: currentIndex,
-                  onDestinationSelected: (index) =>
-                      setState(() => _selectedIndex = index),
-                ),
-        );
-      },
+                        Expanded(child: mainContent),
+                      ],
+                    )
+                  : mainContent,
+            ),
+            bottomNavigationBar: useRail
+                ? null
+                : V3FloatingPillDock(
+                    selectedIndex: currentIndex,
+                    onDestinationSelected: (index) =>
+                        setState(() => _selectedIndex = index),
+                  ),
+          );
+        },
+      ),
     );
   }
 }
@@ -302,19 +299,35 @@ class _UnregisteredSchedulePromptView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.calendar_month_outlined, size: 36, color: tokens.brandPrimary),
+                  Icon(
+                    Icons.calendar_month_outlined,
+                    size: 36,
+                    color: tokens.brandPrimary,
+                  ),
                   const SizedBox(height: CivicTokens.spaceMd),
-                  Text('Jadwal Regu Jaga Wilayah', textAlign: TextAlign.center, style: textTheme.titleLarge),
+                  Text(
+                    'Jadwal Regu Jaga Wilayah',
+                    textAlign: TextAlign.center,
+                    style: textTheme.titleLarge,
+                  ),
                   const SizedBox(height: CivicTokens.spaceXs),
                   Text(
                     'Setelah tergabung ke wilayah, Anda dapat memantau jadwal regu jaga harian lingkungan Anda di sini.',
                     textAlign: TextAlign.center,
-                    style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: tokens.inkSecondary,
+                    ),
                   ),
                   const SizedBox(height: CivicTokens.spaceLg),
-                  FilledButton(onPressed: onOpenJoinSheet, child: const Text('Gabung Wilayah')),
+                  FilledButton(
+                    onPressed: onOpenJoinSheet,
+                    child: const Text('Gabung Wilayah'),
+                  ),
                   const SizedBox(height: CivicTokens.spaceSm),
-                  OutlinedButton(onPressed: onOpenCreateSite, child: const Text('Buat Wilayah Baru')),
+                  OutlinedButton(
+                    onPressed: onOpenCreateSite,
+                    child: const Text('Buat Wilayah Baru'),
+                  ),
                 ],
               ),
             ),

@@ -28,12 +28,12 @@ import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 import 'package:ronda_app/presentation/home/shared_timeline_home_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
+import 'package:ronda_app/presentation/profile/unified_profile_tab.dart';
 import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
 import 'package:ronda_app/presentation/shared/role_shell.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
 import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
-import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
 import 'package:ronda_app/presentation/sos/resident_home_sos_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_history_list_view.dart';
@@ -986,16 +986,15 @@ void main() {
       await tester.tap(find.text('Darurat SOS'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(OfficerSosProfileTab), findsOneWidget);
-      expect(find.text('Antrean Darurat Aktif (0)'), findsOneWidget);
-      expect(find.byType(SosHoldButton), findsOneWidget);
-      expect(find.text('Profil & Tema'), findsOneWidget);
+      expect(find.byType(UnifiedProfileTab), findsOneWidget);
+      expect(find.text('Profil Pribadi'), findsOneWidget);
+      expect(find.text('Riwayat Darurat SOS'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey<String>('dock-tab-beranda')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
       await tester.pumpAndSettle();
-      expect(find.byType(OfficerSosProfileTab), findsOneWidget);
+      expect(find.byType(UnifiedProfileTab), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // 2. With active SOS: Crimson hero shows SOS Aktif + Tanggapi Darurat SOS and keeps checklist visible.

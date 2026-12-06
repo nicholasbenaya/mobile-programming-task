@@ -4,16 +4,24 @@ import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
-import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/auth/create_site_screen.dart';
 import 'package:ronda_app/presentation/auth/join_site_sheet.dart';
+import 'package:ronda_app/presentation/auth/site_onboarding_cards.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
-import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// Multi-tenant site selector and onboarding hub (create new site or join via invite code).
-class SiteOnboardingScreen extends ConsumerWidget {
+/// Multi-tenant site selector & onboarding hub with Wilayah Anda on top and Logout at bottom.
+class SiteOnboardingScreen extends ConsumerStatefulWidget {
   const SiteOnboardingScreen({super.key});
+
+  @override
+  ConsumerState<SiteOnboardingScreen> createState() =>
+      _SiteOnboardingScreenState();
+}
+
+class _SiteOnboardingScreenState extends ConsumerState<SiteOnboardingScreen> {
+  bool _setTappedAsDefault = true;
 
   Future<void> _openJoinSheet(BuildContext context) async {
     await showModalBottomSheet<void>(
@@ -24,26 +32,88 @@ class SiteOnboardingScreen extends ConsumerWidget {
     );
   }
 
+  void _openCreateSite(BuildContext context) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(AppRoutes.createSite);
+    } else {
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => const CreateSiteScreen()),
+      );
+    }
+  }
+
+  Future<void> _handleSiteTap(
+    SiteMembershipWithSite item, {
+    required bool shouldApplyDefault,
+  }) async {
+    final router = GoRouter.maybeOf(context);
+    final prefsNotifier = ref.read(userSitePreferencesProvider.notifier);
+
+    if (item.membership.isActive) {
+      if (shouldApplyDefault) {
+        await prefsNotifier.setDefaultSite(item.site.id);
+      }
+      await prefsNotifier.selectActiveSite(item.site.id);
+      if (!mounted) return;
+      router?.go(AppRoutes.homeForRole(item.membership.role));
+    } else if (item.membership.isPending) {
+      await prefsNotifier.selectActiveSite(null);
+      if (!mounted) return;
+      router?.go(AppRoutes.residentHome);
+    }
+  }
+
+  Future<void> _toggleDefaultSite(
+    SiteMembershipWithSite item,
+    bool isCurrentlyDefault,
+  ) async {
+    final nextId = isCurrentlyDefault ? null : item.site.id;
+    await ref.read(userSitePreferencesProvider.notifier).setDefaultSite(nextId);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          nextId != null
+              ? '${item.site.name} dijadikan wilayah utama.'
+              : 'Pengaturan wilayah utama dilepas.',
+        ),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
     final sitesAsync = ref.watch(mySitesProvider);
     final selectedSiteId = ref.watch(selectedSiteIdProvider);
+    final defaultSiteId = ref.watch(effectiveDefaultSiteIdProvider);
     final user = ref.watch(authSessionProvider).asData?.value;
+    final canPop =
+        (GoRouter.maybeOf(context)?.canPop() ?? false) ||
+        Navigator.of(context).canPop();
 
     return Scaffold(
       appBar: AppBar(
+        leading: canPop
+            ? BackButton(
+                onPressed: () {
+                  final router = GoRouter.maybeOf(context);
+                  if (router != null && router.canPop()) {
+                    router.pop();
+                  } else {
+                    Navigator.of(context).maybePop();
+                  }
+                },
+              )
+            : null,
         title: const Text('Pilih Wilayah'),
         actions: [
           IconButton(
             tooltip: 'Muat ulang daftar wilayah',
             onPressed: () => ref.read(mySitesProvider.notifier).refresh(),
             icon: const Icon(Icons.refresh_rounded),
-          ),
-          IconButton(
-            tooltip: 'Keluar dari akun',
-            onPressed: () =>
-                ref.read(authActionControllerProvider.notifier).signOut(),
-            icon: const Icon(Icons.logout_rounded),
           ),
         ],
       ),
@@ -59,9 +129,18 @@ class SiteOnboardingScreen extends ConsumerWidget {
             onRetry: () => ref.read(mySitesProvider.notifier).refresh(),
           ),
           data: (sites) {
-            return Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(CivicTokens.spaceLg),
+            final activeSites = sites
+                .where((item) => item.membership.isActive)
+                .toList(growable: false);
+            final hasActiveDefault =
+                defaultSiteId != null &&
+                activeSites.any((item) => item.site.id == defaultSiteId);
+            final showDefaultCheckbox =
+                activeSites.length >= 2 && !hasActiveDefault;
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(CivicTokens.spaceLg),
+              child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 560),
                   child: Column(
@@ -70,49 +149,77 @@ class SiteOnboardingScreen extends ConsumerWidget {
                       if (user != null) ...[
                         Text(
                           'Masuk sebagai ${user.email}',
-                          style: Theme.of(context).textTheme.bodyMedium,
+                          style: textTheme.bodyMedium?.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
                         ),
                         const SizedBox(height: CivicTokens.spaceMd),
                       ],
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(CivicTokens.spaceLg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                'Tambah atau Gabung Wilayah',
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: CivicTokens.spaceXs),
-                              Text(
-                                'Buat wilayah baru sebagai Admin Wilayah, atau masukkan kode undangan 8 karakter dari pengurus setempat.',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                              const SizedBox(height: CivicTokens.spaceLg),
-                              FilledButton.icon(
-                                onPressed: () =>
-                                    context.push(AppRoutes.createSite),
-                                icon: const Icon(Icons.add_location_alt_outlined),
-                                label: const Text('Buat Wilayah Baru'),
-                              ),
-                              const SizedBox(height: CivicTokens.spaceSm),
-                              OutlinedButton.icon(
-                                onPressed: () => _openJoinSheet(context),
-                                icon: const Icon(Icons.vpn_key_outlined),
-                                label: const Text('Gabung Pakai Kode Undangan'),
-                              ),
-                            ],
+                      if (sites.isNotEmpty) ...[
+                        Text('Wilayah Anda', style: textTheme.titleLarge),
+                        const SizedBox(height: CivicTokens.spaceXs),
+                        Text(
+                          'Pilih wilayah yang ingin dibuka sekarang.',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: tokens.inkSecondary,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: CivicTokens.spaceSection),
-                      Text(
-                        'Wilayah Anda',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: CivicTokens.spaceMd),
-                      if (sites.isEmpty)
+                        if (showDefaultCheckbox) ...[
+                          const SizedBox(height: CivicTokens.spaceSm),
+                          Material(
+                            color: tokens.surface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                CivicTokens.radiusControl,
+                              ),
+                              side: BorderSide(color: tokens.borderHairline),
+                            ),
+                            child: CheckboxListTile(
+                              value: _setTappedAsDefault,
+                              onChanged: (value) => setState(
+                                () => _setTappedAsDefault = value ?? true,
+                              ),
+                              controlAffinity: ListTileControlAffinity.leading,
+                              title: const Text(
+                                'Jadikan sebagai wilayah utama saya',
+                              ),
+                              subtitle: const Text(
+                                'Wilayah yang Anda ketuk akan otomatis dibuka di kunjungan berikutnya.',
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: CivicTokens.spaceMd),
+                        for (final item in sites) ...[
+                          OnboardingSiteMembershipCard(
+                            item: item,
+                            isSelected: item.site.id == selectedSiteId,
+                            isDefault: item.site.id == defaultSiteId,
+                            onTap: () => _handleSiteTap(
+                              item,
+                              shouldApplyDefault:
+                                  showDefaultCheckbox && _setTappedAsDefault,
+                            ),
+                            onToggleDefault: item.membership.isActive
+                                ? () => _toggleDefaultSite(
+                                      item,
+                                      item.site.id == defaultSiteId,
+                                    )
+                                : null,
+                          ),
+                          const SizedBox(height: CivicTokens.spaceMd),
+                        ],
+                        const SizedBox(height: CivicTokens.spaceSm),
+                        OnboardingAddOrJoinCard(
+                          onCreateSite: () => _openCreateSite(context),
+                          onJoinByCode: () => _openJoinSheet(context),
+                        ),
+                      ] else ...[
+                        OnboardingAddOrJoinCard(
+                          onCreateSite: () => _openCreateSite(context),
+                          onJoinByCode: () => _openJoinSheet(context),
+                        ),
+                        const SizedBox(height: CivicTokens.spaceLg),
                         EmptyStateView(
                           title: 'Belum tergabung di wilayah mana pun',
                           description:
@@ -120,135 +227,22 @@ class SiteOnboardingScreen extends ConsumerWidget {
                           icon: Icons.location_city_outlined,
                           actionLabel: 'Gabung Pakai Kode Undangan',
                           onAction: () => _openJoinSheet(context),
-                        )
-                      else
-                        Column(
-                          children: [
-                            for (final item in sites) ...[
-                              _SiteMembershipTile(
-                                item: item,
-                                isSelected: item.site.id == selectedSiteId,
-                                onTap: () {
-                                  if (item.membership.isActive) {
-                                    ref
-                                        .read(selectedSiteIdProvider.notifier)
-                                        .selectSite(item.site.id);
-                                    context.go(
-                                      AppRoutes.homeForRole(
-                                        item.membership.role,
-                                      ),
-                                    );
-                                  } else if (item.membership.isPending) {
-                                    context.go(AppRoutes.pendingApproval);
-                                  }
-                                },
-                              ),
-                              const SizedBox(height: CivicTokens.spaceMd),
-                            ],
-                          ],
                         ),
+                      ],
+                      const SizedBox(height: CivicTokens.spaceSection),
+                      OutlinedButton.icon(
+                        onPressed: () => ref
+                            .read(authActionControllerProvider.notifier)
+                            .signOut(),
+                        icon: const Icon(Icons.logout_rounded),
+                        label: const Text('Keluar dari Akun'),
+                      ),
                     ],
                   ),
                 ),
               ),
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-class _SiteMembershipTile extends StatelessWidget {
-  const _SiteMembershipTile({
-    required this.item,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  final SiteMembershipWithSite item;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.civicTokens;
-    final textTheme = Theme.of(context).textTheme;
-    final status = item.membership.status;
-    final canOpen =
-        status == MembershipStatus.active || status == MembershipStatus.pending;
-
-    final badge = switch (status) {
-      MembershipStatus.active => const StatusBadge.custom(
-        label: 'Aktif',
-        icon: Icons.check_circle_outline,
-        tone: StatusTone.verified,
-        compact: true,
-      ),
-      MembershipStatus.pending => const StatusBadge.custom(
-        label: 'Menunggu Persetujuan',
-        icon: Icons.hourglass_top_rounded,
-        tone: StatusTone.flagged,
-        compact: true,
-      ),
-      MembershipStatus.suspended => const StatusBadge.custom(
-        label: 'Ditangguhkan',
-        icon: Icons.block_rounded,
-        tone: StatusTone.rejected,
-        compact: true,
-      ),
-    };
-
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-        side: BorderSide(
-          color: isSelected ? tokens.accentOperational : tokens.borderHairline,
-          width: isSelected ? 1.5 : 1,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-        onTap: canOpen ? onTap : null,
-        child: Padding(
-          padding: const EdgeInsets.all(CivicTokens.spaceLg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(item.site.name, style: textTheme.titleMedium),
-                        const SizedBox(height: CivicTokens.spaceXs),
-                        Text(
-                          '${item.site.siteType.labelId} · ${item.membership.role.labelId}',
-                          style: textTheme.bodyMedium,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (canOpen)
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      color: tokens.inkSecondary,
-                    ),
-                ],
-              ),
-              if (item.site.addressSummary.trim().isNotEmpty) ...[
-                const SizedBox(height: CivicTokens.spaceSm),
-                Text(
-                  item.site.addressSummary,
-                  style: textTheme.bodySmall,
-                ),
-              ],
-              const SizedBox(height: CivicTokens.spaceMd),
-              badge,
-            ],
-          ),
         ),
       ),
     );

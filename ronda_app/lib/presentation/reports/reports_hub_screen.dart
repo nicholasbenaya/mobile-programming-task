@@ -10,18 +10,36 @@ import 'package:ronda_app/presentation/reports/incident_report_list_view.dart';
 import 'package:ronda_app/presentation/sos/sos_history_list_view.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 
-enum _ReportsSection { incidents, sosHistory, emptyHouse }
+/// Top-level sections inside [ReportsHubScreen], addressable via `/reports?tab=...`.
+enum ReportsSection {
+  incidents,
+  sosHistory,
+  emptyHouse;
+
+  static ReportsSection fromQuery(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    return switch (normalized) {
+      'sos' || 'sos-history' => ReportsSection.sosHistory,
+      'empty-house' || 'titip-rumah' => ReportsSection.emptyHouse,
+      _ => ReportsSection.incidents,
+    };
+  }
+}
 
 /// Unified Laporan Lingkungan, Riwayat SOS, and Titip Rumah Kosong hub.
 class ReportsHubScreen extends ConsumerStatefulWidget {
   const ReportsHubScreen({
     super.key,
     required this.activeMembership,
+    this.initialSection = ReportsSection.incidents,
+    this.showAppBar = false,
     this.reportPhotoPicker,
     this.onOpenOfficerEmptyHouseCheckin,
   });
 
   final SiteMembershipWithSite activeMembership;
+  final ReportsSection initialSection;
+  final bool showAppBar;
   final ReportPhotoPicker? reportPhotoPicker;
   final Future<void> Function(EmptyHouseWatch watch)?
   onOpenOfficerEmptyHouseCheckin;
@@ -31,7 +49,21 @@ class ReportsHubScreen extends ConsumerStatefulWidget {
 }
 
 class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
-  _ReportsSection _section = _ReportsSection.incidents;
+  late ReportsSection _section;
+
+  @override
+  void initState() {
+    super.initState();
+    _section = widget.initialSection;
+  }
+
+  @override
+  void didUpdateWidget(covariant ReportsHubScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialSection != widget.initialSection) {
+      _section = widget.initialSection;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +86,7 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
               0)
         : 0;
 
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -71,7 +103,7 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
             ),
             child: Padding(
               padding: const EdgeInsets.all(CivicTokens.spaceXs),
-              child: SegmentedButton<_ReportsSection>(
+              child: SegmentedButton<ReportsSection>(
                 showSelectedIcon: false,
                 style: ButtonStyle(
                   visualDensity: VisualDensity.compact,
@@ -84,24 +116,24 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
                   ),
                 ),
                 segments: [
-                  const ButtonSegment<_ReportsSection>(
-                    value: _ReportsSection.incidents,
+                  const ButtonSegment<ReportsSection>(
+                    value: ReportsSection.incidents,
                     label: Text(
                       'Laporan',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  const ButtonSegment<_ReportsSection>(
-                    value: _ReportsSection.sosHistory,
+                  const ButtonSegment<ReportsSection>(
+                    value: ReportsSection.sosHistory,
                     label: Text(
                       'Riwayat SOS',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  ButtonSegment<_ReportsSection>(
-                    value: _ReportsSection.emptyHouse,
+                  ButtonSegment<ReportsSection>(
+                    value: ReportsSection.emptyHouse,
                     label: Text(
                       staffWatchCount > 0
                           ? 'Titip Rumah ($staffWatchCount)'
@@ -111,7 +143,7 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
                     ),
                   ),
                 ],
-                selected: <_ReportsSection>{_section},
+                selected: <ReportsSection>{_section},
                 onSelectionChanged: (selection) =>
                     setState(() => _section = selection.first),
               ),
@@ -120,19 +152,25 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
         ),
         Expanded(
           child: switch (_section) {
-            _ReportsSection.incidents => IncidentReportListView(
+            ReportsSection.incidents => IncidentReportListView(
               site: site,
               role: role,
               photoPicker: widget.reportPhotoPicker,
             ),
-            _ReportsSection.sosHistory => SosHistoryListView(siteId: site.id),
-            _ReportsSection.emptyHouse => EmptyHouseListView(
+            ReportsSection.sosHistory => SosHistoryListView(siteId: site.id),
+            ReportsSection.emptyHouse => EmptyHouseListView(
               activeMembership: widget.activeMembership,
               onOpenOfficerCheckin: widget.onOpenOfficerEmptyHouseCheckin,
             ),
           },
         ),
       ],
+    );
+
+    if (!widget.showAppBar) return content;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Laporan & Titip Rumah')),
+      body: SafeArea(child: content),
     );
   }
 }

@@ -1,24 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
-import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
-import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
+import 'package:ronda_app/presentation/admin/site_operational_settings_sheet.dart';
 import 'package:ronda_app/presentation/auth/site_member_card.dart';
-import 'package:ronda_app/presentation/auth/site_settings_form_card.dart';
-import 'package:ronda_app/presentation/auth/theme_mode_selector.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
+import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 
-/// V3 borderless Admin Wilayah screen for site settings, invite codes, member approval, and account deletion.
+/// Concise Admin Wilayah screen for Invite Code, Member Approvals, and Operational Settings sheet.
 class SiteMembersSettingsScreen extends ConsumerStatefulWidget {
-  const SiteMembersSettingsScreen({super.key, required this.activeMembership});
+  const SiteMembersSettingsScreen({
+    super.key,
+    required this.activeMembership,
+    this.showAppBar = false,
+  });
 
   final SiteMembershipWithSite activeMembership;
+  final bool showAppBar;
 
   @override
   ConsumerState<SiteMembersSettingsScreen> createState() =>
@@ -27,66 +29,6 @@ class SiteMembersSettingsScreen extends ConsumerStatefulWidget {
 
 class _SiteMembersSettingsScreenState
     extends ConsumerState<SiteMembersSettingsScreen> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _nameController;
-  late final TextEditingController _addressController;
-  late final TextEditingController _geofenceController;
-  late final TextEditingController _sosSlaController;
-  late final TextEditingController _normalRoundController;
-  late final TextEditingController _peakRoundController;
-  late SiteType _siteType;
-  late bool _requireJoinApproval;
-  bool _isSaving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final site = widget.activeMembership.site;
-    _nameController = TextEditingController(text: site.name);
-    _addressController = TextEditingController(text: site.addressSummary);
-    _geofenceController = TextEditingController(
-      text: site.defaultGeofenceMeters.toString(),
-    );
-    _sosSlaController = TextEditingController(
-      text: site.sosEscalationMinutes.toString(),
-    );
-    _normalRoundController = TextEditingController(
-      text: site.normalRoundMinutes.toString(),
-    );
-    _peakRoundController = TextEditingController(
-      text: site.peakRoundMinutes.toString(),
-    );
-    _siteType = site.siteType;
-    _requireJoinApproval = site.requireJoinApproval;
-  }
-
-  @override
-  void didUpdateWidget(covariant SiteMembersSettingsScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.activeMembership.site.id != widget.activeMembership.site.id) {
-      final site = widget.activeMembership.site;
-      _nameController.text = site.name;
-      _addressController.text = site.addressSummary;
-      _geofenceController.text = site.defaultGeofenceMeters.toString();
-      _sosSlaController.text = site.sosEscalationMinutes.toString();
-      _normalRoundController.text = site.normalRoundMinutes.toString();
-      _peakRoundController.text = site.peakRoundMinutes.toString();
-      _siteType = site.siteType;
-      _requireJoinApproval = site.requireJoinApproval;
-    }
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _addressController.dispose();
-    _geofenceController.dispose();
-    _sosSlaController.dispose();
-    _normalRoundController.dispose();
-    _peakRoundController.dispose();
-    super.dispose();
-  }
-
   void _showSnack(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(
@@ -94,38 +36,19 @@ class _SiteMembersSettingsScreenState
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _saveSettings() async {
-    FocusScope.of(context).unfocus();
-    if (!(_formKey.currentState?.validate() ?? false)) {
-      return;
-    }
-
-    setState(() => _isSaving = true);
-    try {
-      await ref
-          .read(mySitesProvider.notifier)
-          .updateSiteSettings(
-            siteId: widget.activeMembership.site.id,
-            name: _nameController.text.trim(),
-            siteType: _siteType,
-            addressSummary: _addressController.text.trim(),
-            requireJoinApproval: _requireJoinApproval,
-            defaultGeofenceMeters: int.parse(_geofenceController.text.trim()),
-            sosEscalationMinutes: int.parse(_sosSlaController.text.trim()),
-            normalRoundMinutes: int.parse(_normalRoundController.text.trim()),
-            peakRoundMinutes: int.parse(_peakRoundController.text.trim()),
-          );
+  Future<void> _openOperationalSettings(
+    SiteMembershipWithSite currentMembership,
+  ) async {
+    final saved = await showSiteOperationalSettingsSheet(
+      context,
+      activeMembership: currentMembership,
+    );
+    if (saved == true && mounted) {
       _showSnack('Pengaturan wilayah berhasil disimpan.');
-    } catch (error) {
-      _showSnack(AppFailure.fromException(error).message);
-    } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
     }
   }
 
-  Future<void> _regenerateInviteCode() async {
+  Future<void> _regenerateInviteCode(Site site) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -150,7 +73,7 @@ class _SiteMembersSettingsScreenState
     try {
       final updated = await ref
           .read(mySitesProvider.notifier)
-          .regenerateInviteCode(widget.activeMembership.site.id);
+          .regenerateInviteCode(site.id);
       _showSnack('Kode undangan baru: ${updated.inviteCode}');
     } catch (error) {
       _showSnack(AppFailure.fromException(error).message);
@@ -199,16 +122,23 @@ class _SiteMembersSettingsScreenState
     }
   }
 
+  String _formatHour(int hour) => '${hour.toString().padLeft(2, '0')}:00';
+
   @override
   Widget build(BuildContext context) {
-    final site = widget.activeMembership.site;
+    final liveMembership = ref.watch(activeMembershipProvider);
+    final currentMembership =
+        liveMembership?.site.id == widget.activeMembership.site.id
+            ? liveMembership!
+            : widget.activeMembership;
+    final site = currentMembership.site;
     final tokens = context.civicTokens;
+    final textTheme = Theme.of(context).textTheme;
     final currentUserId = ref.watch(authSessionProvider).asData?.value?.id;
     final membersAsync = ref.watch(siteMembersProvider(site.id));
-    final textTheme = Theme.of(context).textTheme;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return SingleChildScrollView(
+    final body = SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         CivicTokens.spaceLg,
         CivicTokens.spaceLg,
@@ -227,24 +157,67 @@ class _SiteMembersSettingsScreenState
                   await Clipboard.setData(ClipboardData(text: site.inviteCode));
                   _showSnack('Kode undangan ${site.inviteCode} disalin.');
                 },
-                onRegenerate: _regenerateInviteCode,
+                onRegenerate: () => _regenerateInviteCode(site),
               ),
               const SizedBox(height: CivicTokens.spaceLg),
-              SiteSettingsFormCard(
-                formKey: _formKey,
-                nameController: _nameController,
-                addressController: _addressController,
-                geofenceController: _geofenceController,
-                sosSlaController: _sosSlaController,
-                normalRoundController: _normalRoundController,
-                peakRoundController: _peakRoundController,
-                siteType: _siteType,
-                requireJoinApproval: _requireJoinApproval,
-                isSaving: _isSaving,
-                onSiteTypeChanged: (type) => setState(() => _siteType = type),
-                onRequireApprovalChanged: (value) =>
-                    setState(() => _requireJoinApproval = value),
-                onSave: _saveSettings,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+                  border: Border.all(color: tokens.borderHairline),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(CivicTokens.spaceLg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Pengaturan Operasional Wilayah',
+                        style: textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: CivicTokens.spaceXs),
+                      Text(
+                        '${site.name} · ${site.siteType.labelId}',
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: tokens.inkSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: CivicTokens.spaceSm),
+                      Wrap(
+                        spacing: CivicTokens.spaceSm,
+                        runSpacing: CivicTokens.spaceSm,
+                        children: [
+                          StatusBadge.custom(
+                            label: 'Geofence ${site.defaultGeofenceMeters} m',
+                            icon: Icons.radar_rounded,
+                            tone: StatusTone.offline,
+                            compact: true,
+                          ),
+                          StatusBadge.custom(
+                            label: 'SLA SOS ${site.sosEscalationMinutes} mnt',
+                            icon: Icons.timer_outlined,
+                            tone: StatusTone.offline,
+                            compact: true,
+                          ),
+                          StatusBadge.custom(
+                            label:
+                                'Ronde ${site.normalRoundMinutes}/${site.peakRoundMinutes} mnt (${_formatHour(site.peakNightStartHour)}-${_formatHour(site.peakNightEndHour)})',
+                            icon: Icons.nightlight_outlined,
+                            tone: StatusTone.offline,
+                            compact: true,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: CivicTokens.spaceMd),
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            _openOperationalSettings(currentMembership),
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        label: const Text('Ubah Pengaturan Operasional'),
+                      ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: CivicTokens.spaceSection),
               Text('Persetujuan & Anggota Wilayah', style: textTheme.titleLarge),
@@ -284,9 +257,9 @@ class _SiteMembersSettingsScreenState
                             detail,
                             status:
                                 detail.membership.status ==
-                                    MembershipStatus.suspended
-                                ? MembershipStatus.active
-                                : MembershipStatus.suspended,
+                                        MembershipStatus.suspended
+                                    ? MembershipStatus.active
+                                    : MembershipStatus.suspended,
                           ),
                         ),
                         const SizedBox(height: CivicTokens.spaceMd),
@@ -295,34 +268,16 @@ class _SiteMembersSettingsScreenState
                   );
                 },
               ),
-              const SizedBox(height: CivicTokens.spaceLg),
-              const ThemeModeSelectorCard(),
-              const SizedBox(height: CivicTokens.spaceLg),
-              OutlinedButton.icon(
-                onPressed: () => context.go(AppRoutes.onboarding),
-                icon: const Icon(Icons.swap_horiz_rounded),
-                label: const Text('Ganti Wilayah'),
-              ),
-              const SizedBox(height: CivicTokens.spaceSm),
-              OutlinedButton.icon(
-                onPressed: () =>
-                    ref.read(authActionControllerProvider.notifier).signOut(),
-                icon: const Icon(Icons.logout_rounded),
-                label: const Text('Keluar dari Akun'),
-              ),
-              const SizedBox(height: CivicTokens.spaceSm),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: tokens.statusEmergencyText,
-                ),
-                onPressed: () => showDeleteAccountConfirmDialog(context, ref),
-                icon: const Icon(Icons.delete_forever_outlined),
-                label: const Text('Hapus Akun Permanen'),
-              ),
             ],
           ),
         ),
       ),
+    );
+
+    if (!widget.showAppBar) return body;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Anggota & Pengaturan Wilayah')),
+      body: SafeArea(child: body),
     );
   }
 }

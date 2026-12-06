@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/app.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
+import 'package:ronda_app/data/local/user_site_preferences_dao.dart';
 import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/data/services/push_notification_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
@@ -20,8 +21,16 @@ import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
+import 'package:ronda_app/presentation/admin/compliance_dashboard_screen.dart';
+import 'package:ronda_app/presentation/admin/site_members_settings_screen.dart';
+import 'package:ronda_app/presentation/admin/site_operational_settings_sheet.dart';
 import 'package:ronda_app/presentation/auth/create_site_screen.dart';
+import 'package:ronda_app/presentation/auth/site_onboarding_screen.dart';
+import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
+import 'package:ronda_app/presentation/profile/unified_profile_tab.dart';
+import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
+import 'package:ronda_app/presentation/shared/site_quick_switcher_sheet.dart';
 import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
 import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
@@ -747,7 +756,22 @@ void main() {
         await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
         await tester.pumpAndSettle();
 
-        await tester.ensureVisible(find.text('Hapus Akun Permanen'));
+        // Dismiss the join confirmation snackbar before scrolling to Hapus Akun Permanen.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        final profileScrollable = find
+            .descendant(
+              of: find.byType(UnifiedProfileTab),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.text('Hapus Akun Permanen'),
+          240,
+          scrollable: profileScrollable,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Hapus Akun Permanen'));
         await tester.pumpAndSettle();
 
@@ -1260,14 +1284,33 @@ void main() {
         await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
         await tester.pumpAndSettle();
 
+        expect(find.byType(UnifiedProfileTab), findsOneWidget);
         expect(find.text('MELATI01'), findsOneWidget);
+
+        final manageButton = find.text('Kelola Anggota & Pengaturan Wilayah');
+        await tester.ensureVisible(manageButton);
+        await tester.tap(manageButton);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SiteMembersSettingsScreen), findsOneWidget);
+        expect(find.text('Anggota & Pengaturan Wilayah'), findsOneWidget);
         expect(find.text('Rina Wijaya'), findsOneWidget);
+
+        final openSettingsButton = find.text('Ubah Pengaturan Operasional');
+        await tester.ensureVisible(openSettingsButton);
+        await tester.tap(openSettingsButton);
+        await tester.pumpAndSettle();
+        expect(find.byType(SiteOperationalSettingsSheet), findsOneWidget);
 
         final saveButton = find.text('Simpan Pengaturan Wilayah');
         await tester.ensureVisible(saveButton);
         await tester.tap(saveButton);
         await tester.pumpAndSettle();
         expect(repo.updateSettingsCalls, 1);
+
+        // Dismiss the floating save snackbar before tapping Setujui below it.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
 
         final approveButton = find.text('Setujui');
         await tester.ensureVisible(approveButton);
@@ -1565,6 +1608,291 @@ void main() {
           find.textContaining('Titik pusat: -6.17539, 106.82715'),
           findsOneWidget,
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Phase 15 Pilar 1 & 2: Default Site UX, Quick Switcher, Real Routes, Profil & PopScope', () {
+    SiteMembershipWithSite makeSite({
+      required String id,
+      required String name,
+      required SiteRole role,
+      String userId = 'u-multi',
+    }) {
+      return SiteMembershipWithSite(
+        membership: SiteMembership(
+          id: 'mem-$id',
+          siteId: id,
+          userId: userId,
+          role: role,
+          status: MembershipStatus.active,
+          unitAddress: 'Blok A1',
+          joinedAt: DateTime.utc(2026, 4, 1),
+        ),
+        site: Site(
+          id: id,
+          name: name,
+          siteType: SiteType.perumahan,
+          addressSummary: 'Jl. $name',
+          inviteCode: 'INV${id.toUpperCase()}',
+          requireJoinApproval: true,
+          centerLat: -6.2,
+          centerLng: 106.8,
+          defaultGeofenceMeters: 30,
+          sosEscalationMinutes: 3,
+          createdBy: 'admin-1',
+          createdAt: DateTime.utc(2026, 4, 1),
+        ),
+      );
+    }
+
+    testWidgets(
+      'Multi-site cold start lands on overhauled SiteOnboardingScreen, saves default site, and auto-enters on next launch',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final dao = UserSitePreferencesDao.inMemory();
+        final site1 = makeSite(
+          id: 'site-1',
+          name: 'Perumahan Melati',
+          role: SiteRole.resident,
+        );
+        final site2 = makeSite(
+          id: 'site-2',
+          name: 'Perumahan Cendana',
+          role: SiteRole.admin,
+        );
+
+        final repo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'u-multi',
+            email: 'multi@ronda.id',
+          ),
+          initialProfile: UserProfile(
+            id: 'u-multi',
+            fullName: 'Pak Hendra',
+            phoneWhatsapp: '081234560000',
+            createdAt: DateTime.utc(2026, 4, 1),
+          ),
+          initialSites: [site1, site2],
+        );
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              userSitePreferencesDaoProvider.overrideWithValue(dao),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SiteOnboardingScreen), findsOneWidget);
+        expect(find.text('Wilayah Anda'), findsOneWidget);
+        expect(find.text('Tambah atau Gabung Wilayah'), findsOneWidget);
+        // Wilayah Anda appears ABOVE Tambah atau Gabung Wilayah.
+        expect(
+          tester.getTopLeft(find.text('Wilayah Anda')).dy,
+          lessThan(tester.getTopLeft(find.text('Tambah atau Gabung Wilayah')).dy),
+        );
+        // No AppBar logout icon; Keluar dari Akun sits at the bottom.
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byIcon(Icons.logout_rounded),
+          ),
+          findsNothing,
+        );
+        expect(find.text('Keluar dari Akun'), findsOneWidget);
+        // Default-checked checkbox for >= 2 active sites without default.
+        expect(find.text('Jadikan sebagai wilayah utama saya'), findsOneWidget);
+        final checkbox = tester.widget<CheckboxListTile>(
+          find.byType(CheckboxListTile),
+        );
+        expect(checkbox.value, isTrue);
+
+        // Tap Perumahan Cendana -> saves default + enters Admin home.
+        await tester.tap(find.text('Perumahan Cendana'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(V3FloatingPillDock), findsOneWidget);
+        expect(find.text('Perumahan Cendana'), findsOneWidget);
+        expect((await dao.getPreferences('u-multi'))?.defaultSiteId, 'site-2');
+
+        // Cold restart with same SQLite DAO auto-enters Perumahan Cendana directly.
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              userSitePreferencesDaoProvider.overrideWithValue(dao),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SiteOnboardingScreen), findsNothing);
+        expect(find.byType(V3FloatingPillDock), findsOneWidget);
+        expect(find.text('Perumahan Cendana'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'RoleShell Quick Switcher, pushed /onboarding back navigation, PopScope tab back, and UnifiedProfileTab real routes work cleanly',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+        final dao = UserSitePreferencesDao.inMemory();
+        await dao.saveDefaultSite(userId: 'u-multi', siteId: 'site-2');
+
+        final site1 = makeSite(
+          id: 'site-1',
+          name: 'Perumahan Melati',
+          role: SiteRole.officer,
+        );
+        final site2 = makeSite(
+          id: 'site-2',
+          name: 'Perumahan Cendana',
+          role: SiteRole.admin,
+        );
+        final repo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'u-multi',
+            email: 'admin@ronda.id',
+          ),
+          initialProfile: UserProfile(
+            id: 'u-multi',
+            fullName: 'Pak Hendra',
+            phoneWhatsapp: '081234560000',
+            defaultSiteId: 'site-2',
+            createdAt: DateTime.utc(2026, 4, 1),
+          ),
+          initialSites: [site1, site2],
+        );
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(repo),
+              userSitePreferencesDaoProvider.overrideWithValue(dao),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Tappable AppBar header opens SiteQuickSwitcherSheet.
+        expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('role-shell-site-switcher')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(SiteQuickSwitcherSheet), findsOneWidget);
+        expect(find.text('Pilih & Atur Wilayah'), findsOneWidget);
+
+        // Star site-1 as new default inside Quick Switcher.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('quick-switcher-star-site-1')),
+        );
+        await tester.pumpAndSettle();
+        expect((await dao.getPreferences('u-multi'))?.defaultSiteId, 'site-1');
+
+        // Push /onboarding via Kelola Semua Wilayah and pop back safely without redirect loop.
+        await tester.ensureVisible(find.text('Kelola Semua Wilayah'));
+        await tester.tap(find.text('Kelola Semua Wilayah'));
+        await tester.pumpAndSettle();
+        expect(find.byType(SiteOnboardingScreen), findsOneWidget);
+        expect(find.byType(BackButton), findsOneWidget);
+
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.byType(V3FloatingPillDock), findsOneWidget);
+
+        // 2. PopScope returns from Peta tab (index 1) to Beranda (index 0) on system Back.
+        await tester.tap(find.byKey(const ValueKey<String>('dock-tab-peta')));
+        await tester.pumpAndSettle();
+        expect(find.text('Peta'), findsOneWidget);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Beranda'), findsOneWidget);
+
+        // 3. Open UnifiedProfileTab for Admin: edit profile + push real GoRouter routes.
+        await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
+        await tester.pumpAndSettle();
+        expect(find.byType(UnifiedProfileTab), findsOneWidget);
+        expect(find.text('Profil Pribadi'), findsOneWidget);
+        expect(find.text('Wilayah Aktif & Wilayah Utama'), findsOneWidget);
+        expect(find.text('Pintasan Layanan & Pengawasan'), findsOneWidget);
+        expect(find.text('Diagnostik Notifikasi Darurat'), findsOneWidget);
+
+        // Admin can edit and save personal profile.
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Nama Lengkap'),
+          'Hendra Wijaya',
+        );
+        await tester.ensureVisible(find.text('Simpan Profil'));
+        await tester.tap(find.text('Simpan Profil'));
+        await tester.pumpAndSettle();
+        expect((await repo.fetchMyProfile())?.fullName, 'Hendra Wijaya');
+
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        // Push /reports?tab=sos and pop back.
+        final sosShortcut = find.text('Riwayat Darurat SOS');
+        await tester.ensureVisible(sosShortcut);
+        await tester.tap(sosShortcut);
+        await tester.pumpAndSettle();
+        expect(find.byType(ReportsHubScreen), findsOneWidget);
+        expect(find.text('Laporan & Titip Rumah'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        // Push /admin/audit and pop back.
+        final auditShortcut = find.text('Audit Patroli Pos');
+        await tester.ensureVisible(auditShortcut);
+        await tester.tap(auditShortcut);
+        await tester.pumpAndSettle();
+        expect(find.byType(AdminAuditListScreen), findsOneWidget);
+        expect(find.text('Audit Patroli Pos'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        // Push /admin/compliance and pop back.
+        final complianceShortcut = find.text('Rekap & Ekspor Kepatuhan');
+        await tester.ensureVisible(complianceShortcut);
+        await tester.tap(complianceShortcut);
+        await tester.pumpAndSettle();
+        expect(find.byType(ComplianceDashboardScreen), findsOneWidget);
+        expect(find.text('Kepatuhan & Ekspor'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        // 4. Switch to Officer site via Quick Switcher and confirm UnifiedProfileTab hides Admin-only controls.
+        await tester.tap(
+          find.byKey(const ValueKey<String>('role-shell-site-switcher')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Perumahan Melati'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
+        await tester.pumpAndSettle();
+        expect(find.byType(UnifiedProfileTab), findsOneWidget);
+        expect(find.text('Laporan Lingkungan & Titip Rumah'), findsOneWidget);
+        expect(find.text('Riwayat Darurat SOS'), findsOneWidget);
+        expect(find.text('Kelola Anggota & Pengaturan Wilayah'), findsNothing);
+        expect(find.text('Audit Patroli Pos'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

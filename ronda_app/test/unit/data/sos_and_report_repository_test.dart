@@ -1069,15 +1069,23 @@ void main() {
     });
 
     testWidgets(
-      'watchSosRows uses unique Realtime channel names and runs 5s fallback polling only while active SOS rows exist',
+      'watchSosRows uses unique Realtime channels, dual-cadence 4s/10s polling for activeOnly, and stops when history is idle',
       (tester) async {
         final client = _RecordingSupabaseClient();
-        var fetchCount = 0;
-        var currentRows = <Map<String, dynamic>>[
+        var activeFetchCount = 0;
+        var historyFetchCount = 0;
+        var activeRows = <Map<String, dynamic>>[
           <String, dynamic>{
             'id': 'sos-live-1',
             'site_id': 'site-1',
             'status': 'open',
+          },
+        ];
+        var historyRows = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-hist-1',
+            'site_id': 'site-1',
+            'status': 'resolved',
           },
         ];
 
@@ -1088,13 +1096,18 @@ void main() {
             required bool activeOnly,
             required int limit,
           }) async {
-            fetchCount++;
-            return currentRows;
+            if (activeOnly) {
+              activeFetchCount++;
+              return activeRows;
+            }
+            historyFetchCount++;
+            return historyRows;
           },
         );
 
         final firstEvents = <List<Map<String, dynamic>>>[];
         final secondEvents = <List<Map<String, dynamic>>>[];
+        final historyEvents = <List<Map<String, dynamic>>>[];
 
         final sub1 = dataSource
             .watchSosRows(siteId: 'site-1', activeOnly: true)
@@ -1102,18 +1115,25 @@ void main() {
         final sub2 = dataSource
             .watchSosRows(siteId: 'site-1', activeOnly: true)
             .listen(secondEvents.add);
+        final historySub = dataSource
+            .watchSosRows(siteId: 'site-1', activeOnly: false)
+            .listen(historyEvents.add);
 
         await tester.pump();
 
-        expect(client.createdChannels, hasLength(2));
+        expect(client.createdChannels, hasLength(3));
         final firstChannel = client.createdChannels[0];
         final secondChannel = client.createdChannels[1];
+        final historyChannel = client.createdChannels[2];
         expect(firstChannel.name, startsWith('sos_events:site-1:active:'));
         expect(secondChannel.name, startsWith('sos_events:site-1:active:'));
+        expect(historyChannel.name, startsWith('sos_events:site-1:history:'));
         expect(firstChannel.name, isNot(secondChannel.name));
         expect(firstChannel.subscribed, isTrue);
         expect(secondChannel.subscribed, isTrue);
-        expect(fetchCount, 2);
+        expect(historyChannel.subscribed, isTrue);
+        expect(activeFetchCount, 2);
+        expect(historyFetchCount, 1);
 
         // Cancelling sub1 removes only its own channel and keeps sub2 subscribed.
         await sub1.cancel();
@@ -1121,49 +1141,167 @@ void main() {
         expect(client.removedChannelNames, [firstChannel.name]);
         expect(secondChannel.removed, isFalse);
 
-        // While an active row exists, sub2 polls every 5 seconds.
-        final countBeforePoll = fetchCount;
-        await tester.pump(const Duration(seconds: 5));
-        expect(fetchCount, countBeforePoll + 1);
+        // While an active row exists, sub2 polls every 4 seconds (not at 3s).
+        final countBeforeActivePoll = activeFetchCount;
+        await tester.pump(const Duration(seconds: 3));
+        expect(activeFetchCount, countBeforeActivePoll);
+        await tester.pump(const Duration(seconds: 1));
+        expect(activeFetchCount, countBeforeActivePoll + 1);
 
-        // Transition to resolved stops the 5-second fallback timer cleanly.
-        currentRows = <Map<String, dynamic>>[
-          <String, dynamic>{
-            'id': 'sos-live-1',
-            'site_id': 'site-1',
-            'status': 'resolved',
-          },
-        ];
-        await tester.pump(const Duration(seconds: 5));
-        final countAfterResolved = fetchCount;
-        expect(secondEvents.last.single['status'], 'resolved');
+        // Transition to idle (no active rows) switches activeOnly stream to 10s watchdog polling.
+        activeRows = const <Map<String, dynamic>>[];
+        await tester.pump(const Duration(seconds: 4));
+        final countAfterIdle = activeFetchCount;
+        expect(secondEvents.last, isEmpty);
 
-        await tester.pump(const Duration(seconds: 15));
-        expect(fetchCount, countAfterResolved);
+        // No poll at 4s or 9s while idle; watchdog fires at 10s.
+        await tester.pump(const Duration(seconds: 9));
+        expect(activeFetchCount, countAfterIdle);
 
-        // A Realtime change that brings back an active SOS restarts 5s polling.
-        currentRows = <Map<String, dynamic>>[
+        // New active SOS appears while WebSocket is silent; 10s watchdog detects it and returns to 4s cadence.
+        activeRows = <Map<String, dynamic>>[
           <String, dynamic>{
             'id': 'sos-live-2',
+            'site_id': 'site-1',
+            'status': 'open',
+          },
+        ];
+        await tester.pump(const Duration(seconds: 1));
+        final countAfterWatchdog = activeFetchCount;
+        expect(countAfterWatchdog, countAfterIdle + 1);
+        expect(secondEvents.last.single['id'], 'sos-live-2');
+
+        await tester.pump(const Duration(seconds: 4));
+        expect(activeFetchCount, countAfterWatchdog + 1);
+
+        // History stream with no active rows never polled during all elapsed time.
+        expect(historyFetchCount, 1);
+
+        // Realtime change on history stream with an active row starts 4s polling, then stops once resolved.
+        historyRows = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-hist-active',
             'site_id': 'site-1',
             'status': 'on_scene',
           },
         ];
-        secondChannel.emitChange();
+        historyChannel.emitChange();
         await tester.pump();
-        final countAfterReopen = fetchCount;
-        expect(countAfterReopen, countAfterResolved + 1);
+        expect(historyFetchCount, 2);
 
-        await tester.pump(const Duration(seconds: 5));
-        expect(fetchCount, countAfterReopen + 1);
+        historyRows = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-hist-active',
+            'site_id': 'site-1',
+            'status': 'resolved',
+          },
+        ];
+        await tester.pump(const Duration(seconds: 4));
+        expect(historyFetchCount, 3);
 
-        // Cancelling while active cancels both timer and channel with zero leaks.
+        await tester.pump(const Duration(seconds: 20));
+        expect(historyFetchCount, 3);
+
+        // Cancelling remaining subscriptions tears down timers and channels with zero leaks.
+        final countBeforeCancel = activeFetchCount;
         await sub2.cancel();
-        await tester.pump(const Duration(seconds: 10));
+        await historySub.cancel();
+        await tester.pump(const Duration(seconds: 15));
+        expect(activeFetchCount, countBeforeCancel);
         expect(client.removedChannelNames, [
           firstChannel.name,
           secondChannel.name,
+          historyChannel.name,
         ]);
+      },
+    );
+
+    testWidgets(
+      'watchSosRows prevents overlapping fetches while in flight and cancels cleanly mid-fetch',
+      (tester) async {
+        final client = _RecordingSupabaseClient();
+        var fetchCalls = 0;
+        var inFlight = 0;
+        var maxConcurrent = 0;
+        Completer<List<Map<String, dynamic>>>? slowFetch;
+
+        final dataSource = SupabaseSosRepository.createRemoteDataSourceForTest(
+          client: client,
+          sosRowsFetcher: ({
+            required String siteId,
+            required bool activeOnly,
+            required int limit,
+          }) async {
+            fetchCalls++;
+            inFlight++;
+            if (inFlight > maxConcurrent) {
+              maxConcurrent = inFlight;
+            }
+            try {
+              if (slowFetch != null) {
+                final pending = slowFetch!;
+                slowFetch = null;
+                return await pending.future;
+              }
+              return const <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'sos-slow-1',
+                  'site_id': 'site-1',
+                  'status': 'open',
+                },
+              ];
+            } finally {
+              inFlight--;
+            }
+          },
+        );
+
+        final sub = dataSource
+            .watchSosRows(siteId: 'site-1', activeOnly: true)
+            .listen((_) {});
+        await tester.pump();
+        expect(fetchCalls, 1);
+
+        // Next 4s tick starts a slow fetch; a second tick at 8s must not stack concurrently.
+        final pendingFetch = Completer<List<Map<String, dynamic>>>();
+        slowFetch = pendingFetch;
+        await tester.pump(const Duration(seconds: 4));
+        expect(fetchCalls, 2);
+        expect(inFlight, 1);
+
+        await tester.pump(const Duration(seconds: 4));
+        expect(fetchCalls, 2);
+        expect(maxConcurrent, 1);
+
+        // Complete slow fetch and verify next 4s tick runs normally.
+        pendingFetch.complete(const <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-slow-1',
+            'site_id': 'site-1',
+            'status': 'open',
+          },
+        ]);
+        await tester.pump();
+        expect(inFlight, 0);
+
+        await tester.pump(const Duration(seconds: 4));
+        expect(fetchCalls, 3);
+
+        // Cancelling mid-fetch leaves zero timers running after completion.
+        final midCancelFetch = Completer<List<Map<String, dynamic>>>();
+        slowFetch = midCancelFetch;
+        await tester.pump(const Duration(seconds: 4));
+        expect(fetchCalls, 4);
+        await sub.cancel();
+        midCancelFetch.complete(const <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-slow-1',
+            'site_id': 'site-1',
+            'status': 'open',
+          },
+        ]);
+        await tester.pump(const Duration(seconds: 10));
+        expect(fetchCalls, 4);
       },
     );
   });

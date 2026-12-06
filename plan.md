@@ -367,6 +367,37 @@
 
 ---
 
+## Phase 13: Firebase FCM Push Reliability & Multi-Account Token Ownership (`P13`)
+
+> **Goal:** Fix all 4 root causes preventing live Firebase Cloud Messaging (FCM) server push notifications from arriving on physical Android devices (including when the app is terminated/killed): (1) replace `messaging.onRegistered` (22-char Firebase Installation ID) with real FCM Registration Token retrieval (`getToken()` + `onTokenRefresh`), (2) automatically sync the device FCM token after logging in from Unregistered Guest mode and on app resume, (3) resolve `device_tokens` RLS collision when switching accounts on 1 physical phone via `SECURITY DEFINER` claim/unregister RPCs (`0010`) plus pre-logout cleanup, and (4) register `@pragma('vm:entry-point')` background isolate handler and extend `dispatch-sos-alert` Edge Function to push SOS response status transitions (`acknowledged`, `on_scene`, `resolved`, `cancelled_false_alarm`) while excluding self-reporter alarms.
+>
+> **Merge & Branch Policy:**
+> - `P13-T01` and `P13-T02` have non-overlapping `files` lists, run in parallel, and merge into `main` once `flutter analyze` (0 issues), `flutter test`, `supabase db push`, and `supabase functions deploy` pass.
+> - `P13-T03` syncs latest `main` into `feat/role-escalation-base-warga-sos` (PR #54) with all tests passing while strictly keeping PR #54 **OPEN** (never merge to `main`).
+
+### `P13-T01` : Migration 0010 (Device Token Claim RPC), Status-Transition FCM Edge Function & Repo Wiring
+- **Role:** Back End (`Jim`)
+- **Needs:** None
+- **Files:** `ronda_app/supabase/migrations/0010_fcm_device_token_claim_rpc.sql`, `ronda_app/supabase/functions/dispatch-sos-alert/index.ts`, `ronda_app/supabase/README.md`, `ronda_app/lib/data/repositories/supabase_sos_repository.dart`, `ronda_app/test/unit/data/sos_and_report_repository_test.dart`
+- **Description:** Author idempotent migration `0010_fcm_device_token_claim_rpc.sql` (`register_my_device_token` and `unregister_my_device_token` `SECURITY DEFINER` RPCs) and push to `mycdwryuxtapcaxpvxas`. Update and deploy `dispatch-sos-alert` Edge Function to `mycdwryuxtapcaxpvxas` supporting all SOS statuses (`open` excluding self-reporter, `is_escalation`, `acknowledged`, `on_scene`, `resolved`, `cancelled_false_alarm` excluding caller). Wire `SupabaseSosRepository` to call the claim/unregister RPCs and best-effort `invokeDispatchSosAlert` on status mutations, with unit tests.
+- **Done when:** Migration `0010` pushed and `dispatch-sos-alert` deployed on `mycdwryuxtapcaxpvxas`, `flutter analyze` (0 issues) and `flutter test` pass, and PR is opened against `main`.
+
+### `P13-T02` : Real FCM Registration Token (`getToken`/`onTokenRefresh`), Post-Login & Logout Sync & Background Handler
+- **Role:** Front End (`Dwight`) *(runs in parallel with `P13-T01`)*
+- **Needs:** None
+- **Files:** `ronda_app/lib/main.dart`, `ronda_app/lib/data/services/push_notification_service.dart`, `ronda_app/lib/providers/auth_site_providers.dart`, `ronda_app/lib/presentation/shared/role_shell.dart`, `ronda_app/test/widget/sos_flow_test.dart`, `ronda_app/test/widget/auth_onboarding_test.dart`
+- **Description:** Export top-level `@pragma('vm:entry-point')` `firebaseMessagingBackgroundHandler` and register it in `main.dart`. Switch `PushNotificationService` from `onRegistered`/`register` to `getToken()` + `onTokenRefresh` (with targeted `// ignore: deprecated_member_use`), cache device token, add `syncTokenForCurrentUser`, wire post-login (`authSessionProvider`) & `onResume` token sync in `RoleShell`, call `unregisterCurrentToken` before `signOut()` and `deleteMyAccount()` in `AuthSiteController`, and add regression tests for Guest -> Login sync and Account A -> Logout -> Account B re-claim.
+- **Done when:** `flutter analyze` exits 0 with 0 warnings, `flutter test` passes 100% with 0 leaked timers, UI files stay `<= 350` lines, and PR is opened against `main`.
+
+### `P13-T03` : Sync Branch `feat/role-escalation-base-warga-sos` with Phase 13 FCM Fixes (DO NOT MERGE PR #54)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P13-T01`, `P13-T02`
+- **Files:** `ronda_app/lib/main.dart`, `ronda_app/lib/data/services/push_notification_service.dart`, `ronda_app/lib/providers/auth_site_providers.dart`, `ronda_app/lib/presentation/shared/role_shell.dart`, `ronda_app/lib/data/repositories/supabase_sos_repository.dart`, `ronda_app/test/unit/data/sos_and_report_repository_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`, `ronda_app/test/widget/auth_onboarding_test.dart`
+- **Description:** Merge latest `origin/main` into `feat/role-escalation-base-warga-sos` (PR #54), verify `flutter analyze` (0 issues) and `flutter test` pass 100%, push to `origin/feat/role-escalation-base-warga-sos`, and keep PR #54 strictly **OPEN** (never merge to `main`).
+- **Done when:** `origin/main` is an ancestor of `origin/feat/role-escalation-base-warga-sos`, `flutter analyze` and `flutter test` pass 100%, and PR #54 remains `OPEN`.
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

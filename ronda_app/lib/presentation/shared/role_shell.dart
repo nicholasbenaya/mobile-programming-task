@@ -46,7 +46,6 @@ class _RoleShellState extends ConsumerState<RoleShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       final pushService = ref.read(pushNotificationServiceProvider);
-      final wasFcmInitialized = pushService.isFcmInitialized;
       await pushService.initialize(
         sosRepository: ref.read(sosRepositoryProvider),
         onOpenSosRoute: (route) {
@@ -56,9 +55,10 @@ class _RoleShellState extends ConsumerState<RoleShell> {
         },
       );
       if (!mounted) return;
-      if (wasFcmInitialized) {
-        _syncTokenIfAuthenticated();
-      }
+      // initialize() attempts token registration before returning, but that can
+      // race auth restoration. Retry once the authenticated shell is mounted so
+      // this device is present in device_tokens for background FCM delivery.
+      _syncTokenIfAuthenticated();
     });
   }
 

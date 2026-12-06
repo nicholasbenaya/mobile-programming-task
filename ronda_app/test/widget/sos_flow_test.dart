@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -18,6 +20,9 @@ import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
 import 'package:ronda_app/presentation/shared/role_shell.dart';
+import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
+import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
+import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
 import 'package:ronda_app/presentation/sos/resident_home_sos_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
@@ -335,6 +340,21 @@ SosEvent _activeSos() => SosEvent(
   triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
   reporterName: 'Warga Blok C4',
 );
+
+double _relativeLuminance(Color color) {
+  double linearize(double channel) => channel <= 0.03928
+      ? channel / 12.92
+      : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * linearize(color.r) +
+      0.7152 * linearize(color.g) +
+      0.0722 * linearize(color.b);
+}
+
+double _contrastRatio(Color foreground, Color background) {
+  final l1 = _relativeLuminance(foreground);
+  final l2 = _relativeLuminance(background);
+  return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
+}
 
 void main() {
   test(
@@ -753,6 +773,275 @@ void main() {
       await tester.pumpAndSettle();
       expect(tappedSos?.id, 'sos-42');
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Regression (Bug #3): ActiveSosBanner Buka Pelacak passes WCAG AA (>= 4.5:1) in Light and Dark at 360x800 with zero overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      for (final mode in <(String, ThemeData)>[
+        ('Light', AppTheme.light()),
+        ('Dark', AppTheme.dark()),
+      ]) {
+        final sosRepo = _FakeSosRepository(initialEvents: [_activeSos()]);
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [sosRepositoryProvider.overrideWithValue(sosRepo)],
+            child: MaterialApp(
+              theme: mode.$2,
+              home: const Scaffold(
+                body: ActiveSosBanner(siteId: 'site-1', role: SiteRole.officer),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull, reason: mode.$1);
+        final btnFinder = find.widgetWithText(OutlinedButton, 'Buka Pelacak');
+        expect(btnFinder, findsOneWidget, reason: mode.$1);
+        expect(tester.getRect(btnFinder).right, lessThanOrEqualTo(360));
+
+        final textFinder = find.text('Buka Pelacak');
+        final textElement = tester.element(textFinder);
+        final textWidget = tester.widget<Text>(textFinder);
+        final resolvedFg =
+            textWidget.style?.color ?? DefaultTextStyle.of(textElement).style.color!;
+        final btnMaterial = tester.widget<Material>(
+          find.descendant(of: btnFinder, matching: find.byType(Material)).first,
+        );
+        final resolvedBg = btnMaterial.color!;
+        final ratio = _contrastRatio(resolvedFg, resolvedBg);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(4.5),
+          reason: '${mode.$1} Buka Pelacak contrast ratio was $ratio',
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'Regression (Bug #4): Officer RoleShell opens OfficerSosProfileTab on Wilayah tab and Darurat SOS pill, and Crimson hero keeps checklist visible',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final officerMembership = _membership(SiteRole.officer, 'off-1');
+      final checkpoint = Checkpoint(
+        id: 'cp-1',
+        siteId: 'site-1',
+        code: 'POS-01',
+        name: 'Gerbang Utama',
+        description: '',
+        latitude: -6.2,
+        longitude: 106.8166,
+        radiusMeters: 30,
+        sortOrder: 1,
+        qrTokenVersion: 1,
+        isActive: true,
+        createdAt: DateTime.utc(2026, 4, 1),
+      );
+
+      // 1. Without active SOS: Darurat SOS quick pill and Wilayah dock tab open OfficerSosProfileTab.
+      final emptySosRepo = _FakeSosRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'off-1', email: 'off@ronda.id'),
+                [officerMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            sosRepositoryProvider.overrideWithValue(emptySosRepo),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value([checkpoint])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const RoleShell(role: SiteRole.officer),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Darurat SOS'), findsOneWidget);
+      await tester.tap(find.text('Darurat SOS'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(OfficerSosProfileTab), findsOneWidget);
+      expect(find.text('Antrean Darurat Aktif (0)'), findsOneWidget);
+      expect(find.byType(SosHoldButton), findsOneWidget);
+      expect(find.text('Profil & Tema'), findsOneWidget);
+
+      await tester.tap(find.text('Beranda'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wilayah'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OfficerSosProfileTab), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 2. With active SOS: Crimson hero shows SOS Aktif + Tanggapi Darurat SOS and keeps checklist visible.
+      final activeSosRepo = _FakeSosRepository(initialEvents: [_activeSos()]);
+      final router = GoRouter(
+        initialLocation: AppRoutes.officerHome,
+        routes: [
+          GoRoute(
+            path: AppRoutes.officerHome,
+            builder: (_, _) => const RoleShell(role: SiteRole.officer),
+          ),
+          GoRoute(
+            path: AppRoutes.sosDetailPattern,
+            builder: (_, state) =>
+                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'off-1', email: 'off@ronda.id'),
+                [officerMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            sosRepositoryProvider.overrideWithValue(activeSosRepo),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value([checkpoint])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.dark(),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final hero = tester.widget<V3AmbientHeroCard>(
+        find.byType(V3AmbientHeroCard),
+      );
+      expect(hero.mood, V3HeroMood.activeSosCrimson);
+      expect(find.text('SOS Aktif: Kebakaran · Warga Blok C4'), findsOneWidget);
+      expect(find.text('Tanggapi Darurat SOS'), findsOneWidget);
+      expect(find.text('Gerbang Utama'), findsOneWidget);
+
+      await tester.tap(find.text('Tanggapi Darurat SOS'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Regression (Bug #4): SosDetailTrackerScreen renders single Selesaikan SOS FilledButton when onScene in Light and Dark',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final officerMembership = _membership(SiteRole.officer, 'off-1');
+      final onSceneSos = SosEvent(
+        id: 'sos-42',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: SosCategory.kebakaran,
+        tier: SosTier.regu,
+        broadcastRadiusMeters: 200,
+        latitude: -6.2005,
+        longitude: 106.8171,
+        addressNote: 'Blok C4 No. 12',
+        note: 'Asap tebal dari gardu samping rumah.',
+        status: SosStatus.onScene,
+        triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+        acknowledgedAt: DateTime.utc(2026, 4, 21, 15, 1),
+        onSceneAt: DateTime.utc(2026, 4, 21, 15, 3),
+        responderId: 'off-1',
+        responderName: 'Petugas Jaga A',
+        reporterName: 'Warga Blok C4',
+      );
+
+      for (final mode in <(String, ThemeData)>[
+        ('Light', AppTheme.light()),
+        ('Dark', AppTheme.dark()),
+      ]) {
+        final sosRepo = _FakeSosRepository(initialEvents: [onSceneSos]);
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              activeMembershipProvider.overrideWithValue(officerMembership),
+              sosRepositoryProvider.overrideWithValue(sosRepo),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: MaterialApp(
+              theme: mode.$2,
+              home: const MediaQuery(
+                data: MediaQueryData(
+                  size: Size(360, 800),
+                  padding: EdgeInsets.only(bottom: 24),
+                  viewPadding: EdgeInsets.only(bottom: 24),
+                ),
+                child: SosDetailTrackerScreen(sosId: 'sos-42'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final trackerScrollable = find
+            .descendant(
+              of: find.byType(SosDetailTrackerScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.text('Selesaikan SOS'),
+          150,
+          scrollable: trackerScrollable,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Selesaikan SOS'), findsOneWidget, reason: mode.$1);
+        expect(
+          find.ancestor(
+            of: find.text('Selesaikan SOS'),
+            matching: find.byWidgetPredicate((w) => w is FilledButton),
+          ),
+          findsOneWidget,
+          reason: mode.$1,
+        );
+        expect(
+          find.ancestor(
+            of: find.text('Selesaikan SOS'),
+            matching: find.byWidgetPredicate((w) => w is OutlinedButton),
+          ),
+          findsNothing,
+          reason: mode.$1,
+        );
+        expect(tester.takeException(), isNull, reason: mode.$1);
+      }
     },
   );
 }

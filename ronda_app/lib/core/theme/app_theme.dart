@@ -2,6 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:ronda_app/core/theme/app_colors.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 
+/// Disables Android 12+ rubber-band overscroll stretch in favor of crisp clamping scroll.
+class CivicScrollBehavior extends MaterialScrollBehavior {
+  const CivicScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const ClampingScrollPhysics();
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
+}
+
 /// Builds V3 System Black & White Material 3 Light and Dark themes for RondaDigital.
 abstract final class AppTheme {
   static const String sansFontFamily = 'Plus Jakarta Sans';
@@ -184,13 +200,21 @@ abstract final class AppTheme {
             EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           ),
           shape: const WidgetStatePropertyAll(pillShape),
-          backgroundColor: WidgetStatePropertyAll(tokens.surface),
-          foregroundColor: WidgetStatePropertyAll(tokens.inkPrimary),
+          backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return tokens.inkSecondary;
+            }
+            return tokens.inkPrimary;
+          }),
           side: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.focused)) {
               return focusSide;
             }
-            return BorderSide.none;
+            if (states.contains(WidgetState.disabled)) {
+              return BorderSide(color: tokens.borderHairline, width: 1);
+            }
+            return BorderSide(color: tokens.borderInteractive, width: 1);
           }),
           textStyle: WidgetStatePropertyAll(textTheme.labelLarge),
         ),

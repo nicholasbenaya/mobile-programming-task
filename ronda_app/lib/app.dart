@@ -47,6 +47,7 @@ class RondaApp extends ConsumerWidget {
       return MaterialApp(
         title: 'RondaDigital',
         debugShowCheckedModeBanner: false,
+        scrollBehavior: const CivicScrollBehavior(),
         locale: defaultLocale,
         supportedLocales: appSupportedLocales,
         localizationsDelegates: appLocalizationsDelegates,
@@ -61,6 +62,7 @@ class RondaApp extends ConsumerWidget {
       return MaterialApp(
         title: 'RondaDigital',
         debugShowCheckedModeBanner: false,
+        scrollBehavior: const CivicScrollBehavior(),
         locale: defaultLocale,
         supportedLocales: appSupportedLocales,
         localizationsDelegates: appLocalizationsDelegates,
@@ -75,6 +77,7 @@ class RondaApp extends ConsumerWidget {
     return MaterialApp.router(
       title: 'RondaDigital',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const CivicScrollBehavior(),
       locale: defaultLocale,
       supportedLocales: appSupportedLocales,
       localizationsDelegates: appLocalizationsDelegates,

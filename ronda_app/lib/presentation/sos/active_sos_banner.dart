@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/router/app_router.dart';
+import 'package:ronda_app/core/theme/app_colors.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
@@ -76,12 +77,20 @@ class ActiveSosBanner extends ConsumerWidget {
             const SizedBox(width: CivicTokens.spaceSm),
             OutlinedButton(
               style: OutlinedButton.styleFrom(
-                foregroundColor: tokens.onStatusEmergency,
-                side: BorderSide(color: tokens.onStatusEmergency),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                backgroundColor: AppColors.ambientSosCtaBg,
+                foregroundColor: AppColors.ambientSosCtaFg,
+                side: BorderSide.none,
+                minimumSize: const Size(0, 40),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
               ),
               onPressed: () => context.go(AppRoutes.sosDetail(primarySos.id)),
-              child: const Text('Buka Pelacak'),
+              child: const Text(
+                'Buka Pelacak',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),

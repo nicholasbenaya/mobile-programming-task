@@ -67,24 +67,15 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
   }
 
   Future<void> _openSheet(Widget child) => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (_) => child,
+    context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => child,
   );
 
   Future<void> _launchScan(List<Checkpoint> checkpoints, [Checkpoint? expected]) async {
     final outcome = await Navigator.of(context).push<CheckinSubmitOutcome>(
-      MaterialPageRoute<CheckinSubmitOutcome>(
-        builder: (_) => QrScanScreen(site: _site, checkpoints: checkpoints, expectedCheckpoint: expected),
-      ),
+      MaterialPageRoute<CheckinSubmitOutcome>(builder: (_) => QrScanScreen(site: _site, checkpoints: checkpoints, expectedCheckpoint: expected)),
     );
     if (!mounted || outcome == null) return;
-    _showSnack(
-      outcome.isQueuedOffline
-          ? 'Check-in tersimpan di antrean tanpa sinyal. Akan dikirim otomatis saat terhubung.'
-          : 'Check-in pos berhasil dikirim dan tercatat.',
-    );
+    _showSnack(outcome.isQueuedOffline ? 'Check-in tersimpan di antrean tanpa sinyal. Akan dikirim otomatis saat terhubung.' : 'Check-in pos berhasil dikirim dan tercatat.');
   }
 
   Future<void> _triggerResidentSos() async {
@@ -92,11 +83,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
     setState(() => _isTriggeringSos = true);
     try {
       final created = await ref.read(sosActionControllerProvider.notifier).triggerSos(
-        siteId: _site.id,
-        category: _sosCategory,
-        latitude: loc?.latitude ?? _site.centerLat,
-        longitude: loc?.longitude ?? _site.centerLng,
-        addressNote: widget.activeMembership.membership.unitAddress,
+        siteId: _site.id, category: _sosCategory, latitude: loc?.latitude ?? _site.centerLat, longitude: loc?.longitude ?? _site.centerLng, addressNote: widget.activeMembership.membership.unitAddress,
       );
       if (mounted) context.go(AppRoutes.sosDetail(created.id));
     } catch (error) {
@@ -128,9 +115,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
 
     final profile = ref.watch(myProfileProvider).asData?.value;
     final user = ref.watch(authSessionProvider).asData?.value;
-    final displayName = (profile?.fullName.trim().isNotEmpty ?? false)
-        ? profile!.fullName.trim()
-        : (user?.email.split('@').first ?? _role.labelId);
+    final displayName = (profile?.fullName.trim().isNotEmpty ?? false) ? profile!.fullName.trim() : (user?.email.split('@').first ?? _role.labelId);
 
     final checkpoints = ref.watch(siteCheckpointsProvider((siteId: _site.id, activeOnly: true))).asData?.value ?? const <Checkpoint>[];
     final activeSos = ref.watch(activeSosEventsProvider(_site.id)).asData?.value ?? const <SosEvent>[];
@@ -143,13 +128,8 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
         : const <PatrolCheckin>[];
 
     final rounds = PatrolRoundEngine.evaluateRange(
-      startUtc: currentWindow.startUtc.subtract(const Duration(hours: 8)),
-      endUtcExclusive: currentWindow.endUtc,
-      checkpoints: checkpoints,
-      emptyHouseWatches: _role.isStaff ? watches : const <EmptyHouseWatch>[],
-      checkins: checkins,
-      nowUtc: nowUtc,
-      config: roundConfig,
+      startUtc: currentWindow.startUtc.subtract(const Duration(hours: 8)), endUtcExclusive: currentWindow.endUtc,
+      checkpoints: checkpoints, emptyHouseWatches: _role.isStaff ? watches : const <EmptyHouseWatch>[], checkins: checkins, nowUtc: nowUtc, config: roundConfig,
     );
     final currentRound = rounds.isNotEmpty
         ? rounds.last
@@ -164,12 +144,9 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('Halo, $displayName', style: textTheme.headlineMedium),
-          Text(
-            '${_site.name} · ${currentWindow.isPeakNight ? 'Jam Rawan (1 Jam)' : 'Ronde Normal (2 Jam)'}',
-            style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
-          ),
+          Text('${_site.name} · ${currentWindow.isPeakNight ? 'Jam Rawan (1 Jam)' : 'Ronde Normal (2 Jam)'}', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
           const SizedBox(height: CivicTokens.spaceMd),
-          V3QuickActionPillRow(actions: _quickActions()),
+          V3QuickActionPillRow(actions: _quickActions(activeSos)),
           const SizedBox(height: CivicTokens.spaceLg),
           _buildRoleHero(mood: heroMood, currentRound: currentRound, rounds: rounds, checkpoints: checkpoints, activeSos: activeSos, flaggedCount: flaggedCheckins.length),
           const SizedBox(height: CivicTokens.spaceLg),
@@ -179,9 +156,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
               rounds: rounds,
               pendingMembersCount: ref.watch(siteMembersProvider(_site.id)).asData?.value.where((m) => m.membership.isPending).length ?? 0,
               pendingEmptyHouses: watches.where((w) => w.status == EmptyHouseStatus.pendingApproval).toList(growable: false),
-              onOpenCheckinDetail: (item) => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => AdminAuditDetailScreen(siteId: _site.id, checkin: item)),
-              ),
+              onOpenCheckinDetail: (item) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => AdminAuditDetailScreen(siteId: _site.id, checkin: item))),
               onOpenWilayahTab: () => widget.onSelectShellTab?.call(3),
               onReviewEmptyHouse: _reviewEmptyHouse,
             )
@@ -208,18 +183,9 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
                   children: [
                     Text('Bantuan Darurat Wilayah', textAlign: TextAlign.center, style: textTheme.titleLarge),
                     const SizedBox(height: CivicTokens.spaceXs),
-                    Text(
-                      'Tahan tombol merah selama 3 detik untuk membunyikan alarm di perangkat regu jaga.',
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
-                    ),
+                    Text('Tahan tombol merah selama 3 detik untuk membunyikan alarm di perangkat regu jaga.', textAlign: TextAlign.center, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
                     const SizedBox(height: CivicTokens.spaceMd),
-                    SosHoldButton(
-                      onActivated: _triggerResidentSos,
-                      isSubmitting: _isTriggeringSos,
-                      selectedCategory: _sosCategory,
-                      onCategoryChanged: (c) => setState(() => _sosCategory = c),
-                    ),
+                    SosHoldButton(onActivated: _triggerResidentSos, isSubmitting: _isTriggeringSos, selectedCategory: _sosCategory, onCategoryChanged: (c) => setState(() => _sosCategory = c)),
                   ],
                 ),
               ),
@@ -246,7 +212,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
     return null;
   }
 
-  List<V3QuickPillAction> _quickActions() => switch (_role) {
+  List<V3QuickPillAction> _quickActions(List<SosEvent> activeSos) => switch (_role) {
     SiteRole.admin => <V3QuickPillAction>[
       V3QuickPillAction(label: 'Antrean Audit', icon: Icons.fact_check_outlined, onTap: () => setState(() => _subView = _HomeSubView.adminAudit)),
       V3QuickPillAction(label: 'Peta Pos', icon: Icons.map_outlined, onTap: () => widget.onSelectShellTab?.call(1)),
@@ -254,6 +220,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
       V3QuickPillAction(label: 'Laporan', icon: Icons.assignment_outlined, onTap: () => setState(() => _subView = _HomeSubView.reports)),
     ],
     SiteRole.officer => <V3QuickPillAction>[
+      V3QuickPillAction(label: 'Darurat SOS', icon: Icons.emergency_share_outlined, onTap: () => activeSos.isNotEmpty ? context.go(AppRoutes.sosDetail(activeSos.first.id)) : widget.onSelectShellTab?.call(3)),
       V3QuickPillAction(label: 'Peta Pos', icon: Icons.map_outlined, onTap: () => widget.onSelectShellTab?.call(1)),
       V3QuickPillAction(label: 'Laporan', icon: Icons.assignment_outlined, onTap: () => setState(() => _subView = _HomeSubView.reports)),
     ],
@@ -265,12 +232,8 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
   };
 
   Widget _buildRoleHero({
-    required V3HeroMood mood,
-    required PatrolRoundEvaluation currentRound,
-    required List<PatrolRoundEvaluation> rounds,
-    required List<Checkpoint> checkpoints,
-    required List<SosEvent> activeSos,
-    required int flaggedCount,
+    required V3HeroMood mood, required PatrolRoundEvaluation currentRound, required List<PatrolRoundEvaluation> rounds,
+    required List<Checkpoint> checkpoints, required List<SosEvent> activeSos, required int flaggedCount,
   }) {
     if (_role == SiteRole.admin) {
       final completed = rounds.where((r) => r.status == PatrolRoundStatus.completed).length;
@@ -287,10 +250,23 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
       );
     }
     if (_role == SiteRole.officer) {
-      final nextTarget = checkpoints.cast<Checkpoint?>().firstWhere(
-        (cp) => cp != null && !currentRound.verifiedCheckpointIds.contains(cp.id),
-        orElse: () => null,
-      );
+      if (activeSos.isNotEmpty) {
+        final sos = activeSos.first;
+        return V3AmbientHeroCard(
+          mood: V3HeroMood.activeSosCrimson,
+          eyebrowLabel: sos.isEscalated ? 'ESKALASI DARURAT AKTIF' : 'DARURAT SOS AKTIF',
+          eyebrowIcon: Icons.emergency_share_rounded,
+          trailingBadgeLabel: sos.status.labelId,
+          title: 'SOS Aktif: ${sos.category.labelId} · ${sos.reporterName ?? 'Warga'}',
+          subtitle: sos.addressNote.trim().isNotEmpty
+              ? 'Lokasi: ${sos.addressNote} · Ronde aktif ${currentRound.verifiedTargetCount}/${currentRound.totalTargetCount} pos.'
+              : 'Segera tanggapi panggilan darurat · Ronde aktif ${currentRound.verifiedTargetCount}/${currentRound.totalTargetCount} pos.',
+          primaryActionLabel: 'Tanggapi Darurat SOS',
+          primaryActionIcon: Icons.directions_run_rounded,
+          onPrimaryAction: () => context.go(AppRoutes.sosDetail(sos.id)),
+        );
+      }
+      final nextTarget = checkpoints.cast<Checkpoint?>().firstWhere((cp) => cp != null && !currentRound.verifiedCheckpointIds.contains(cp.id), orElse: () => null);
       return V3AmbientHeroCard(
         mood: mood,
         eyebrowLabel: currentRound.window.isPeakNight ? 'JAM RAWAN · RONDE 1 JAM' : 'RONDE AKTIF ${currentRound.window.displayRangeLabel}',
@@ -334,11 +310,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
   Widget _buildSubView(BuildContext context) {
     final body = switch (_subView) {
       _HomeSubView.adminAudit => AdminAuditListScreen(siteId: _site.id),
-      _HomeSubView.adminCompliance => ComplianceDashboardScreen(
-        siteId: _site.id,
-        siteName: _site.name,
-        onOpenAuditQueue: () => setState(() => _subView = _HomeSubView.adminAudit),
-      ),
+      _HomeSubView.adminCompliance => ComplianceDashboardScreen(siteId: _site.id, siteName: _site.name, onOpenAuditQueue: () => setState(() => _subView = _HomeSubView.adminAudit)),
       _HomeSubView.reports => ReportsHubScreen(activeMembership: widget.activeMembership),
       _HomeSubView.residentMapSchedule => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -347,37 +319,22 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
             padding: const EdgeInsets.symmetric(horizontal: CivicTokens.spaceLg, vertical: CivicTokens.spaceSm),
             child: SegmentedButton<_ResidentMapScheduleTab>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: _ResidentMapScheduleTab.map, label: Text('Peta Pos')),
-                ButtonSegment(value: _ResidentMapScheduleTab.schedule, label: Text('Jadwal Jaga')),
-              ],
+              segments: const [ButtonSegment(value: _ResidentMapScheduleTab.map, label: Text('Peta Pos')), ButtonSegment(value: _ResidentMapScheduleTab.schedule, label: Text('Jadwal Jaga'))],
               selected: {_residentTab},
               onSelectionChanged: (sel) => setState(() => _residentTab = sel.first),
             ),
           ),
-          Expanded(
-            child: _residentTab == _ResidentMapScheduleTab.map
-                ? PatrolMapScreen(activeMembership: widget.activeMembership)
-                : ScheduleHubScreen(activeMembership: widget.activeMembership),
-          ),
+          Expanded(child: _residentTab == _ResidentMapScheduleTab.map ? PatrolMapScreen(activeMembership: widget.activeMembership) : ScheduleHubScreen(activeMembership: widget.activeMembership)),
         ],
       ),
       _HomeSubView.timeline => const SizedBox.shrink(),
     };
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ColoredBox(
           color: context.civicTokens.surface,
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => setState(() => _subView = _HomeSubView.timeline),
-              icon: const Icon(Icons.arrow_back_rounded, size: 18),
-              label: const Text('Kembali ke Beranda'),
-            ),
-          ),
+          child: Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => setState(() => _subView = _HomeSubView.timeline), icon: const Icon(Icons.arrow_back_rounded, size: 18), label: const Text('Kembali ke Beranda'))),
         ),
         Expanded(child: body),
       ],

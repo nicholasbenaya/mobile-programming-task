@@ -238,6 +238,47 @@ void main() {
       );
       expect(CivicTokens.light.lerp(null, 0.5), same(CivicTokens.light));
     });
+
+    test(
+      'OutlinedButtonTheme uses transparent background and 1 dp borderInteractive (>= 3:1 contrast) in Light and Dark',
+      () {
+        for (final theme in <ThemeData>[AppTheme.light(), AppTheme.dark()]) {
+          final tokens = theme.extension<CivicTokens>()!;
+          final style = theme.outlinedButtonTheme.style!;
+
+          expect(
+            style.backgroundColor?.resolve(const <WidgetState>{}),
+            Colors.transparent,
+          );
+          expect(
+            style.foregroundColor?.resolve(const <WidgetState>{}),
+            tokens.inkPrimary,
+          );
+          expect(
+            style.foregroundColor?.resolve(const <WidgetState>{
+              WidgetState.disabled,
+            }),
+            tokens.inkSecondary,
+          );
+          expect(
+            style.side?.resolve(const <WidgetState>{}),
+            BorderSide(color: tokens.borderInteractive, width: 1),
+          );
+          expect(
+            style.side?.resolve(const <WidgetState>{WidgetState.disabled}),
+            BorderSide(color: tokens.borderHairline, width: 1),
+          );
+          expect(
+            _contrastRatio(tokens.borderInteractive, tokens.surface),
+            greaterThanOrEqualTo(3.0),
+          );
+          expect(
+            _contrastRatio(tokens.inkPrimary, tokens.surface),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+      },
+    );
   });
 
   group('V3AmbientHeroCard', () {
@@ -879,5 +920,77 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Halaman Router Aktif'), findsOneWidget);
     });
+
+    testWidgets(
+      'installs CivicScrollBehavior with ClampingScrollPhysics and zero StretchingOverscrollIndicator across all constructors',
+      (tester) async {
+        await setNarrowPhoneSurface(tester);
+
+        // 1. startupFailure constructor
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: RondaApp(
+              startupFailure: ConfigurationFailure(
+                message: 'Konfigurasi belum lengkap.',
+                code: 'ENV_MISSING',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MaterialApp>(find.byType(MaterialApp)).scrollBehavior,
+          isA<CivicScrollBehavior>(),
+        );
+
+        // 2. routerConfig constructor
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) => const Scaffold(body: Text('Router Scroll')),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(child: RondaApp(routerConfig: router)),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<MaterialApp>(find.byType(MaterialApp)).scrollBehavior,
+          isA<CivicScrollBehavior>(),
+        );
+
+        // 3. home constructor + overscroll verification on Android
+        await tester.pumpWidget(
+          ProviderScope(
+            child: RondaApp(
+              home: Scaffold(
+                body: ListView.builder(
+                  itemCount: 30,
+                  itemBuilder: (_, i) => ListTile(title: Text('Baris $i')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final listElement = tester.element(find.byType(ListView));
+        final scrollBehavior = ScrollConfiguration.of(listElement);
+        expect(scrollBehavior, isA<CivicScrollBehavior>());
+        expect(
+          scrollBehavior.getScrollPhysics(listElement),
+          isA<ClampingScrollPhysics>(),
+        );
+
+        await tester.drag(find.byType(ListView), const Offset(0, 300));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(StretchingOverscrollIndicator), findsNothing);
+        expect(find.byType(GlowingOverscrollIndicator), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

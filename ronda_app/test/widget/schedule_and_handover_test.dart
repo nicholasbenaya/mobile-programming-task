@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +26,7 @@ class _FakeScheduleRepository implements ScheduleRepository {
     List<ShiftSwap>? swaps,
     List<ShiftHandover>? handovers,
     this.throwOnWatchSchedules = false,
+    this.templatesLoadGate,
   }) : _templates = List<ShiftTemplate>.from(templates ?? const []),
        _schedules = List<PatrolSchedule>.from(schedules ?? const []),
        _swaps = List<ShiftSwap>.from(swaps ?? const []),
@@ -34,18 +37,27 @@ class _FakeScheduleRepository implements ScheduleRepository {
   final List<ShiftSwap> _swaps;
   final List<ShiftHandover> _handovers;
   final bool throwOnWatchSchedules;
+  final Completer<void>? templatesLoadGate;
 
   int autoScheduleCalls = 0;
   AutoScheduleConfig? lastAutoConfig;
   int manualShiftCalls = 0;
+  String? lastManualOfficerId;
+  String? lastManualTemplateId;
   int swapRequestCalls = 0;
+  String? lastSwapTargetOfficerId;
+  String? lastSwapTargetScheduleId;
   int swapRespondCalls = 0;
   int handoverSubmitCalls = 0;
   int handoverAckCalls = 0;
 
   @override
-  Stream<List<ShiftTemplate>> watchShiftTemplates(String siteId) =>
-      Stream.value(_templates.where((t) => t.siteId == siteId).toList());
+  Stream<List<ShiftTemplate>> watchShiftTemplates(String siteId) async* {
+    if (templatesLoadGate != null && !templatesLoadGate!.isCompleted) {
+      await templatesLoadGate!.future;
+    }
+    yield _templates.where((t) => t.siteId == siteId).toList();
+  }
 
   @override
   Future<ShiftTemplate> saveShiftTemplate({
@@ -130,6 +142,8 @@ class _FakeScheduleRepository implements ScheduleRepository {
     required DateTime endsAt,
   }) async {
     manualShiftCalls += 1;
+    lastManualOfficerId = officerId;
+    lastManualTemplateId = templateId;
     final created = PatrolSchedule(
       id: 'man-${_schedules.length + 1}',
       siteId: siteId,
@@ -176,6 +190,8 @@ class _FakeScheduleRepository implements ScheduleRepository {
     required String reason,
   }) async {
     swapRequestCalls += 1;
+    lastSwapTargetOfficerId = targetOfficerId;
+    lastSwapTargetScheduleId = targetScheduleId;
     final swap = ShiftSwap(
       id: 'swap-${_swaps.length + 1}',
       siteId: siteId,
@@ -682,6 +698,313 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Gagal memuat jadwal patroli'), findsOneWidget);
       expect(find.text('Coba Lagi'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Regression: ManualShiftSheet survives async loading-to-data transition, template pick, and submit pop cleanly',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final membersCompleter = Completer<List<SiteMemberDetail>>();
+      final templatesGate = Completer<void>();
+      const morningTemplate = ShiftTemplate(
+        id: 'tpl-morning',
+        siteId: 'site-1',
+        name: 'Shift Pagi',
+        startTime: '06:00',
+        endTime: '14:00',
+        isOvernight: false,
+        isActive: true,
+      );
+      final repo = _FakeScheduleRepository(
+        templates: [morningTemplate, _nightTemplate()],
+        templatesLoadGate: templatesGate,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            scheduleRepositoryProvider.overrideWithValue(repo),
+            siteMembersProvider('site-1').overrideWith(
+              (ref) async* {
+                yield await membersCompleter.future;
+              },
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ScheduleHubScreen(
+                activeMembership: _membership(SiteRole.admin, 'admin-1'),
+                initialDate: testDate,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Tambah Shift Manual'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Petugas Patroli'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Transition both providers from AsyncLoading to AsyncData while sheet is open.
+      membersCompleter.complete(_staffMembers());
+      templatesGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Petugas Jaga A'), findsOneWidget);
+      expect(find.text('Kustom'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Kustom'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Shift Pagi (06:00-14:00)').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Shift Pagi'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(find.text('Simpan Jadwal Shift'));
+      await tester.tap(find.text('Simpan Jadwal Shift'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+
+      expect(repo.manualShiftCalls, 1);
+      expect(repo.lastManualOfficerId, 'off-1');
+      expect(repo.lastManualTemplateId, 'tpl-morning');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Regression: AutoScheduleSheet handles async loading-to-data, QuickShiftTemplateDialog Cancel/Save, and submit pop cleanly',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final membersCompleter = Completer<List<SiteMemberDetail>>();
+      final templatesGate = Completer<void>();
+      final repo = _FakeScheduleRepository(
+        templates: [_nightTemplate()],
+        templatesLoadGate: templatesGate,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            scheduleRepositoryProvider.overrideWithValue(repo),
+            siteMembersProvider('site-1').overrideWith(
+              (ref) async* {
+                yield await membersCompleter.future;
+              },
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ScheduleHubScreen(
+                activeMembership: _membership(SiteRole.admin, 'admin-1'),
+                initialDate: testDate,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Penyusun Jadwal Otomatis'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Petugas Terlibat (0)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      membersCompleter.complete(_staffMembers());
+      templatesGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Petugas Terlibat (2)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Open quick template dialog and cancel during exit animation check.
+      await tester.tap(find.text('Template Baru'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nama Shift'),
+        'Batal Uji',
+      );
+      await tester.tap(find.text('Batal'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+
+      // Open quick template dialog and save, verifying no controller disposal crash while closing.
+      await tester.tap(find.text('Template Baru'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nama Shift'),
+        'Regu Pagi Cepat',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Jam Mulai (HH:mm)'),
+        '06:00',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Jam Selesai (HH:mm)'),
+        '14:00',
+      );
+      await tester.tap(find.text('Shift Lintas Malam'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Simpan Template'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(find.text('Regu Pagi Cepat (06:00-14:00)'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Susun Jadwal Regu Otomatis'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Susun Jadwal Regu Otomatis'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+
+      expect(repo.autoScheduleCalls, 1);
+      expect(
+        repo.lastAutoConfig?.templates.any((t) => t.name == 'Regu Pagi Cepat'),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Regression: ShiftSwapRequestSheet handles async loading-to-data and switching Rekan Pengganti after reciprocal shift selection',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final membersCompleter = Completer<List<SiteMemberDetail>>();
+      final ownShift = PatrolSchedule(
+        id: 'sch-own',
+        siteId: 'site-1',
+        officerId: 'off-1',
+        shiftName: 'Shift Malam',
+        shiftDate: testDate,
+        startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+        endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+        status: ScheduleStatus.scheduled,
+        createdAt: DateTime.utc(2026, 4, 20),
+        officerName: 'Petugas Jaga A',
+      );
+      final peerAShift = PatrolSchedule(
+        id: 'sch-peer-a',
+        siteId: 'site-1',
+        officerId: 'off-2',
+        shiftName: 'Shift Pagi Rekan',
+        shiftDate: DateTime(2026, 4, 23),
+        startsAt: DateTime.utc(2026, 4, 22, 23, 0),
+        endsAt: DateTime.utc(2026, 4, 23, 7, 0),
+        status: ScheduleStatus.scheduled,
+        createdAt: DateTime.utc(2026, 4, 20),
+        officerName: 'Petugas Jaga B',
+      );
+      final thirdOfficer = SiteMemberDetail(
+        membership: SiteMembership(
+          id: 'mem-3',
+          siteId: 'site-1',
+          userId: 'off-3',
+          role: SiteRole.officer,
+          status: MembershipStatus.active,
+          unitAddress: 'Pos Timur',
+          joinedAt: DateTime.utc(2026, 4, 1),
+        ),
+        profile: UserProfile(
+          id: 'off-3',
+          fullName: 'Petugas Jaga C',
+          phoneWhatsapp: '0833333333',
+          createdAt: DateTime.utc(2026, 4, 1),
+        ),
+      );
+      final repo = _FakeScheduleRepository(schedules: [ownShift, peerAShift]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            scheduleRepositoryProvider.overrideWithValue(repo),
+            siteMembersProvider('site-1').overrideWith(
+              (ref) async* {
+                yield await membersCompleter.future;
+              },
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: ScheduleHubScreen(
+                activeMembership: _membership(SiteRole.officer, 'off-1'),
+                initialDate: testDate,
+                nowProvider: () => DateTime.utc(2026, 4, 21, 10, 0),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Ajukan Tukar Jaga'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ajukan Tukar Jaga'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.text('Belum ada rekan petugas aktif lain di wilayah ini.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      membersCompleter.complete([..._staffMembers(), thirdOfficer]);
+      await tester.pumpAndSettle();
+      expect(find.text('Petugas Jaga B'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Select Peer A's reciprocal shift, then switch Rekan Pengganti to Peer B (no shifts).
+      await tester.tap(find.text('Alihkan 1 Arah (Tanpa Tukar Balik)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Shift Pagi Rekan · 23 April 2026').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Shift Pagi Rekan · 23 April 2026'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Petugas Jaga B'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Petugas Jaga C').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Petugas Jaga C'), findsOneWidget);
+      expect(find.text('Alihkan 1 Arah (Tanpa Tukar Balik)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Alasan Tukar Jaga'),
+        'Keperluan keluarga mendesak',
+      );
+      await tester.ensureVisible(find.text('Kirim Pengajuan Tukar'));
+      await tester.tap(find.text('Kirim Pengajuan Tukar'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+
+      expect(repo.swapRequestCalls, 1);
+      expect(repo.lastSwapTargetOfficerId, 'off-3');
+      expect(repo.lastSwapTargetScheduleId, isNull);
       expect(tester.takeException(), isNull);
     },
   );

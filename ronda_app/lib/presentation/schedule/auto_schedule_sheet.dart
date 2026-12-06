@@ -4,6 +4,7 @@ import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/shared/controlled_dropdown_field.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
 
@@ -21,13 +22,11 @@ class AutoScheduleSheet extends ConsumerStatefulWidget {
 class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
   late DateTime _startDate;
   late DateTime _endDate;
-  final Set<String> _selectedOfficerIds = <String>{};
-  final Set<String> _selectedTemplateIds = <String>{};
-  bool _initializedOfficers = false;
-  bool _initializedTemplates = false;
+  Set<String>? _customOfficerIds;
+  Set<String>? _customTemplateIds;
+  int? _userOfficersPerShift;
   int _workDays = 5;
   int _restDays = 1;
-  int _officersPerShift = 2;
   bool _isSubmitting = false;
   String? _errorMessage;
 
@@ -38,6 +37,12 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
     _endDate = _startDate.add(const Duration(days: 6));
   }
 
+  Set<String> _toggled(Set<String> current, String id, bool selected) {
+    final next = Set<String>.from(current);
+    selected ? next.add(id) : next.remove(id);
+    return next;
+  }
+
   Future<void> _pickDateRange() async {
     final picked = await showDateRangePicker(
       context: context,
@@ -46,34 +51,26 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
       initialDateRange: DateTimeRange(start: _startDate, end: _endDate),
       helpText: 'Rentang Tanggal Penyusun Jadwal',
     );
-    if (picked != null && mounted) {
-      setState(() {
-        _startDate = picked.start;
-        _endDate = picked.end;
-      });
-    }
+    if (picked != null && mounted) setState(() { _startDate = picked.start; _endDate = picked.end; });
   }
 
   Future<void> _seedStandard8hShifts() async {
-    setState(() {
-      _isSubmitting = true;
-      _errorMessage = null;
-    });
+    setState(() { _isSubmitting = true; _errorMessage = null; });
     const presets = <(String, String, String, bool)>[
       ('Regu Pagi', '06:00', '14:00', false),
       ('Regu Sore', '14:00', '22:00', false),
       ('Regu Malam', '22:00', '06:00', true),
     ];
+    final seededIds = <String>{};
     try {
       for (final p in presets) {
         final tpl = await ref.read(scheduleActionControllerProvider.notifier).saveShiftTemplate(
-          siteId: widget.siteId,
-          name: p.$1,
-          startTime: p.$2,
-          endTime: p.$3,
-          isOvernight: p.$4,
+          siteId: widget.siteId, name: p.$1, startTime: p.$2, endTime: p.$3, isOvernight: p.$4,
         );
-        _selectedTemplateIds.add(tpl.id);
+        seededIds.add(tpl.id);
+      }
+      if (mounted && _customTemplateIds != null) {
+        setState(() => _customTemplateIds = {..._customTemplateIds!, ...seededIds});
       }
     } catch (error) {
       if (mounted) setState(() => _errorMessage = AppFailure.fromException(error).message);
@@ -83,66 +80,26 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
   }
 
   Future<void> _addQuickTemplate() async {
-    final nameCtrl = TextEditingController(text: 'Regu Malam');
-    final startCtrl = TextEditingController(text: '22:00');
-    final endCtrl = TextEditingController(text: '06:00');
-    var isOvernight = true;
     final created = await showDialog<ShiftTemplate>(
       context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Tambah Template Shift'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Nama Shift')),
-                const SizedBox(height: CivicTokens.spaceSm),
-                TextField(controller: startCtrl, decoration: const InputDecoration(labelText: 'Jam Mulai (HH:mm)')),
-                const SizedBox(height: CivicTokens.spaceSm),
-                TextField(controller: endCtrl, decoration: const InputDecoration(labelText: 'Jam Selesai (HH:mm)')),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Shift Lintas Malam'),
-                  value: isOvernight,
-                  onChanged: (v) => setDialogState(() => isOvernight = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Batal')),
-            FilledButton(
-              onPressed: () async {
-                try {
-                  final tpl = await ref.read(scheduleActionControllerProvider.notifier).saveShiftTemplate(
-                    siteId: widget.siteId,
-                    name: nameCtrl.text,
-                    startTime: startCtrl.text,
-                    endTime: endCtrl.text,
-                    isOvernight: isOvernight,
-                  );
-                  if (ctx.mounted) Navigator.of(ctx).pop(tpl);
-                } catch (error) {
-                  if (mounted) setState(() => _errorMessage = AppFailure.fromException(error).message);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                }
-              },
-              child: const Text('Simpan Template'),
-            ),
-          ],
-        ),
+      builder: (_) => _QuickShiftTemplateDialog(
+        siteId: widget.siteId,
+        onError: (msg) { if (mounted) setState(() => _errorMessage = msg); },
       ),
     );
-    nameCtrl.dispose();
-    startCtrl.dispose();
-    endCtrl.dispose();
-    if (created != null && mounted) setState(() => _selectedTemplateIds.add(created.id));
+    if (created != null && mounted && _customTemplateIds != null) {
+      setState(() => _customTemplateIds = {..._customTemplateIds!, created.id});
+    }
   }
 
-  Future<void> _submit(List<ShiftTemplate> allTemplates) async {
-    final chosen = allTemplates.where((t) => _selectedTemplateIds.contains(t.id)).toList(growable: false);
-    if (_selectedOfficerIds.isEmpty) {
+  Future<void> _submit({
+    required List<ShiftTemplate> allTemplates,
+    required Set<String> effectiveOfficerIds,
+    required Set<String> effectiveTemplateIds,
+    required int effectiveOfficersPerShift,
+  }) async {
+    final chosen = allTemplates.where((t) => effectiveTemplateIds.contains(t.id)).toList(growable: false);
+    if (effectiveOfficerIds.isEmpty) {
       setState(() => _errorMessage = 'Pilih minimal satu petugas patroli.');
       return;
     }
@@ -150,32 +107,30 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
       setState(() => _errorMessage = 'Pilih minimal satu template shift aktif.');
       return;
     }
-    if (_selectedOfficerIds.length < _officersPerShift) {
-      setState(() => _errorMessage = 'Jumlah petugas terpilih minimal sama dengan Jumlah Petugas per Shift ($_officersPerShift).');
+    if (effectiveOfficerIds.length < effectiveOfficersPerShift) {
+      setState(() => _errorMessage = 'Jumlah petugas terpilih minimal sama dengan Jumlah Petugas per Shift ($effectiveOfficersPerShift).');
       return;
     }
-    setState(() {
-      _isSubmitting = true;
-      _errorMessage = null;
-    });
+    var didPop = false;
+    setState(() { _isSubmitting = true; _errorMessage = null; });
     try {
       final created = await ref.read(scheduleActionControllerProvider.notifier).generateAutoSchedule(
         siteId: widget.siteId,
         config: AutoScheduleConfig(
           startDate: _startDate,
           endDate: _endDate,
-          officerIds: _selectedOfficerIds.toList(growable: false),
+          officerIds: effectiveOfficerIds.toList(growable: false),
           templates: chosen,
           workDaysPerCycle: _workDays,
           restDaysPerCycle: _restDays,
-          officersPerShift: _officersPerShift,
+          officersPerShift: effectiveOfficersPerShift,
         ),
       );
-      if (mounted) Navigator.of(context).pop(created.length);
+      if (mounted) { didPop = true; Navigator.of(context).pop(created.length); }
     } catch (error) {
       if (mounted) setState(() => _errorMessage = AppFailure.fromException(error).message);
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted && !didPop) setState(() => _isSubmitting = false);
     }
   }
 
@@ -189,21 +144,15 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
         .where((t) => t.isActive)
         .toList(growable: false);
 
-    if (!_initializedOfficers && staff.isNotEmpty) {
-      _initializedOfficers = true;
-      _selectedOfficerIds.addAll(staff.map((m) => m.profile.id));
-      if (staff.length < _officersPerShift) _officersPerShift = staff.length;
-    }
-    if (!_initializedTemplates && templates.isNotEmpty) {
-      _initializedTemplates = true;
-      _selectedTemplateIds.addAll(templates.map((t) => t.id));
-    }
+    final allStaffIds = <String>{for (final m in staff) m.profile.id};
+    final effectiveOfficerIds = _customOfficerIds == null ? allStaffIds : _customOfficerIds!.intersection(allStaffIds);
+    final allTemplateIds = <String>{for (final t in templates) t.id};
+    final effectiveTemplateIds = _customTemplateIds == null ? allTemplateIds : _customTemplateIds!.intersection(allTemplateIds);
+    final effectiveOfficersPerShift = _userOfficersPerShift ?? (staff.isEmpty ? 2 : (staff.length < 2 ? staff.length : 2));
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        CivicTokens.spaceLg,
-        CivicTokens.spaceLg,
-        CivicTokens.spaceLg,
+        CivicTokens.spaceLg, CivicTokens.spaceLg, CivicTokens.spaceLg,
         MediaQuery.viewInsetsOf(context).bottom + CivicTokens.spaceSection,
       ),
       child: SingleChildScrollView(
@@ -213,10 +162,7 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
           children: [
             Text('Penyusun Jadwal Otomatis', style: textTheme.titleLarge),
             const SizedBox(height: CivicTokens.spaceXs),
-            Text(
-              'Susun rotasi regu bebas bentrok untuk pola 8 jam x 3 shift berkelanjutan.',
-              style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary),
-            ),
+            Text('Susun rotasi regu bebas bentrok untuk pola 8 jam x 3 shift berkelanjutan.', style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary)),
             if (_errorMessage != null) ...[
               const SizedBox(height: CivicTokens.spaceMd),
               Material(
@@ -255,13 +201,13 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
                   for (final tpl in templates)
                     FilterChip(
                       label: Text('${tpl.name} (${tpl.startTime}-${tpl.endTime})'),
-                      selected: _selectedTemplateIds.contains(tpl.id),
-                      onSelected: (s) => setState(() => s ? _selectedTemplateIds.add(tpl.id) : _selectedTemplateIds.remove(tpl.id)),
+                      selected: effectiveTemplateIds.contains(tpl.id),
+                      onSelected: _isSubmitting ? null : (s) => setState(() => _customTemplateIds = _toggled(effectiveTemplateIds, tpl.id, s)),
                     ),
                 ],
               ),
             const SizedBox(height: CivicTokens.spaceMd),
-            Text('Petugas Terlibat (${_selectedOfficerIds.length})', style: textTheme.titleMedium),
+            Text('Petugas Terlibat (${effectiveOfficerIds.length})', style: textTheme.titleMedium),
             const SizedBox(height: CivicTokens.spaceSm),
             if (staff.isEmpty)
               Text('Belum ada petugas aktif pada wilayah ini.', style: textTheme.bodySmall)
@@ -273,51 +219,55 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
                   for (final m in staff)
                     FilterChip(
                       label: Text(m.profile.fullName),
-                      selected: _selectedOfficerIds.contains(m.profile.id),
-                      onSelected: (s) => setState(() => s ? _selectedOfficerIds.add(m.profile.id) : _selectedOfficerIds.remove(m.profile.id)),
+                      selected: effectiveOfficerIds.contains(m.profile.id),
+                      onSelected: _isSubmitting ? null : (s) => setState(() => _customOfficerIds = _toggled(effectiveOfficerIds, m.profile.id, s)),
                     ),
                 ],
               ),
             const SizedBox(height: CivicTokens.spaceMd),
-            DropdownButtonFormField<int>(
-              initialValue: _officersPerShift,
-              isExpanded: true,
+            ControlledDropdownField<int>(
+              value: effectiveOfficersPerShift,
+              enabled: !_isSubmitting,
               decoration: const InputDecoration(labelText: 'Jumlah Petugas per Shift', isDense: true),
-              items: [for (var i = 1; i <= 4; i++) DropdownMenuItem(value: i, child: Text('$i petugas per shift'))],
-              onChanged: (v) => setState(() => _officersPerShift = v ?? 2),
+              items: [for (var i = 1; i <= 4; i++) DropdownMenuItem<int>(value: i, child: Text('$i petugas per shift'))],
+              onChanged: (v) => setState(() => _userOfficersPerShift = v ?? 2),
             ),
             const SizedBox(height: CivicTokens.spaceSm),
             Row(
               children: [
                 Expanded(
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _workDays,
-                    isExpanded: true,
+                  child: ControlledDropdownField<int>(
+                    value: _workDays,
+                    enabled: !_isSubmitting,
                     decoration: const InputDecoration(labelText: 'Hari Kerja', isDense: true),
-                    items: [for (var i = 1; i <= 7; i++) DropdownMenuItem(value: i, child: Text('$i hari'))],
+                    items: [for (var i = 1; i <= 7; i++) DropdownMenuItem<int>(value: i, child: Text('$i hari'))],
                     onChanged: (v) => setState(() => _workDays = v ?? 5),
                   ),
                 ),
                 const SizedBox(width: CivicTokens.spaceSm),
                 Expanded(
-                  child: DropdownButtonFormField<int>(
-                    initialValue: _restDays,
-                    isExpanded: true,
+                  child: ControlledDropdownField<int>(
+                    value: _restDays,
+                    enabled: !_isSubmitting,
                     decoration: const InputDecoration(labelText: 'Hari Libur', isDense: true),
-                    items: [for (var i = 0; i <= 3; i++) DropdownMenuItem(value: i, child: Text('$i hari'))],
+                    items: [for (var i = 0; i <= 3; i++) DropdownMenuItem<int>(value: i, child: Text('$i hari'))],
                     onChanged: (v) => setState(() => _restDays = v ?? 1),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: CivicTokens.spaceXs),
-            Text(
-              'Rasio $_workDays hari jaga : $_restDays hari libur · Anti-bentrok otomatis',
-              style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
-            ),
+            Text('Rasio $_workDays hari jaga : $_restDays hari libur · Anti-bentrok otomatis', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
             const SizedBox(height: CivicTokens.spaceXl),
             FilledButton.icon(
-              onPressed: _isSubmitting ? null : () => _submit(templates),
+              onPressed: _isSubmitting
+                  ? null
+                  : () => _submit(
+                      allTemplates: templates,
+                      effectiveOfficerIds: effectiveOfficerIds,
+                      effectiveTemplateIds: effectiveTemplateIds,
+                      effectiveOfficersPerShift: effectiveOfficersPerShift,
+                    ),
               icon: const Icon(Icons.auto_fix_high_outlined),
               label: Text(_isSubmitting ? 'Menyusun Jadwal...' : 'Susun Jadwal Regu Otomatis'),
             ),
@@ -326,4 +276,73 @@ class _AutoScheduleSheetState extends ConsumerState<AutoScheduleSheet> {
       ),
     );
   }
+}
+
+class _QuickShiftTemplateDialog extends ConsumerStatefulWidget {
+  const _QuickShiftTemplateDialog({required this.siteId, this.onError});
+
+  final String siteId;
+  final ValueChanged<String>? onError;
+
+  @override
+  ConsumerState<_QuickShiftTemplateDialog> createState() => _QuickShiftTemplateDialogState();
+}
+
+class _QuickShiftTemplateDialogState extends ConsumerState<_QuickShiftTemplateDialog> {
+  final _nameCtrl = TextEditingController(text: 'Regu Malam');
+  final _startCtrl = TextEditingController(text: '22:00');
+  final _endCtrl = TextEditingController(text: '06:00');
+  bool _isOvernight = true;
+  bool _isSaving = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _startCtrl.dispose();
+    _endCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    var didPop = false;
+    setState(() => _isSaving = true);
+    try {
+      final tpl = await ref.read(scheduleActionControllerProvider.notifier).saveShiftTemplate(
+        siteId: widget.siteId, name: _nameCtrl.text, startTime: _startCtrl.text, endTime: _endCtrl.text, isOvernight: _isOvernight,
+      );
+      if (mounted) { didPop = true; Navigator.of(context).pop(tpl); }
+    } catch (error) {
+      widget.onError?.call(AppFailure.fromException(error).message);
+      if (mounted) { didPop = true; Navigator.of(context).pop(); }
+    } finally {
+      if (mounted && !didPop) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Tambah Template Shift'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(controller: _nameCtrl, enabled: !_isSaving, decoration: const InputDecoration(labelText: 'Nama Shift')),
+          const SizedBox(height: CivicTokens.spaceSm),
+          TextField(controller: _startCtrl, enabled: !_isSaving, decoration: const InputDecoration(labelText: 'Jam Mulai (HH:mm)')),
+          const SizedBox(height: CivicTokens.spaceSm),
+          TextField(controller: _endCtrl, enabled: !_isSaving, decoration: const InputDecoration(labelText: 'Jam Selesai (HH:mm)')),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Shift Lintas Malam'),
+            value: _isOvernight,
+            onChanged: _isSaving ? null : (v) => setState(() => _isOvernight = v),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: _isSaving ? null : () => Navigator.of(context).pop(), child: const Text('Batal')),
+      FilledButton(onPressed: _isSaving ? null : _save, child: const Text('Simpan Template')),
+    ],
+  );
 }

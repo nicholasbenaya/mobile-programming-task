@@ -6,6 +6,7 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/services/shift_collision_rules.dart';
+import 'package:ronda_app/presentation/shared/controlled_dropdown_field.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
@@ -47,24 +48,27 @@ class _ShiftSwapRequestSheetState extends ConsumerState<ShiftSwapRequestSheet> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit(
+    String? effectiveTargetOfficerId,
+    String? effectiveTargetScheduleId,
+  ) async {
     FocusScope.of(context).unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    if (_targetOfficerId == null) {
+    if (effectiveTargetOfficerId == null) {
       setState(() => _errorMessage = 'Pilih rekan petugas pengganti terlebih dahulu.');
       return;
     }
 
-    final targetSchedule = _targetScheduleId == null
+    final targetSchedule = effectiveTargetScheduleId == null
         ? null
         : widget.monthSchedules.cast<PatrolSchedule?>().firstWhere(
-            (s) => s?.id == _targetScheduleId,
+            (s) => s?.id == effectiveTargetScheduleId,
             orElse: () => null,
           );
     final validation = ShiftCollisionRules.validateSwapRequest(
       sourceSchedule: widget.schedule,
       requesterId: widget.currentUserId,
-      targetOfficerId: _targetOfficerId!,
+      targetOfficerId: effectiveTargetOfficerId,
       now: (widget.nowProvider?.call() ?? DateTime.now()).toUtc(),
       siteSchedules: widget.monthSchedules,
       existingSwaps: widget.existingSwaps,
@@ -75,6 +79,7 @@ class _ShiftSwapRequestSheetState extends ConsumerState<ShiftSwapRequestSheet> {
       return;
     }
 
+    var didPop = false;
     setState(() {
       _isSubmitting = true;
       _errorMessage = null;
@@ -83,15 +88,18 @@ class _ShiftSwapRequestSheetState extends ConsumerState<ShiftSwapRequestSheet> {
       final created = await ref.read(scheduleActionControllerProvider.notifier).requestShiftSwap(
         siteId: widget.siteId,
         scheduleId: widget.schedule.id,
-        targetOfficerId: _targetOfficerId!,
-        targetScheduleId: _targetScheduleId,
+        targetOfficerId: effectiveTargetOfficerId,
+        targetScheduleId: effectiveTargetScheduleId,
         reason: _reasonCtrl.text.trim(),
       );
-      if (mounted) Navigator.of(context).pop(created);
+      if (mounted) {
+        didPop = true;
+        Navigator.of(context).pop(created);
+      }
     } catch (error) {
       if (mounted) setState(() => _errorMessage = AppFailure.fromException(error).message);
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted && !didPop) setState(() => _isSubmitting = false);
     }
   }
 
@@ -104,13 +112,26 @@ class _ShiftSwapRequestSheetState extends ConsumerState<ShiftSwapRequestSheet> {
         .where((m) => m.membership.isActive && m.membership.role.isStaff && m.profile.id != widget.currentUserId)
         .toList(growable: false);
 
-    if (_targetOfficerId == null && peers.isNotEmpty) {
-      _targetOfficerId = peers.first.profile.id;
-    }
+    final String? effectiveTargetOfficerId =
+        peers.any((p) => p.profile.id == _targetOfficerId)
+        ? _targetOfficerId
+        : (peers.isNotEmpty ? peers.first.profile.id : null);
 
-    final peerSchedules = widget.monthSchedules
-        .where((s) => s.officerId == _targetOfficerId && s.status == ScheduleStatus.scheduled && s.id != widget.schedule.id)
-        .toList(growable: false);
+    final peerSchedules = effectiveTargetOfficerId == null
+        ? const <PatrolSchedule>[]
+        : widget.monthSchedules
+              .where(
+                (s) =>
+                    s.officerId == effectiveTargetOfficerId &&
+                    s.status == ScheduleStatus.scheduled &&
+                    s.id != widget.schedule.id,
+              )
+              .toList(growable: false);
+
+    final String? effectiveTargetScheduleId =
+        peerSchedules.any((s) => s.id == _targetScheduleId)
+        ? _targetScheduleId
+        : null;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -159,25 +180,23 @@ class _ShiftSwapRequestSheetState extends ConsumerState<ShiftSwapRequestSheet> {
               if (peers.isEmpty)
                 Text('Belum ada rekan petugas aktif lain di wilayah ini.', style: textTheme.bodyMedium)
               else ...[
-                DropdownButtonFormField<String>(
-                  initialValue: _targetOfficerId,
-                  isExpanded: true,
+                ControlledDropdownField<String>(
+                  value: effectiveTargetOfficerId,
+                  enabled: !_isSubmitting,
                   decoration: const InputDecoration(labelText: 'Rekan Pengganti'),
                   items: [
                     for (final peer in peers)
-                      DropdownMenuItem(value: peer.profile.id, child: Text(peer.profile.fullName, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem<String>(value: peer.profile.id, child: Text(peer.profile.fullName, overflow: TextOverflow.ellipsis)),
                   ],
-                  onChanged: _isSubmitting
-                      ? null
-                      : (v) => setState(() {
-                          _targetOfficerId = v;
-                          _targetScheduleId = null;
-                        }),
+                  onChanged: (v) => setState(() {
+                    _targetOfficerId = v;
+                    _targetScheduleId = null;
+                  }),
                 ),
                 const SizedBox(height: CivicTokens.spaceSm),
-                DropdownButtonFormField<String?>(
-                  initialValue: _targetScheduleId,
-                  isExpanded: true,
+                ControlledDropdownField<String?>(
+                  value: effectiveTargetScheduleId,
+                  enabled: !_isSubmitting,
                   decoration: const InputDecoration(labelText: 'Tukar Dengan Shift Rekan (Opsional)'),
                   items: [
                     const DropdownMenuItem<String?>(value: null, child: Text('Alihkan 1 Arah (Tanpa Tukar Balik)')),
@@ -187,7 +206,7 @@ class _ShiftSwapRequestSheetState extends ConsumerState<ShiftSwapRequestSheet> {
                         child: Text('${s.shiftName} · ${formatIndonesianDate(s.shiftDate)}', overflow: TextOverflow.ellipsis),
                       ),
                   ],
-                  onChanged: _isSubmitting ? null : (v) => setState(() => _targetScheduleId = v),
+                  onChanged: (v) => setState(() => _targetScheduleId = v),
                 ),
                 const SizedBox(height: CivicTokens.spaceSm),
                 TextFormField(
@@ -202,7 +221,7 @@ class _ShiftSwapRequestSheetState extends ConsumerState<ShiftSwapRequestSheet> {
                 ),
                 const SizedBox(height: CivicTokens.spaceXl),
                 FilledButton.icon(
-                  onPressed: _isSubmitting ? null : _submit,
+                  onPressed: _isSubmitting ? null : () => _submit(effectiveTargetOfficerId, effectiveTargetScheduleId),
                   icon: const Icon(Icons.swap_horiz_rounded),
                   label: Text(_isSubmitting ? 'Mengirim...' : 'Kirim Pengajuan Tukar'),
                 ),

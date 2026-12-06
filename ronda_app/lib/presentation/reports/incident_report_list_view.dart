@@ -5,16 +5,15 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/reports/incident_report_card.dart';
 import 'package:ronda_app/presentation/reports/incident_report_form_sheet.dart';
 import 'package:ronda_app/presentation/reports/incident_triage_sheet.dart';
-import 'package:ronda_app/presentation/shared/forensic_strip.dart';
+import 'package:ronda_app/presentation/shared/controlled_dropdown_field.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
-import 'package:ronda_app/presentation/shared/status_badge.dart';
-import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 
 /// V3 site-wide Laporan Lingkungan list with anti-duplicate visibility,
-/// 5+1 categories, anonymous reporter masking, and Staff triage.
+/// 5+1 categories, anonymous reporter masking, evidence photos, and Staff triage.
 class IncidentReportListView extends ConsumerStatefulWidget {
   const IncidentReportListView({
     super.key,
@@ -65,7 +64,10 @@ class _IncidentReportListViewState
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => IncidentTriageSheet(report: report),
+      builder: (_) => IncidentTriageSheet(
+        report: report,
+        photoPicker: widget.photoPicker,
+      ),
     );
     if (updated != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -101,7 +103,9 @@ class _IncidentReportListViewState
               DecoratedBox(
                 decoration: BoxDecoration(
                   color: tokens.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                  borderRadius: BorderRadius.circular(
+                    CivicTokens.radiusControl,
+                  ),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -155,9 +159,8 @@ class _IncidentReportListViewState
               Row(
                 children: [
                   Expanded(
-                    child: DropdownButtonFormField<IncidentCategory?>(
-                      initialValue: _selectedCategory,
-                      isExpanded: true,
+                    child: ControlledDropdownField<IncidentCategory?>(
+                      value: _selectedCategory,
                       decoration: const InputDecoration(
                         labelText: 'Kategori',
                         isDense: true,
@@ -223,120 +226,22 @@ class _IncidentReportListViewState
               }
 
               return ListView.separated(
-                padding: const EdgeInsets.fromLTRB(
+                padding: EdgeInsets.fromLTRB(
                   CivicTokens.spaceLg,
                   CivicTokens.spaceXs,
                   CivicTokens.spaceLg,
-                  CivicTokens.space2xl,
+                  MediaQuery.viewPaddingOf(context).bottom +
+                      CivicTokens.space2xl,
                 ),
                 itemCount: reports.length,
                 separatorBuilder: (_, _) =>
                     const SizedBox(height: CivicTokens.spaceMd),
                 itemBuilder: (context, index) {
                   final item = reports[index];
-                  final reporterLabel = formatIncidentReporterLabel(
-                    item,
+                  return IncidentReportCard(
+                    report: item,
                     viewerRole: widget.role,
-                  );
-                  return DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: tokens.surfaceElevated,
-                      borderRadius: BorderRadius.circular(
-                        CivicTokens.radiusCard,
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(CivicTokens.spaceLg),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.title,
-                                      style: textTheme.titleMedium,
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      children: [
-                                        Icon(
-                                          item.category.icon,
-                                          size: 14,
-                                          color: tokens.inkSecondary,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Expanded(
-                                          child: Text(
-                                            '${item.category.labelId} · $reporterLabel',
-                                            style: textTheme.bodySmall
-                                                ?.copyWith(
-                                                  color: tokens.inkSecondary,
-                                                ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: CivicTokens.spaceSm),
-                              StatusBadge.custom(
-                                label: item.status.labelId,
-                                icon: item.status.icon,
-                                tone: item.status.tone,
-                                compact: true,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: CivicTokens.spaceSm),
-                          Text(item.description, style: textTheme.bodyMedium),
-                          const SizedBox(height: CivicTokens.spaceSm),
-                          ForensicStrip(
-                            entries: [
-                              ForensicEntry(
-                                label: 'Dilaporkan',
-                                value: formatForensicWibDateTime(
-                                  item.createdAt,
-                                ),
-                                icon: Icons.schedule_outlined,
-                              ),
-                              ForensicEntry(
-                                label: 'Koordinat',
-                                value: ForensicStrip.formatCoordinates(
-                                  item.latitude,
-                                  item.longitude,
-                                ),
-                                icon: Icons.location_on_outlined,
-                              ),
-                            ],
-                          ),
-                          if (item.resolutionNote != null &&
-                              item.resolutionNote!.trim().isNotEmpty) ...[
-                            const SizedBox(height: CivicTokens.spaceSm),
-                            Text(
-                              'Tindak lanjut (${item.handledByName ?? 'Petugas'}): ${item.resolutionNote}',
-                              style: textTheme.bodySmall?.copyWith(
-                                color: tokens.statusVerified,
-                              ),
-                            ),
-                          ],
-                          if (widget.role.isStaff) ...[
-                            const SizedBox(height: CivicTokens.spaceMd),
-                            OutlinedButton.icon(
-                              onPressed: () => _openTriage(item),
-                              icon: const Icon(Icons.rule_outlined, size: 18),
-                              label: const Text('Tindak Lanjuti'),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
+                    onTriage: () => _openTriage(item),
                   );
                 },
               );

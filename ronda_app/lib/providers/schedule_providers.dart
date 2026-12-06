@@ -235,6 +235,16 @@ class ScheduleActionController extends Notifier<AsyncValue<void>> {
     return result;
   });
 
+  Future<void> deactivateShiftTemplate({
+    required String siteId,
+    required String templateId,
+  }) => _run(() async {
+    await ref
+        .read(scheduleRepositoryProvider)
+        .deactivateShiftTemplate(templateId);
+    ref.invalidate(siteShiftTemplatesProvider(siteId));
+  });
+
   Future<List<PatrolSchedule>> generateAutoSchedule({
     required String siteId,
     required AutoScheduleConfig config,

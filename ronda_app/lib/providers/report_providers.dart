@@ -162,6 +162,15 @@ final emptyHouseCheckinsProvider =
           .fetchEmptyHouseCheckins(watchId),
     );
 
+/// Cached signed URL resolver for private `patrol-evidence` report photos.
+final reportEvidenceSignedUrlProvider =
+    FutureProvider.family<String, String>((ref, storagePath) async {
+      ref.keepAlive();
+      return ref
+          .watch(reportRepositoryProvider)
+          .createEvidenceSignedUrl(storagePath);
+    });
+
 /// V3 5+1 categories shown in Laporan Lingkungan forms and filters.
 const List<IncidentCategory> v3IncidentCategories = <IncidentCategory>[
   IncidentCategory.utilitas,
@@ -235,14 +244,20 @@ class ReportActionController extends Notifier<AsyncValue<void>> {
   Future<IncidentReport> updateReportStatus({
     required String reportId,
     required IncidentStatus status,
+    String? siteId,
     String? resolutionNote,
+    Uint8List? resolutionPhotoBytes,
+    String? localResolutionPhotoPath,
   }) => _run(() async {
     final result = await ref
         .read(reportRepositoryProvider)
         .updateReportStatus(
           reportId: reportId,
           status: status,
+          siteId: siteId,
           resolutionNote: resolutionNote,
+          resolutionPhotoBytes: resolutionPhotoBytes,
+          localResolutionPhotoPath: localResolutionPhotoPath,
         );
     ref.invalidate(incidentReportsProvider);
     return result;

@@ -1,6 +1,6 @@
 # Supabase Backend Setup & Migrations (`ronda_app/supabase/`)
 
-This folder holds the idempotent PostgreSQL schema migrations (`0001..0009`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
+This folder holds the idempotent PostgreSQL schema migrations (`0001..0010`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
 
 Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or `GoogleService-Info.plist` to Git.
 
@@ -27,6 +27,10 @@ Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or
    - Sets `REPLICA IDENTITY FULL` on `public.sos_events` and `public.patrol_schedules`, and idempotently confirms both tables are enrolled in `supabase_realtime`.
    - Adds `updated_at timestamptz NOT NULL DEFAULT now()` on `public.patrol_schedules`, backfills historical rows from `created_at`, and attaches `BEFORE UPDATE` trigger `trg_touch_patrol_schedules_updated_at` so shift closures record an exact server timestamp.
    - Replaces `public.submit_patrol_checkin(p_payload jsonb)` to enforce strict active shift schedules (`status = 'scheduled'` within `starts_at - 30 minutes` to `ends_at + 30 minutes` online, and pre-closure `v_captured_at <= ps.updated_at` reconciliation for offline sync), rejecting inactive or closed shifts with `ERRCODE = '42501'`.
+10. `migrations/0010_fcm_device_token_claim_rpc.sql`:
+   - Creates `public.register_my_device_token(p_fcm_token text, p_platform text)` (`SECURITY DEFINER`, `SET search_path = public, extensions`) so switching accounts on the same physical phone cleanly transfers `fcm_token` ownership to `auth.uid()` without hitting `device_tokens_manage_own` RLS `42501`.
+   - Creates `public.unregister_my_device_token(p_fcm_token text)` (`SECURITY DEFINER`, `SET search_path = public, extensions`) to delete the caller's own token cleanly on sign-out without disturbing tokens already reclaimed by another account.
+   - Revokes public execution and grants `EXECUTE` on both RPCs strictly to `authenticated`.
 
 ## 2. Applying Migrations to Your Supabase Project
 
@@ -43,12 +47,12 @@ supabase db push
 ### Option B: Supabase Dashboard SQL Editor
 
 1. Open your Supabase project Dashboard and go to **SQL Editor**.
-2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0009_realtime_replica_identity_and_strict_shift_checkin.sql`.
+2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0010_fcm_device_token_claim_rpc.sql`.
 3. All migrations are idempotent and safe to re-run if interrupted.
 
 ## 3. Post-Migration Verification Queries
 
-Run these checks in the Supabase SQL Editor after applying `0001..0009`:
+Run these checks in the Supabase SQL Editor after applying `0001..0010`:
 
 ```sql
 -- 1. Confirm all 14 application tables exist with RLS enabled.
@@ -97,7 +101,9 @@ WHERE routine_schema = 'public'
     'trigger_nearby_sos',
     'broadcast_sos_to_residents',
     'review_empty_house_watch',
-    'delete_my_account'
+    'delete_my_account',
+    'register_my_device_token',
+    'unregister_my_device_token'
   )
 ORDER BY routine_name;
 
@@ -151,7 +157,7 @@ When running inside JSM HQ, add `SUPABASE_URL` and `SUPABASE_ANON_KEY` under **S
 
 ## 5. Edge Functions & Redeploy Steps (V3 2-Tier SOS)
 
-Both SOS Edge Functions (`functions/dispatch-sos-alert/` and `functions/escalate-stale-sos/`) support V3 2-Tier SOS (`regu` to on-duty officers + admins, `massal` and `broadcast_sos_to_residents` adding resident FCM push within the configured 200 m radius).
+Both SOS Edge Functions (`functions/dispatch-sos-alert/` and `functions/escalate-stale-sos/`) support V3 2-Tier SOS (`regu` to active officers + admins, `massal` and `broadcast_sos_to_residents` adding resident FCM push within the configured 200 m radius) plus full SOS lifecycle status-transition push notifications (`open` excluding self-reporter, `is_escalation`, `acknowledged`, `on_scene`, `resolved`, and `cancelled_false_alarm` excluding the acting caller).
 
 Set server-only Firebase credentials in Supabase Secrets (never place these in Flutter client code):
 
@@ -160,19 +166,19 @@ supabase secrets set FIREBASE_PROJECT_ID=<YOUR_FIREBASE_PROJECT_ID>
 supabase secrets set FIREBASE_SERVICE_ACCOUNT_JSON='<SERVICE_ACCOUNT_JSON>'
 ```
 
-Redeploy both Edge Functions from `ronda_app/` after applying `0007_v3_domain_delta.sql`:
+Redeploy both Edge Functions from `ronda_app/` after applying `0010_fcm_device_token_claim_rpc.sql`:
 
 ```bash
 cd ronda_app
-supabase functions deploy dispatch-sos-alert
-supabase functions deploy escalate-stale-sos
+supabase functions deploy dispatch-sos-alert --project-ref <YOUR_PROJECT_REF> --no-verify-jwt
+supabase functions deploy escalate-stale-sos --project-ref <YOUR_PROJECT_REF> --no-verify-jwt
 ```
 
 Ensure `escalate-stale-sos` remains scheduled every 1 minute via Supabase Cron so unacknowledged SOS events escalate past each site's `sos_escalation_minutes` SLA.
 
 ## 6. Demo / Testing Seed (Dev & QA Only)
 
-To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0009` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
+To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0010` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
 
 1. Open `ronda_app/supabase/seed/demo_seed.sql` and run it in **SQL Editor**.
    - Safe to re-run multiple times.

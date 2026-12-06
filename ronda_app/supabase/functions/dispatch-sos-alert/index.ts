@@ -1,6 +1,6 @@
 // Supabase Edge Function: dispatch-sos-alert
-// Dispatches high-priority FCM HTTP v1 SOS alarms for 2-tier Option C (regu vs massal)
-// and SLA/manual resident broadcast escalations.
+// Dispatches high-priority FCM HTTP v1 notifications for SOS alerts, escalations,
+// and responder/reporter status transitions.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -29,18 +29,37 @@ interface SosEventRow {
   id: string;
   site_id: string;
   reporter_id: string;
+  responder_id: string | null;
   category: string;
   tier: string | null;
   broadcast_radius_m: number | null;
   broadcast_to_residents_at: string | null;
+  escalated_at: string | null;
   latitude: number;
   longitude: number;
   address_note: string | null;
   note: string | null;
   status: string;
+  resolution_note: string | null;
+  cancel_reason: string | null;
   sites: { name?: string } | null;
   profiles: { full_name?: string } | null;
 }
+
+type SosStatus =
+  | 'open'
+  | 'acknowledged'
+  | 'on_scene'
+  | 'resolved'
+  | 'cancelled_false_alarm';
+
+const VALID_SOS_STATUSES = new Set<SosStatus>([
+  'open',
+  'acknowledged',
+  'on_scene',
+  'resolved',
+  'cancelled_false_alarm',
+]);
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -268,7 +287,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const { data: sosEventRaw, error: sosError } = await adminClient
     .from('sos_events')
     .select(
-      'id, site_id, reporter_id, category, tier, broadcast_radius_m, broadcast_to_residents_at, latitude, longitude, address_note, note, status, sites(name), profiles!sos_events_reporter_id_fkey(full_name)',
+      'id, site_id, reporter_id, responder_id, category, tier, broadcast_radius_m, broadcast_to_residents_at, escalated_at, latitude, longitude, address_note, note, status, resolution_note, cancel_reason, sites(name), profiles!sos_events_reporter_id_fkey(full_name)',
     )
     .eq('id', sosId)
     .maybeSingle();
@@ -278,6 +297,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const sosEvent = sosEventRaw as unknown as SosEventRow;
+  if (!VALID_SOS_STATUSES.has(sosEvent.status as SosStatus)) {
+    return jsonResponse({ error: 'Unsupported SOS status.' }, 400);
+  }
+  const sosStatus = sosEvent.status as SosStatus;
 
   // Authorize non-service callers: the authenticated reporter (including nearby SOS) or active site staff.
   let isCallerStaff = false;
@@ -303,15 +326,33 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
+  if (
+    isEscalation &&
+    (sosStatus === 'resolved' || sosStatus === 'cancelled_false_alarm')
+  ) {
+    return jsonResponse({ error: 'Cannot escalate a closed SOS event.' }, 409);
+  }
+
   const tier: 'regu' | 'massal' = sosEvent.tier === 'massal' ? 'massal' : 'regu';
   const broadcastRadiusM =
     typeof sosEvent.broadcast_radius_m === 'number' && Number.isFinite(sosEvent.broadcast_radius_m)
       ? sosEvent.broadcast_radius_m
       : 200;
-  const shouldBroadcastToResidents =
-    tier === 'massal' || isEscalation || Boolean(sosEvent.broadcast_to_residents_at);
 
-  if (shouldBroadcastToResidents && !sosEvent.broadcast_to_residents_at) {
+  let includeResidents = false;
+  if (isEscalation) {
+    includeResidents = true;
+  } else if (sosStatus === 'open') {
+    includeResidents = tier === 'massal' || Boolean(sosEvent.broadcast_to_residents_at);
+  } else {
+    includeResidents = Boolean(sosEvent.broadcast_to_residents_at);
+  }
+
+  if (
+    (isEscalation || sosStatus === 'open') &&
+    includeResidents &&
+    !sosEvent.broadcast_to_residents_at
+  ) {
     await adminClient
       .from('sos_events')
       .update({ broadcast_to_residents_at: new Date().toISOString() })
@@ -319,7 +360,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .is('broadcast_to_residents_at', null);
   }
 
-  const targetRoles = shouldBroadcastToResidents
+  const targetRoles = includeResidents
     ? ['officer', 'admin', 'resident']
     : ['officer', 'admin'];
 
@@ -334,15 +375,36 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: 'Failed to load site target memberships.' }, 500);
   }
 
-  const targetUserIds = Array.from(
-    new Set(((targetMembers ?? []) as SiteMembershipRow[]).map((m) => m.user_id)),
+  const recipientSet = new Set<string>(
+    ((targetMembers ?? []) as SiteMembershipRow[]).map((m) => m.user_id),
   );
+
+  if (isEscalation) {
+    if (callerUserId) {
+      recipientSet.delete(callerUserId);
+    }
+  } else if (sosStatus === 'open') {
+    // Exclude the SOS reporter so the caller's own phone does not blast a self-alarm.
+    recipientSet.delete(sosEvent.reporter_id);
+    if (callerUserId) {
+      recipientSet.delete(callerUserId);
+    }
+  } else {
+    // Include the reporter (even for regu or nearby SOS) and exclude whoever triggered the update.
+    recipientSet.add(sosEvent.reporter_id);
+    if (callerUserId) {
+      recipientSet.delete(callerUserId);
+    }
+  }
+
+  const targetUserIds = Array.from(recipientSet);
   if (targetUserIds.length === 0) {
     return jsonResponse({
       ok: true,
       sos_id: sosId,
+      status: sosStatus,
       tier,
-      broadcast_to_residents: shouldBroadcastToResidents,
+      broadcast_to_residents: includeResidents,
       broadcast_radius_m: broadcastRadiusM,
       targeted_tokens: 0,
       delivered: 0,
@@ -365,14 +427,28 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({
       ok: true,
       sos_id: sosId,
+      status: sosStatus,
       tier,
-      broadcast_to_residents: shouldBroadcastToResidents,
+      broadcast_to_residents: includeResidents,
       broadcast_radius_m: broadcastRadiusM,
       targeted_tokens: 0,
       delivered: 0,
       failed: 0,
       pruned_tokens: 0,
     });
+  }
+
+  let responderName = 'Petugas Jaga';
+  if (sosEvent.responder_id) {
+    const { data: responderProfile } = await adminClient
+      .from('profiles')
+      .select('full_name')
+      .eq('id', sosEvent.responder_id)
+      .maybeSingle();
+    const trimmedResponder = (responderProfile as { full_name?: string } | null)?.full_name?.trim();
+    if (trimmedResponder) {
+      responderName = trimmedResponder;
+    }
   }
 
   let serviceAccount: FirebaseServiceAccount;
@@ -397,22 +473,46 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  const siteName = sosEvent.sites?.name ?? 'Wilayah Patroli';
-  const reporterName = sosEvent.profiles?.full_name ?? 'Warga';
+  const siteName = sosEvent.sites?.name?.trim() || 'Wilayah Patroli';
+  const reporterName = sosEvent.profiles?.full_name?.trim() || 'Warga';
   const categoryLabel = CATEGORY_LABELS[sosEvent.category] ?? 'Darurat';
+  const trimmedAddress = sosEvent.address_note?.trim() ?? '';
+  const locationHint = trimmedAddress ? ` (${trimmedAddress})` : '';
+  const resolutionNote = sosEvent.resolution_note?.trim() ?? '';
+  const cancelReason = sosEvent.cancel_reason?.trim() ?? '';
 
-  const title = isEscalation
-    ? `ESKALASI SOS: ${categoryLabel}`
-    : shouldBroadcastToResidents
+  let title: string;
+  let bodyText: string;
+
+  if (isEscalation) {
+    title = `ESKALASI SOS: ${categoryLabel}`;
+    bodyText = `Belum ditanggapi! ${reporterName}${locationHint} di ${siteName} butuh bantuan segera (siaran radius ${broadcastRadiusM}m).`;
+  } else if (sosStatus === 'open') {
+    title = includeResidents
       ? `DARURAT MASSAL: ${categoryLabel}`
       : `DARURAT SOS: ${categoryLabel}`;
-  const locationHint = sosEvent.address_note ? ` (${sosEvent.address_note})` : '';
-  const bodyText = isEscalation
-    ? `Belum ditanggapi! ${reporterName}${locationHint} di ${siteName} butuh bantuan segera (siaran radius ${broadcastRadiusM}m).`
-    : shouldBroadcastToResidents
+    bodyText = includeResidents
       ? `${reporterName}${locationHint} di ${siteName} memicu alarm SOS darurat massal (radius ${broadcastRadiusM}m).`
       : `${reporterName}${locationHint} di ${siteName} memicu alarm SOS regu jaga.`;
+  } else if (sosStatus === 'acknowledged') {
+    title = 'SOS Ditanggapi Petugas';
+    bodyText = `${responderName} sedang menuju lokasi darurat ${categoryLabel} dari ${reporterName}${locationHint} di ${siteName}.`;
+  } else if (sosStatus === 'on_scene') {
+    title = 'Petugas Tiba di Lokasi SOS';
+    bodyText = `${responderName} sudah tiba di lokasi darurat ${categoryLabel} dari ${reporterName}${locationHint} di ${siteName}.`;
+  } else if (sosStatus === 'resolved') {
+    title = 'Darurat SOS Selesai Ditangani';
+    bodyText = resolutionNote
+      ? `Penanganan darurat ${categoryLabel} oleh ${responderName} di lokasi ${reporterName}${locationHint} (${siteName}) dinyatakan selesai. Catatan: ${resolutionNote}`
+      : `Penanganan darurat ${categoryLabel} oleh ${responderName} di lokasi ${reporterName}${locationHint} (${siteName}) dinyatakan selesai.`;
+  } else {
+    title = 'Panggilan SOS Dibatalkan';
+    bodyText = cancelReason
+      ? `Panggilan darurat ${categoryLabel} dari ${reporterName}${locationHint} di ${siteName} telah dibatalkan. Alasan: ${cancelReason}`
+      : `Panggilan darurat ${categoryLabel} dari ${reporterName}${locationHint} di ${siteName} telah dibatalkan.`;
+  }
 
+  const effectiveEscalated = isEscalation || Boolean(sosEvent.escalated_at);
   const fcmData: Record<string, string> = {
     type: 'sos',
     sos_id: String(sosEvent.id),
@@ -420,9 +520,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     category: String(sosEvent.category),
     tier,
     broadcast_radius_m: String(broadcastRadiusM),
-    broadcast_to_residents: shouldBroadcastToResidents ? 'true' : 'false',
-    status: String(sosEvent.status),
-    is_escalation: isEscalation ? 'true' : 'false',
+    broadcast_to_residents: includeResidents ? 'true' : 'false',
+    status: sosStatus,
+    is_escalation: effectiveEscalated ? 'true' : 'false',
+    reporter_name: reporterName,
+    responder_name: sosEvent.responder_id ? responderName : '',
     latitude: String(sosEvent.latitude),
     longitude: String(sosEvent.longitude),
   };
@@ -459,8 +561,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   return jsonResponse({
     ok: true,
     sos_id: sosId,
+    status: sosStatus,
     tier,
-    broadcast_to_residents: shouldBroadcastToResidents,
+    broadcast_to_residents: includeResidents,
     broadcast_radius_m: broadcastRadiusM,
     targeted_tokens: deviceTokens.length,
     delivered,

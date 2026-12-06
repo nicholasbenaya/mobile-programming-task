@@ -90,6 +90,8 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
   });
 
   static int _channelCounter = 0;
+  static const Duration _activePollInterval = Duration(seconds: 4);
+  static const Duration _idleActiveOnlyPollInterval = Duration(seconds: 10);
   static const Set<String> _activeSosStatuses = <String>{
     'open',
     'acknowledged',
@@ -180,18 +182,47 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
     late final StreamController<List<Map<String, dynamic>>> controller;
     RealtimeChannel? channel;
     Timer? activePollTimer;
+    Duration? currentPollInterval;
+    var isFetching = false;
+    var pendingRealtimeRefresh = false;
     var isCancelled = false;
 
     void stopActivePollTimer() {
       activePollTimer?.cancel();
       activePollTimer = null;
+      currentPollInterval = null;
     }
 
-    Future<void> emitLatest() async {
+    late Future<void> Function({bool fromRealtime}) emitLatest;
+
+    void syncPollTimer(Duration? desiredInterval) {
+      if (isCancelled || controller.isClosed || desiredInterval == null) {
+        stopActivePollTimer();
+        return;
+      }
+      if (activePollTimer != null && currentPollInterval == desiredInterval) {
+        return;
+      }
+      activePollTimer?.cancel();
+      currentPollInterval = desiredInterval;
+      activePollTimer = Timer.periodic(
+        desiredInterval,
+        (_) => emitLatest(),
+      );
+    }
+
+    emitLatest = ({bool fromRealtime = false}) async {
       if (isCancelled || controller.isClosed) {
         stopActivePollTimer();
         return;
       }
+      if (isFetching) {
+        if (fromRealtime) {
+          pendingRealtimeRefresh = true;
+        }
+        return;
+      }
+      isFetching = true;
       try {
         final List<Map<String, dynamic>> typedRows;
         final overrideFetcher = sosRowsFetcher;
@@ -226,22 +257,35 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
         final hasActiveRow = typedRows.any(
           (row) => _activeSosStatuses.contains(row['status']),
         );
+        // Keep a 10s watchdog for activeOnly streams because idle cellular WebSockets drop silently.
+        final Duration? desiredPollInterval;
         if (hasActiveRow) {
-          activePollTimer ??= Timer.periodic(
-            const Duration(seconds: 5),
-            (_) => emitLatest(),
-          );
+          desiredPollInterval = _activePollInterval;
+        } else if (activeOnly) {
+          desiredPollInterval = _idleActiveOnlyPollInterval;
         } else {
-          stopActivePollTimer();
+          desiredPollInterval = null;
         }
+        syncPollTimer(desiredPollInterval);
 
         controller.add(typedRows);
       } catch (error, stackTrace) {
         if (!isCancelled && !controller.isClosed) {
+          if (activeOnly && activePollTimer == null) {
+            syncPollTimer(_idleActiveOnlyPollInterval);
+          }
           controller.addError(mapSupabaseError(error, stackTrace), stackTrace);
         }
+      } finally {
+        isFetching = false;
+        if (isCancelled || controller.isClosed) {
+          stopActivePollTimer();
+        } else if (pendingRealtimeRefresh) {
+          pendingRealtimeRefresh = false;
+          unawaited(emitLatest());
+        }
       }
-    }
+    };
 
     controller = StreamController<List<Map<String, dynamic>>>(
       onListen: () {
@@ -258,12 +302,13 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
                 column: 'site_id',
                 value: siteId,
               ),
-              callback: (_) => emitLatest(),
+              callback: (_) => emitLatest(fromRealtime: true),
             )
             .subscribe();
       },
       onCancel: () async {
         isCancelled = true;
+        pendingRealtimeRefresh = false;
         stopActivePollTimer();
         final active = channel;
         channel = null;

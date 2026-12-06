@@ -9,7 +9,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 void main() {
   group('Env', () {
     test('uses expected Android SOS notification channel id', () {
-      expect(Env.sosNotificationChannelId, 'rondadigital_sos_alarm');
+      expect(Env.sosNotificationChannelId, 'rondadigital_sos_alarm_v2');
+      expect(Env.legacySosNotificationChannelId, 'rondadigital_sos_alarm');
     });
 
     test('accepts valid https and http Supabase configurations', () {

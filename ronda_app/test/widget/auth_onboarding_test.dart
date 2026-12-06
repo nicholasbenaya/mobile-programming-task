@@ -897,8 +897,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Ronde Aman'), findsOneWidget);
-        expect(find.text('Rumah Saya'), findsOneWidget);
+        expect(find.text('Bantuan Darurat Wilayah'), findsOneWidget);
+        expect(find.text('Laporan Lingkungan'), findsOneWidget);
+        expect(find.text('Titip Rumah / Mudik'), findsOneWidget);
         expect(find.text('POS-01'), findsNothing);
         expect(find.text('Lampu Gang 3 Padam'), findsOneWidget);
         expect(find.text('Dilaporkan oleh Warga (Anonim)'), findsOneWidget);
@@ -1034,7 +1035,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Pindai Pos Terdekat'), findsOneWidget);
-        expect(find.text('Rumah Kosong'), findsOneWidget);
+        expect(find.text('Panggilan Darurat SOS'), findsOneWidget);
+        expect(find.text('Picu SOS'), findsOneWidget);
+        expect(find.text('Laporan & Titip Rumah'), findsOneWidget);
         expect(find.text('Buku Mutasi'), findsOneWidget);
         expect(find.text('Gerbang Utama'), findsOneWidget);
         expect(find.text('Pindai'), findsOneWidget);
@@ -1182,9 +1185,12 @@ void main() {
           findsOneWidget,
         );
 
-        await tester.tap(
-          find.textContaining('2 check-in tersimpan tanpa sinyal'),
+        final offlineBanner = find.textContaining(
+          '2 check-in tersimpan tanpa sinyal',
         );
+        await tester.ensureVisible(offlineBanner);
+        await tester.pumpAndSettle();
+        await tester.tap(offlineBanner);
         await tester.pumpAndSettle();
         expect(find.byType(OfflineQueueSheet), findsOneWidget);
         Navigator.of(tester.element(find.byType(OfflineQueueSheet))).pop();
@@ -1279,6 +1285,15 @@ void main() {
 
         expect(find.text('Buka Tabel Audit Lengkap'), findsOneWidget);
         expect(find.text('Petugas Jaga A'), findsOneWidget);
+        expect(find.byType(V3RoundBarChart), findsOneWidget);
+
+        // Verify Buka Tabel Audit Lengkap pushes real /admin/audit route (no fake 'Kembali ke Beranda' bar).
+        await tester.tap(find.text('Buka Tabel Audit Lengkap'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AdminAuditListScreen), findsOneWidget);
+        expect(find.text('Kembali ke Beranda'), findsNothing);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
         expect(find.byType(V3RoundBarChart), findsOneWidget);
 
         await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));

@@ -17,6 +17,7 @@ import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
 import 'package:ronda_app/presentation/sos/sos_realtime_notification_watcher.dart';
 import 'package:ronda_app/presentation/sos/sos_resolve_dialog.dart';
+import 'package:ronda_app/presentation/sos/sos_tracker_action_panel.dart';
 import 'package:ronda_app/presentation/sos/sos_tracker_map_card.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
@@ -219,7 +220,6 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
         ref.watch(lastKnownLocationProvider);
     final point = LatLng(sos.latitude, sos.longitude);
     final responderPoint = userLoc != null ? LatLng(userLoc.latitude, userLoc.longitude) : null;
-    final canCancel = sos.isActive && (sos.reporterId == userId || role == SiteRole.admin);
     final notifier = ref.read(sosActionControllerProvider.notifier);
 
     return ListView(
@@ -280,34 +280,38 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
         ],
         if (sos.isActive) ...[
           const SizedBox(height: CivicTokens.spaceLg),
-          if (role.isStaff) ...[
-            if (sos.status == SosStatus.open)
-              FilledButton.icon(onPressed: _isBusy ? null : () => _runAction(() => notifier.acknowledgeSos(siteId: site.id, sosId: sos.id), 'Status diperbarui: Menuju Lokasi.'), icon: const Icon(Icons.directions_run_rounded), label: const Text('Tanggapi & Menuju Lokasi')),
-            if (sos.status == SosStatus.acknowledged)
-              FilledButton.icon(onPressed: _isBusy ? null : () => _runAction(() => notifier.markOnScene(siteId: site.id, sosId: sos.id), 'Status diperbarui: Petugas sudah di lokasi.'), icon: const Icon(Icons.location_on_outlined), label: const Text('Tandai Saya Sudah di Lokasi')),
-            if (sos.status == SosStatus.onScene)
-              FilledButton.icon(onPressed: _isBusy ? null : () => _resolveSosWithNote(site, sos), icon: const Icon(Icons.check_circle_outline), label: const Text('Selesaikan SOS')),
-            const SizedBox(height: CivicTokens.spaceSm),
-            if (!sos.isBroadcastToResidents)
-              OutlinedButton.icon(onPressed: _isBusy ? null : () => _runAction(() => notifier.broadcastSosToResidents(siteId: site.id, sosId: sos.id), 'Peringatan darurat disiarkan ke warga dalam radius 200 m.'), icon: Icon(Icons.campaign_outlined, color: tokens.statusEmergencyText), label: Text('Siarkan ke Warga 200 m', style: TextStyle(color: tokens.statusEmergencyText)))
-            else
-              const Align(alignment: Alignment.centerLeft, child: StatusBadge.custom(label: 'Siaran Warga 200 m Aktif', icon: Icons.campaign_outlined, tone: StatusTone.rejected, compact: true)),
-            if (sos.status == SosStatus.open || sos.status == SosStatus.acknowledged) ...[
-              const SizedBox(height: CivicTokens.spaceSm),
-              OutlinedButton.icon(onPressed: _isBusy ? null : () => _resolveSosWithNote(site, sos), icon: const Icon(Icons.check_circle_outline), label: const Text('Selesaikan SOS')),
-            ],
-          ],
-          if (canCancel) ...[
-            const SizedBox(height: CivicTokens.spaceSm),
-            OutlinedButton.icon(
-              onPressed: _isBusy ? null : () async {
-                final reason = await _promptNote(title: 'Batalkan Panggilan Darurat', label: 'Alasan pembatalan panggilan', confirmLabel: 'Konfirmasi Batal');
-                if (reason != null) await _runAction(() => notifier.cancelFalseAlarm(siteId: site.id, sosId: sos.id, cancelReason: reason), 'Panggilan darurat berhasil dibatalkan.');
-              },
-              icon: Icon(Icons.cancel_outlined, color: tokens.statusEmergencyText),
-              label: Text('Batalkan Panggilan Darurat', style: TextStyle(color: tokens.statusEmergencyText)),
+          SosTrackerActionPanel(
+            sos: sos,
+            role: role,
+            currentUserId: userId,
+            isBusy: _isBusy,
+            onAcknowledge: () => _runAction(
+              () => notifier.acknowledgeSos(siteId: site.id, sosId: sos.id),
+              'Status diperbarui: Menuju Lokasi.',
             ),
-          ],
+            onMarkOnScene: () => _runAction(
+              () => notifier.markOnScene(siteId: site.id, sosId: sos.id),
+              'Status diperbarui: Petugas sudah di lokasi.',
+            ),
+            onResolve: () => _resolveSosWithNote(site, sos),
+            onBroadcastResidents: () => _runAction(
+              () => notifier.broadcastSosToResidents(siteId: site.id, sosId: sos.id),
+              'Peringatan darurat disiarkan ke warga dalam radius 200 m.',
+            ),
+            onCancelFalseAlarm: () async {
+              final reason = await _promptNote(
+                title: 'Batalkan Panggilan Darurat',
+                label: 'Alasan pembatalan panggilan',
+                confirmLabel: 'Konfirmasi Batal',
+              );
+              if (reason != null) {
+                await _runAction(
+                  () => notifier.cancelFalseAlarm(siteId: site.id, sosId: sos.id, cancelReason: reason),
+                  'Panggilan darurat berhasil dibatalkan.',
+                );
+              }
+            },
+          ),
         ],
       ],
     );

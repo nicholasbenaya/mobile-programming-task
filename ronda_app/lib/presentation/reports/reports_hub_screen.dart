@@ -96,10 +96,11 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
             CivicTokens.spaceLg,
             CivicTokens.spaceXs,
           ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: tokens.surfaceElevated,
-              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+          child: Material(
+            color: tokens.surfaceElevated,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(CivicTokens.radiusBento),
+              side: BorderSide(color: tokens.borderHairline),
             ),
             child: Padding(
               padding: const EdgeInsets.all(CivicTokens.spaceXs),
@@ -110,6 +111,13 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding: const WidgetStatePropertyAll(
                     EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                  ),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        CivicTokens.radiusControl,
+                      ),
+                    ),
                   ),
                   textStyle: WidgetStatePropertyAll(
                     Theme.of(context).textTheme.labelMedium,

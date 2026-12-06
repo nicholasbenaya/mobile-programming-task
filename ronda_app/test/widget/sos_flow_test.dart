@@ -982,19 +982,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Darurat SOS'), findsOneWidget);
-      await tester.tap(find.text('Darurat SOS'));
+      expect(find.text('Panggilan Darurat SOS'), findsOneWidget);
+      expect(find.text('Picu SOS'), findsOneWidget);
+      await tester.tap(find.text('Picu SOS'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(UnifiedProfileTab), findsOneWidget);
-      expect(find.text('Profil Pribadi'), findsOneWidget);
-      expect(find.text('Riwayat Darurat SOS'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey<String>('dock-tab-beranda')));
+      expect(find.text('1. Darurat Petugas Jaga'), findsOneWidget);
+      expect(find.text('2. Darurat Massal Radius 200 m'), findsOneWidget);
+      Navigator.of(tester.element(find.text('1. Darurat Petugas Jaga'))).pop();
       await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
       await tester.pumpAndSettle();
       expect(find.byType(UnifiedProfileTab), findsOneWidget);
+      expect(find.text('Profil Pribadi'), findsOneWidget);
+      expect(find.text('Riwayat Darurat SOS'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // 2. With active SOS: Crimson hero shows SOS Aktif + Tanggapi Darurat SOS and keeps checklist visible.

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -32,11 +33,27 @@ String? resolveSosRouteFromPayload(String? payload) {
   return '/sos/$trimmed';
 }
 
-/// Configures `firebase_messaging` + `flutter_local_notifications` high-importance
-/// Android SOS alarm channel (`rondadigital_sos_alarm`) with headless test safety.
+/// Snapshot of a dispatched local SOS alarm notification for deterministic tests.
+typedef LocalSosNotificationRecord = ({
+  int id,
+  String sosId,
+  String dedupeKey,
+  String title,
+  String body,
+  String payload,
+  AndroidNotificationDetails androidDetails,
+});
+
+typedef LocalSosNotificationSpy = void Function(
+  LocalSosNotificationRecord notification,
+);
+
+/// Configures `flutter_local_notifications` (always) and optional `firebase_messaging`
+/// on the Android SOS alarm channel (`rondadigital_sos_alarm`) with headless test safety.
 class PushNotificationService {
   PushNotificationService({
     FlutterLocalNotificationsPlugin? localNotifications,
+    this.onShowLocalNotification,
   }) : _localNotifications =
            localNotifications ?? FlutterLocalNotificationsPlugin();
 
@@ -44,15 +61,34 @@ class PushNotificationService {
   static const String sosChannelName = 'Alarm Darurat SOS';
   static const String sosChannelDescription =
       'Peringatan darurat SOS prioritas tinggi untuk petugas dan admin wilayah.';
+  static const int maxDedupeEntries = 256;
 
   final FlutterLocalNotificationsPlugin _localNotifications;
+  final LocalSosNotificationSpy? onShowLocalNotification;
+  final LinkedHashSet<String> _deliveredDedupeKeys = LinkedHashSet<String>();
+
+  ValueChanged<String>? _onOpenSosRoute;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _foregroundMessageSub;
   StreamSubscription<RemoteMessage>? _openedAppSub;
   bool _initialized = false;
+  bool _fcmInitialized = false;
+  bool _checkedLaunchDetails = false;
   String? _registeredToken;
 
   bool get isInitialized => _initialized;
+
+  static String buildSosDedupeKey({
+    required String sosId,
+    required String statusValue,
+    required bool isEscalated,
+    bool isBroadcastTransition = false,
+  }) {
+    if (isBroadcastTransition) {
+      return '$sosId:broadcast_200m';
+    }
+    return '$sosId:$statusValue:${isEscalated ? 'esc1' : 'esc0'}';
+  }
 
   static AndroidNotificationChannel buildSosAndroidChannel() {
     return AndroidNotificationChannel(
@@ -63,25 +99,75 @@ class PushNotificationService {
       playSound: true,
       sound: const RawResourceAndroidNotificationSound(sosSoundResourceName),
       enableVibration: true,
-      vibrationPattern: Int64List.fromList(const <int>[0, 500, 200, 500, 200, 500]),
+      vibrationPattern: Int64List.fromList(
+        const <int>[0, 500, 200, 500, 200, 500],
+      ),
     );
   }
 
-  /// Safely initializes local notifications, Android SOS alarm channel, FCM token sync,
-  /// and deep-link handlers. Never throws in headless tests or unconfigured Firebase builds.
+  /// Builds Android 11 to Android 15 heads-up safe alarm details without fullScreenIntent.
+  static AndroidNotificationDetails buildSosAndroidNotificationDetails() {
+    return AndroidNotificationDetails(
+      Env.sosNotificationChannelId,
+      sosChannelName,
+      channelDescription: sosChannelDescription,
+      importance: Importance.max,
+      priority: Priority.max,
+      visibility: NotificationVisibility.public,
+      category: AndroidNotificationCategory.alarm,
+      fullScreenIntent: false,
+      playSound: true,
+      sound: const RawResourceAndroidNotificationSound(sosSoundResourceName),
+      enableVibration: true,
+      vibrationPattern: Int64List.fromList(
+        const <int>[0, 500, 200, 500, 200, 500],
+      ),
+    );
+  }
+
+  bool hasDeliveredDedupeKey(String key) => _deliveredDedupeKeys.contains(key);
+
+  void updateOnOpenSosRoute(ValueChanged<String> callback) {
+    _onOpenSosRoute = callback;
+  }
+
+  void handleNotificationTapPayload(String? payload) {
+    final route = resolveSosRouteFromPayload(payload);
+    if (route != null) {
+      _onOpenSosRoute?.call(route);
+    }
+  }
+
+  bool _recordDedupeKey(String key) {
+    if (_deliveredDedupeKeys.contains(key)) {
+      return false;
+    }
+    if (_deliveredDedupeKeys.length >= maxDedupeEntries) {
+      _deliveredDedupeKeys.remove(_deliveredDedupeKeys.first);
+    }
+    _deliveredDedupeKeys.add(key);
+    return true;
+  }
+
+  /// Initializes local notifications, Android SOS channel, runtime permissions, and
+  /// cold-start tap routing even when Firebase is unavailable. FCM remains optional.
   Future<bool> initialize({
     required SosRepository sosRepository,
     required ValueChanged<String> onOpenSosRoute,
   }) async {
-    if (_initialized) {
-      return true;
+    _onOpenSosRoute = onOpenSosRoute;
+
+    if (!_initialized) {
+      _initialized = await _initLocalNotifications();
     }
 
-    await _initLocalNotifications(onOpenSosRoute: onOpenSosRoute);
+    if (_fcmInitialized) {
+      return _initialized;
+    }
 
     final firebaseReady = await _ensureFirebaseInitialized();
     if (!firebaseReady) {
-      return false;
+      return _initialized;
     }
 
     try {
@@ -112,7 +198,7 @@ class PushNotificationService {
       _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
         final route = resolveSosRouteFromData(message.data);
         if (route != null) {
-          onOpenSosRoute(route);
+          _onOpenSosRoute?.call(route);
         }
       });
 
@@ -120,24 +206,23 @@ class PushNotificationService {
       if (initialMessage != null) {
         final route = resolveSosRouteFromData(initialMessage.data);
         if (route != null) {
-          onOpenSosRoute(route);
+          _onOpenSosRoute?.call(route);
         }
       }
 
+      _fcmInitialized = true;
       _initialized = true;
       return true;
     } on MissingPluginException {
-      return false;
+      return _initialized;
     } on PlatformException {
-      return false;
+      return _initialized;
     } catch (_) {
-      return false;
+      return _initialized;
     }
   }
 
-  Future<void> _initLocalNotifications({
-    required ValueChanged<String> onOpenSosRoute,
-  }) async {
+  Future<bool> _initLocalNotifications() async {
     try {
       const settings = InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -148,13 +233,10 @@ class PushNotificationService {
         ),
       );
 
-      await _localNotifications.initialize(
+      final initResult = await _localNotifications.initialize(
         settings: settings,
         onDidReceiveNotificationResponse: (response) {
-          final route = resolveSosRouteFromPayload(response.payload);
-          if (route != null) {
-            onOpenSosRoute(route);
-          }
+          handleNotificationTapPayload(response.payload);
         },
       );
 
@@ -163,12 +245,51 @@ class PushNotificationService {
             AndroidFlutterLocalNotificationsPlugin
           >();
       await androidPlugin?.createNotificationChannel(buildSosAndroidChannel());
+
+      try {
+        await androidPlugin?.requestNotificationsPermission();
+      } catch (_) {
+        // Keep local channel ready even if runtime permission prompt fails.
+      }
+
+      try {
+        final iosPlugin = _localNotifications
+            .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin
+            >();
+        await iosPlugin?.requestPermissions(
+          alert: true,
+          badge: true,
+          sound: true,
+          critical: true,
+        );
+      } catch (_) {
+        // Non-fatal on non-iOS or test platforms.
+      }
+
+      if (!_checkedLaunchDetails) {
+        _checkedLaunchDetails = true;
+        try {
+          final launchDetails = await _localNotifications
+              .getNotificationAppLaunchDetails();
+          if (launchDetails != null && launchDetails.didNotificationLaunchApp) {
+            handleNotificationTapPayload(
+              launchDetails.notificationResponse?.payload,
+            );
+          }
+        } catch (_) {
+          // Safe no-op when launch details are unavailable.
+        }
+      }
+
+      return initResult ?? true;
     } on MissingPluginException {
-      // Safe no-op in headless widget tests.
+      return onShowLocalNotification != null;
     } on PlatformException {
-      // Safe no-op when notification platform plugin is unavailable.
+      return onShowLocalNotification != null;
     } catch (_) {
-      // Non-fatal in test/desktop environments.
+      // Bare headless tests without a registered platform plugin return false unless spy is injected.
+      return onShowLocalNotification != null;
     }
   }
 
@@ -203,35 +324,85 @@ class PushNotificationService {
     }
   }
 
+  /// Displays a deduplicated high-priority local SOS alarm notification.
+  Future<bool> showLocalSosNotification({
+    required String sosId,
+    required String dedupeKey,
+    required String title,
+    required String body,
+  }) async {
+    final trimmedSosId = sosId.trim();
+    final trimmedDedupeKey = dedupeKey.trim();
+    if (trimmedSosId.isEmpty || trimmedDedupeKey.isEmpty) {
+      return false;
+    }
+    return _dispatchLocalNotification(
+      sosId: trimmedSosId,
+      dedupeKey: trimmedDedupeKey,
+      title: title,
+      body: body,
+    );
+  }
+
   Future<void> showForegroundSosAlert(RemoteMessage message) async {
-    final sosId = message.data['sos_id']?.toString().trim();
+    final rawSosId = message.data['sos_id']?.toString().trim();
+    final sosId = (rawSosId != null && rawSosId.isNotEmpty) ? rawSosId : null;
+    final rawStatus = message.data['status']?.toString().trim();
+    final statusValue =
+        (rawStatus != null && rawStatus.isNotEmpty) ? rawStatus : 'open';
+    final isEscalation =
+        message.data['is_escalation']?.toString().trim() == 'true';
     final title = message.notification?.title ?? 'DARURAT SOS';
     final body =
-        message.notification?.body ?? 'Peringatan darurat SOS diterima di wilayah Anda.';
+        message.notification?.body ??
+        'Peringatan darurat SOS diterima di wilayah Anda.';
+    final dedupeKey = sosId != null
+        ? buildSosDedupeKey(
+            sosId: sosId,
+            statusValue: statusValue,
+            isEscalated: isEscalation,
+          )
+        : 'fcm:${message.messageId ?? '$title|$body'}';
+
+    await _dispatchLocalNotification(
+      sosId: sosId ?? '',
+      dedupeKey: dedupeKey,
+      title: title,
+      body: body,
+    );
+  }
+
+  Future<bool> _dispatchLocalNotification({
+    required String sosId,
+    required String dedupeKey,
+    required String title,
+    required String body,
+  }) async {
+    if (!_recordDedupeKey(dedupeKey)) {
+      return false;
+    }
+
+    final androidDetails = buildSosAndroidNotificationDetails();
+    final notificationId = dedupeKey.hashCode & 0x7fffffff;
+    final payload = sosId;
+
+    onShowLocalNotification?.call((
+      id: notificationId,
+      sosId: sosId,
+      dedupeKey: dedupeKey,
+      title: title,
+      body: body,
+      payload: payload,
+      androidDetails: androidDetails,
+    ));
 
     try {
       await _localNotifications.show(
-        id: (sosId ?? title).hashCode & 0x7fffffff,
+        id: notificationId,
         title: title,
         body: body,
         notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails(
-            Env.sosNotificationChannelId,
-            sosChannelName,
-            channelDescription: sosChannelDescription,
-            importance: Importance.max,
-            priority: Priority.max,
-            category: AndroidNotificationCategory.alarm,
-            fullScreenIntent: true,
-            playSound: true,
-            sound: const RawResourceAndroidNotificationSound(
-              sosSoundResourceName,
-            ),
-            enableVibration: true,
-            vibrationPattern: Int64List.fromList(
-              const <int>[0, 500, 200, 500, 200, 500],
-            ),
-          ),
+          android: androidDetails,
           iOS: const DarwinNotificationDetails(
             presentAlert: true,
             presentBadge: true,
@@ -239,11 +410,12 @@ class PushNotificationService {
             interruptionLevel: InterruptionLevel.timeSensitive,
           ),
         ),
-        payload: sosId,
+        payload: payload.isEmpty ? null : payload,
       );
     } catch (_) {
-      // Safe no-op in headless tests.
+      // Safe no-op in headless tests without platform notification channels.
     }
+    return true;
   }
 
   Future<void> unregisterCurrentToken(SosRepository sosRepository) async {
@@ -264,6 +436,10 @@ class PushNotificationService {
     _tokenRefreshSub = null;
     _foregroundMessageSub = null;
     _openedAppSub = null;
+    _onOpenSosRoute = null;
     _initialized = false;
+    _fcmInitialized = false;
+    _checkedLaunchDetails = false;
+    _deliveredDedupeKeys.clear();
   }
 }

@@ -320,5 +320,126 @@ void main() {
       expect(evaluations[1].status, PatrolRoundStatus.completed);
       expect(evaluations[1].verifiedTargetCount, 1);
     });
+
+    test('tracks verifiedCheckpointOfficerIds and verifiedEmptyHouseOfficerIds for self vs peer checks', () {
+      final checkpoints = [
+        buildCheckpoint('cp-1', 'POS-01'),
+        buildCheckpoint('cp-2', 'POS-02'),
+        buildCheckpoint('cp-3', 'POS-03'),
+        buildCheckpoint('cp-4', 'POS-04'),
+      ];
+      final watches = [
+        buildEmptyHouse(id: 'eh-1', status: EmptyHouseStatus.active),
+        buildEmptyHouse(id: 'eh-2', status: EmptyHouseStatus.active),
+      ];
+      final window = PatrolRoundEngine.resolveWindowForTimestamp(
+        timestamp: wib(2026, 6, 2, 1, 15),
+      );
+
+      final checkins = [
+        // Self officer verifies cp-1.
+        buildCheckin(
+          id: 'c-self-cp1',
+          officerId: 'off-1',
+          checkpointId: 'cp-1',
+          capturedAtClient: wib(2026, 6, 2, 1, 10),
+        ),
+        // Peer officer verifies cp-2 and eh-1.
+        buildCheckin(
+          id: 'c-peer-cp2',
+          officerId: 'off-2',
+          checkpointId: 'cp-2',
+          capturedAtClient: wib(2026, 6, 2, 1, 12),
+        ),
+        buildCheckin(
+          id: 'c-peer-eh1',
+          officerId: 'off-2',
+          emptyHouseWatchId: 'eh-1',
+          capturedAtClient: wib(2026, 6, 2, 1, 14),
+        ),
+        // Both officers verify cp-3 (including one manual approval override).
+        buildCheckin(
+          id: 'c-both-1',
+          officerId: 'off-1',
+          checkpointId: 'cp-3',
+          capturedAtClient: wib(2026, 6, 2, 1, 18),
+        ),
+        buildCheckin(
+          id: 'c-both-2',
+          officerId: 'off-2',
+          checkpointId: 'cp-3',
+          capturedAtClient: wib(2026, 6, 2, 1, 20),
+          autoStatus: AutoVerificationStatus.flaggedReview,
+          manualStatus: ManualReviewStatus.manualApproved,
+        ),
+        // Flagged and rejected check-ins must not attribute officers.
+        buildCheckin(
+          id: 'c-flagged-cp4',
+          officerId: 'off-1',
+          checkpointId: 'cp-4',
+          capturedAtClient: wib(2026, 6, 2, 1, 22),
+          autoStatus: AutoVerificationStatus.flaggedReview,
+        ),
+        buildCheckin(
+          id: 'c-rejected-eh2',
+          officerId: 'off-1',
+          emptyHouseWatchId: 'eh-2',
+          capturedAtClient: wib(2026, 6, 2, 1, 24),
+          autoStatus: AutoVerificationStatus.autoRejected,
+        ),
+      ];
+
+      final evaluation = PatrolRoundEngine.evaluateWindow(
+        window: window,
+        checkpoints: checkpoints,
+        emptyHouseWatches: watches,
+        checkins: checkins,
+        nowUtc: wib(2026, 6, 2, 1, 45),
+      );
+
+      expect(evaluation.verifiedCheckpointOfficerIds['cp-1'], equals({'off-1'}));
+      expect(evaluation.verifiedCheckpointOfficerIds['cp-2'], equals({'off-2'}));
+      expect(
+        evaluation.verifiedCheckpointOfficerIds['cp-3'],
+        equals({'off-1', 'off-2'}),
+      );
+      expect(evaluation.verifiedCheckpointOfficerIds.containsKey('cp-4'), isFalse);
+      expect(evaluation.verifiedEmptyHouseOfficerIds['eh-1'], equals({'off-2'}));
+      expect(evaluation.verifiedEmptyHouseOfficerIds.containsKey('eh-2'), isFalse);
+
+      expect(evaluation.isCheckpointVerifiedBy('cp-1', 'off-1'), isTrue);
+      expect(evaluation.isCheckpointVerifiedBy('cp-1', 'off-2'), isFalse);
+      expect(evaluation.isCheckpointVerifiedBy('cp-2', 'off-1'), isFalse);
+      expect(evaluation.isCheckpointVerifiedBy('cp-2', 'off-2'), isTrue);
+      expect(evaluation.isCheckpointVerifiedBy('cp-3', 'off-1'), isTrue);
+      expect(evaluation.isCheckpointVerifiedBy('cp-3', 'off-2'), isTrue);
+      expect(evaluation.isCheckpointVerifiedBy('cp-3', 'off-3'), isFalse);
+      expect(evaluation.isCheckpointVerifiedBy('cp-1', null), isFalse);
+      expect(evaluation.isCheckpointVerifiedBy('cp-1', '   '), isFalse);
+      expect(evaluation.isCheckpointVerifiedBy('cp-4', 'off-1'), isFalse);
+
+      expect(evaluation.isEmptyHouseVerifiedBy('eh-1', 'off-2'), isTrue);
+      expect(evaluation.isEmptyHouseVerifiedBy('eh-1', 'off-1'), isFalse);
+      expect(evaluation.isEmptyHouseVerifiedBy('eh-1', null), isFalse);
+      expect(evaluation.isEmptyHouseVerifiedBy('eh-2', 'off-1'), isFalse);
+
+      // Direct PatrolRoundEvaluation construction stays backward-compatible with default empty maps.
+      final defaultEvaluation = PatrolRoundEvaluation(
+        window: window,
+        status: PatrolRoundStatus.inProgress,
+        totalTargetCount: 1,
+        verifiedCheckpointIds: const <String>{'cp-1'},
+        flaggedCheckpointIds: const <String>{},
+        missedCheckpointIds: const <String>{},
+        verifiedEmptyHouseIds: const <String>{},
+        flaggedEmptyHouseIds: const <String>{},
+        missedEmptyHouseIds: const <String>{},
+        reconciledOfflineCheckinIds: const <String>[],
+      );
+      expect(defaultEvaluation.verifiedCheckpointOfficerIds, isEmpty);
+      expect(defaultEvaluation.verifiedEmptyHouseOfficerIds, isEmpty);
+      expect(defaultEvaluation.isCheckpointVerifiedBy('cp-1', 'off-1'), isFalse);
+      expect(defaultEvaluation.isEmptyHouseVerifiedBy('eh-1', 'off-1'), isFalse);
+    });
   });
 }

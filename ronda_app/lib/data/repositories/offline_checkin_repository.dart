@@ -52,6 +52,7 @@ class _SupabaseCheckinRemoteDataSource implements CheckinRemoteDataSource {
 
   static const String _checkinSelect =
       '*, checkpoints(code, name), empty_house_watches(house_label), officer:profiles!patrol_checkins_officer_id_fkey(full_name)';
+  static int _channelCounter = 0;
 
   final SupabaseClient _client;
 
@@ -127,7 +128,7 @@ class _SupabaseCheckinRemoteDataSource implements CheckinRemoteDataSource {
       onListen: () {
         emitLatest();
         channel = _client
-            .channel('patrol_checkins:$siteId')
+            .channel('patrol_checkins:$siteId:${++_channelCounter}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',

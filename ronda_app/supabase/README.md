@@ -1,6 +1,6 @@
 # Supabase Backend Setup & Migrations (`ronda_app/supabase/`)
 
-This folder holds the idempotent PostgreSQL schema migrations (`0001..0008`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
+This folder holds the idempotent PostgreSQL schema migrations (`0001..0009`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
 
 Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or `GoogleService-Info.plist` to Git.
 
@@ -23,6 +23,10 @@ Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or
    - Idempotent `shift_templates` cleanup that consolidates duplicate canonical shifts, deletes unreferenced erroneous/duplicate `Regu *` templates, and soft-deactivates (`is_active = false`) still-referenced erroneous `Regu *` rows so `patrol_schedules` history stays intact.
    - Adds `resolution_photo_path` and `resolved_at` columns to `incident_reports`, backfills existing resolved rows from `updated_at`, adds the `BEFORE INSERT OR UPDATE` trigger `sync_incident_report_resolved_at`, and appends `resolution_photo_path, resolved_at` to `public.incident_reports_feed` (`WITH (security_invoker = true)`).
    - Updates `patrol_evidence_select` on `storage.objects` (`patrol-evidence`) so Tier-1 and nearby SOS reporters (`se.reporter_id = auth.uid()`) can generate signed URLs for officer-uploaded SOS resolution photos alongside existing `handovers`, `checkins`, and `incidents` rules.
+9. `migrations/0009_realtime_replica_identity_and_strict_shift_checkin.sql`:
+   - Sets `REPLICA IDENTITY FULL` on `public.sos_events` and `public.patrol_schedules`, and idempotently confirms both tables are enrolled in `supabase_realtime`.
+   - Adds `updated_at timestamptz NOT NULL DEFAULT now()` on `public.patrol_schedules`, backfills historical rows from `created_at`, and attaches `BEFORE UPDATE` trigger `trg_touch_patrol_schedules_updated_at` so shift closures record an exact server timestamp.
+   - Replaces `public.submit_patrol_checkin(p_payload jsonb)` to enforce strict active shift schedules (`status = 'scheduled'` within `starts_at - 30 minutes` to `ends_at + 30 minutes` online, and pre-closure `v_captured_at <= ps.updated_at` reconciliation for offline sync), rejecting inactive or closed shifts with `ERRCODE = '42501'`.
 
 ## 2. Applying Migrations to Your Supabase Project
 
@@ -39,12 +43,12 @@ supabase db push
 ### Option B: Supabase Dashboard SQL Editor
 
 1. Open your Supabase project Dashboard and go to **SQL Editor**.
-2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0008_incident_resolution_photo_and_shift_cleanup.sql`.
+2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0009_realtime_replica_identity_and_strict_shift_checkin.sql`.
 3. All migrations are idempotent and safe to re-run if interrupted.
 
 ## 3. Post-Migration Verification Queries
 
-Run these checks in the Supabase SQL Editor after applying `0001..0008`:
+Run these checks in the Supabase SQL Editor after applying `0001..0009`:
 
 ```sql
 -- 1. Confirm all 14 application tables exist with RLS enabled.
@@ -109,6 +113,25 @@ SELECT tgname
 FROM pg_trigger
 WHERE tgrelid = 'public.incident_reports'::regclass
   AND tgname = 'sync_incident_report_resolved_at';
+
+-- 7. Confirm 0009 REPLICA IDENTITY FULL and patrol_schedules.updated_at trigger.
+SELECT c.relname, c.relreplident
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public'
+  AND c.relname IN ('sos_events', 'patrol_schedules')
+ORDER BY c.relname;
+
+SELECT column_name, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'patrol_schedules'
+  AND column_name = 'updated_at';
+
+SELECT tgname
+FROM pg_trigger
+WHERE tgrelid = 'public.patrol_schedules'::regclass
+  AND tgname = 'trg_touch_patrol_schedules_updated_at';
 ```
 
 ## 4. Flutter Client Runtime Configuration
@@ -149,7 +172,7 @@ Ensure `escalate-stale-sos` remains scheduled every 1 minute via Supabase Cron s
 
 ## 6. Demo / Testing Seed (Dev & QA Only)
 
-To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0008` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
+To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0009` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
 
 1. Open `ronda_app/supabase/seed/demo_seed.sql` and run it in **SQL Editor**.
    - Safe to re-run multiple times.

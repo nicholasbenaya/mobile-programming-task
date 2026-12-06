@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +18,7 @@ import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
 import 'package:ronda_app/domain/models/report.dart';
+import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
@@ -34,6 +37,7 @@ import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
+import 'package:ronda_app/providers/schedule_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
 final Uint8List _kTestPng = Uint8List.fromList(<int>[
@@ -60,6 +64,14 @@ class _FakeSosRepository implements SosRepository {
   Uint8List? lastResolvedPhotoBytes;
   int signedUrlCalls = 0;
   int cancelCalls = 0;
+  int watchActiveCalls = 0;
+  int watchHistoryCalls = 0;
+
+  void setEvents(List<SosEvent> next) {
+    _events
+      ..clear()
+      ..addAll(next);
+  }
 
   @override
   Future<SosEvent> triggerSos({
@@ -149,13 +161,18 @@ class _FakeSosRepository implements SosRepository {
   }
 
   @override
-  Stream<List<SosEvent>> watchActiveSos(String siteId) => Stream.value(
-    _events.where((e) => e.siteId == siteId && e.isActive).toList(),
-  );
+  Stream<List<SosEvent>> watchActiveSos(String siteId) {
+    watchActiveCalls += 1;
+    return Stream.value(
+      _events.where((e) => e.siteId == siteId && e.isActive).toList(),
+    );
+  }
 
   @override
-  Stream<List<SosEvent>> watchSosHistory(String siteId, {int limit = 50}) =>
-      Stream.value(_events.where((e) => e.siteId == siteId).toList());
+  Stream<List<SosEvent>> watchSosHistory(String siteId, {int limit = 50}) {
+    watchHistoryCalls += 1;
+    return Stream.value(_events.where((e) => e.siteId == siteId).toList());
+  }
 
   @override
   Future<SosEvent> acknowledgeSos(String sosId) async {
@@ -1350,4 +1367,706 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'PushNotificationService initializes local channel, Android 13 permission, cold-start tap, and shared dedupe without Firebase',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final details = PushNotificationService.buildSosAndroidNotificationDetails();
+      expect(details.channelId, Env.sosNotificationChannelId);
+      expect(details.importance, Importance.max);
+      expect(details.priority, Priority.max);
+      expect(details.visibility, NotificationVisibility.public);
+      expect(details.category, AndroidNotificationCategory.alarm);
+      expect(details.fullScreenIntent, isFalse);
+      expect(details.playSound, isTrue);
+      expect(details.enableVibration, isTrue);
+
+      const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+      final methodCalls = <String>[];
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        channel,
+        (call) async {
+          methodCalls.add(call.method);
+          switch (call.method) {
+            case 'initialize':
+              return true;
+            case 'requestNotificationsPermission':
+              return true;
+            case 'getNotificationAppLaunchDetails':
+              return <String, dynamic>{
+                'notificationLaunchedApp': true,
+                'notificationResponse': <String, dynamic>{
+                  'notificationId': 7,
+                  'actionId': null,
+                  'input': null,
+                  'notificationResponseType': 0,
+                  'payload': 'sos-cold-1',
+                  'data': <String, dynamic>{},
+                },
+              };
+            default:
+              return null;
+          }
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final openedRoutes = <String>[];
+      final spied = <LocalSosNotificationRecord>[];
+      final service = PushNotificationService(
+        onShowLocalNotification: spied.add,
+      );
+      addTearDown(service.dispose);
+
+      final ready = await service.initialize(
+        sosRepository: const UnconfiguredSosRepository(),
+        onOpenSosRoute: openedRoutes.add,
+      );
+
+      expect(ready, isTrue);
+      expect(service.isInitialized, isTrue);
+      expect(methodCalls, contains('initialize'));
+      expect(methodCalls, contains('createNotificationChannel'));
+      expect(methodCalls, contains('requestNotificationsPermission'));
+      expect(methodCalls, contains('getNotificationAppLaunchDetails'));
+      expect(openedRoutes, ['/sos/sos-cold-1']);
+
+      // Subsequent initialize updates navigation callback on remount.
+      final updatedRoutes = <String>[];
+      await service.initialize(
+        sosRepository: const UnconfiguredSosRepository(),
+        onOpenSosRoute: updatedRoutes.add,
+      );
+      service.handleNotificationTapPayload('sos-tap-9');
+      expect(updatedRoutes, ['/sos/sos-tap-9']);
+
+      // Shared deduplication between showLocalSosNotification and showForegroundSosAlert.
+      final dedupeKey = PushNotificationService.buildSosDedupeKey(
+        sosId: 'sos-77',
+        statusValue: 'open',
+        isEscalated: false,
+      );
+      final firstShown = await service.showLocalSosNotification(
+        sosId: 'sos-77',
+        dedupeKey: dedupeKey,
+        title: 'DARURAT SOS BARU: Kebakaran',
+        body: 'Warga Blok C4 memicu panggilan darurat petugas jaga.',
+      );
+      final duplicateShown = await service.showLocalSosNotification(
+        sosId: 'sos-77',
+        dedupeKey: dedupeKey,
+        title: 'DARURAT SOS BARU: Kebakaran',
+        body: 'Duplikat',
+      );
+      await service.showForegroundSosAlert(
+        const RemoteMessage(
+          data: <String, dynamic>{
+            'sos_id': 'sos-77',
+            'status': 'open',
+            'is_escalation': 'false',
+          },
+          notification: RemoteNotification(
+            title: 'DARURAT SOS: Kebakaran',
+            body: 'FCM duplikat',
+          ),
+        ),
+      );
+      expect(firstShown, isTrue);
+      expect(duplicateShown, isFalse);
+      expect(spied.length, 1);
+      expect(spied.single.payload, 'sos-77');
+      expect(spied.single.androidDetails.fullScreenIntent, isFalse);
+    },
+  );
+
+  testWidgets(
+    'SosRealtimeNotificationWatcher prevents startup spam, fires all 4 transitions with dedupe, and routes tap to /sos/<sosId>',
+    (tester) async {
+      final officerMembership = _membership(SiteRole.officer, 'off-1');
+      final existingOpen = _makeSos(
+        id: 'sos-existing',
+        reporterId: 'res-9',
+        status: SosStatus.open,
+      );
+      final existingResolved = _makeSos(
+        id: 'sos-old',
+        reporterId: 'res-8',
+        status: SosStatus.resolved,
+        resolutionNote: 'Sudah aman.',
+      );
+      final liveRepo = _LiveSosRepository(
+        initialEvents: [existingOpen, existingResolved],
+      );
+      addTearDown(liveRepo.close);
+
+      final recorded = <LocalSosNotificationRecord>[];
+      final pushService = PushNotificationService(
+        onShowLocalNotification: recorded.add,
+      );
+      addTearDown(pushService.dispose);
+
+      final router = GoRouter(
+        initialLocation: AppRoutes.officerHome,
+        routes: [
+          GoRoute(
+            path: AppRoutes.officerHome,
+            builder: (_, _) => const RoleShell(role: SiteRole.officer),
+          ),
+          GoRoute(
+            path: AppRoutes.sosDetailPattern,
+            builder: (_, state) =>
+                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'off-1', email: 'off@ronda.id'),
+                [officerMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            sosRepositoryProvider.overrideWithValue(liveRepo),
+            pushNotificationServiceProvider.overrideWithValue(pushService),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.dark(),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Anti-spam initial snapshot: zero notifications on initial load.
+      expect(recorded, isEmpty);
+
+      // Previously unseen terminal row from history must be ignored silently.
+      liveRepo.emitAll([
+        existingOpen,
+        existingResolved,
+        _makeSos(
+          id: 'sos-ancient-resolved',
+          reporterId: 'res-7',
+          status: SosStatus.resolved,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(recorded, isEmpty);
+
+      // (a) Self-reported open SOS must NEVER ring "SOS Baru" on reporter's own device.
+      final selfSos = _makeSos(
+        id: 'sos-self',
+        reporterId: 'off-1',
+        status: SosStatus.open,
+      );
+      liveRepo.emitAll([selfSos, existingOpen, existingResolved]);
+      await tester.pumpAndSettle();
+      expect(recorded, isEmpty);
+
+      // (a) New open SOS from resident triggers high-priority alarm for Officer.
+      final liveSos = _makeSos(
+        id: 'sos-live-1',
+        reporterId: 'res-1',
+        status: SosStatus.open,
+        category: SosCategory.kebakaran,
+      );
+      liveRepo.emitAll([liveSos, selfSos, existingOpen, existingResolved]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 1);
+      expect(recorded.last.sosId, 'sos-live-1');
+      expect(recorded.last.title, contains('DARURAT SOS BARU'));
+      expect(recorded.last.title, isNot(contains('\u2014')));
+
+      // Re-emitting identical snapshot is deduplicated.
+      liveRepo.emitAll([liveSos, selfSos, existingOpen, existingResolved]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 1);
+
+      // (b) Escalation when isEscalated turns true.
+      final escalatedSos = _makeSos(
+        id: 'sos-live-1',
+        reporterId: 'res-1',
+        status: SosStatus.open,
+        category: SosCategory.kebakaran,
+        escalatedAt: DateTime.utc(2026, 4, 21, 15, 3),
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 3),
+      );
+      liveRepo.emitAll([escalatedSos, selfSos, existingOpen, existingResolved]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 2);
+      expect(recorded.last.title, contains('ESKALASI DARURAT SOS'));
+
+      // (c) Handling update: acknowledged (Menuju Lokasi) with explicit responder name.
+      final ackSos = _makeSos(
+        id: 'sos-live-1',
+        reporterId: 'res-1',
+        status: SosStatus.acknowledged,
+        category: SosCategory.kebakaran,
+        escalatedAt: DateTime.utc(2026, 4, 21, 15, 3),
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 3),
+        responderName: 'Budi Santoso',
+      );
+      liveRepo.emitAll([ackSos, selfSos, existingOpen, existingResolved]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 3);
+      expect(recorded.last.title, contains('Menuju Lokasi'));
+      expect(recorded.last.body, contains('Budi Santoso'));
+
+      // (c) Handling update: onScene (Di Lokasi) with fallback 'Petugas Jaga'.
+      final onSceneSos = _makeSos(
+        id: 'sos-live-1',
+        reporterId: 'res-1',
+        status: SosStatus.onScene,
+        category: SosCategory.kebakaran,
+        escalatedAt: DateTime.utc(2026, 4, 21, 15, 3),
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 3),
+        responderName: null,
+      );
+      liveRepo.emitAll([onSceneSos, selfSos, existingOpen, existingResolved]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 4);
+      expect(recorded.last.title, contains('Di Lokasi'));
+      expect(recorded.last.body, contains('Petugas Jaga'));
+
+      // (d) Closure: resolved -> Selesai.
+      final resolvedSos = _makeSos(
+        id: 'sos-live-1',
+        reporterId: 'res-1',
+        status: SosStatus.resolved,
+        category: SosCategory.kebakaran,
+        escalatedAt: DateTime.utc(2026, 4, 21, 15, 3),
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 3),
+        resolutionNote: 'Api berhasil dipadamkan.',
+      );
+      liveRepo.emitAll([resolvedSos, selfSos, existingOpen, existingResolved]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 5);
+      expect(recorded.last.title, contains('SELESAI'));
+      expect(recorded.last.body, contains('Selesai'));
+
+      // (b) Manual 200m broadcast transition + (d) cancelledFalseAlarm closure -> Dibatalkan.
+      final sos2Open = _makeSos(
+        id: 'sos-live-2',
+        reporterId: 'res-2',
+        status: SosStatus.open,
+        category: SosCategory.pencurian,
+      );
+      liveRepo.emitAll([sos2Open, resolvedSos, existingOpen]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 6);
+
+      final sos2Broadcast = _makeSos(
+        id: 'sos-live-2',
+        reporterId: 'res-2',
+        status: SosStatus.open,
+        category: SosCategory.pencurian,
+        tier: SosTier.massal,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 5),
+      );
+      liveRepo.emitAll([sos2Broadcast, resolvedSos, existingOpen]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 7);
+      expect(recorded.last.title, contains('SIARAN DARURAT WARGA 200 M'));
+
+      final sos2Cancelled = _makeSos(
+        id: 'sos-live-2',
+        reporterId: 'res-2',
+        status: SosStatus.cancelledFalseAlarm,
+        category: SosCategory.pencurian,
+        tier: SosTier.massal,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 5),
+        cancelReason: 'Alarm tertekan tidak sengaja.',
+      );
+      liveRepo.emitAll([sos2Cancelled, resolvedSos, existingOpen]);
+      await tester.pumpAndSettle();
+      expect(recorded.length, 8);
+      expect(recorded.last.title, contains('DIBATALKAN'));
+      expect(recorded.last.body, contains('Dibatalkan'));
+
+      // Tapping notification payload routes directly to /sos/<sosId>.
+      pushService.handleNotificationTapPayload(recorded.last.payload);
+      await tester.pumpAndSettle();
+      expect(find.byType(SosDetailTrackerScreen), findsOneWidget);
+      expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'SosRealtimeNotificationWatcher enforces Resident massal-only open alert, self-reporter suppression, and Admin open alert',
+    (tester) async {
+      // 1. Resident receives Tier 2 massal open SOS from neighbor, ignores Tier 1 regu, and ignores own massal open SOS.
+      final residentMembership = _membership(SiteRole.resident, 'res-2');
+      final residentRepo = _LiveSosRepository();
+      addTearDown(residentRepo.close);
+      final residentAlerts = <LocalSosNotificationRecord>[];
+      final residentPush = PushNotificationService(
+        onShowLocalNotification: residentAlerts.add,
+      );
+      addTearDown(residentPush.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'res-2', email: 'warga2@ronda.id'),
+                [residentMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(residentMembership),
+            sosRepositoryProvider.overrideWithValue(residentRepo),
+            pushNotificationServiceProvider.overrideWithValue(residentPush),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const RoleShell(role: SiteRole.resident),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Neighbor Tier 1 regu SOS -> silent for non-reporter resident.
+      final neighborRegu = _makeSos(
+        id: 'sos-regu-1',
+        reporterId: 'res-1',
+        tier: SosTier.regu,
+        status: SosStatus.open,
+      );
+      residentRepo.emitAll([neighborRegu]);
+      await tester.pumpAndSettle();
+      expect(residentAlerts, isEmpty);
+
+      // Own Tier 2 massal SOS -> silent on reporter's own device.
+      final ownMassal = _makeSos(
+        id: 'sos-own-massal',
+        reporterId: 'res-2',
+        tier: SosTier.massal,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 0),
+        status: SosStatus.open,
+      );
+      residentRepo.emitAll([ownMassal, neighborRegu]);
+      await tester.pumpAndSettle();
+      expect(residentAlerts, isEmpty);
+
+      // Neighbor Tier 2 massal SOS -> triggers DARURAT MASSAL alarm for resident.
+      final neighborMassal = _makeSos(
+        id: 'sos-massal-1',
+        reporterId: 'res-1',
+        tier: SosTier.massal,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 1),
+        status: SosStatus.open,
+      );
+      residentRepo.emitAll([neighborMassal, ownMassal, neighborRegu]);
+      await tester.pumpAndSettle();
+      expect(residentAlerts.length, 1);
+      expect(residentAlerts.single.title, contains('DARURAT MASSAL'));
+
+      // Reporter still receives handling update when Officer responds to own SOS.
+      final ownAck = _makeSos(
+        id: 'sos-own-massal',
+        reporterId: 'res-2',
+        tier: SosTier.massal,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 0),
+        status: SosStatus.acknowledged,
+        responderName: 'Petugas Jaga A',
+      );
+      residentRepo.emitAll([neighborMassal, ownAck, neighborRegu]);
+      await tester.pumpAndSettle();
+      expect(residentAlerts.length, 2);
+      expect(residentAlerts.last.body, contains('Petugas Jaga A'));
+
+      // 2. Admin receives Tier 1 regu open SOS from resident.
+      final adminMembership = _membership(SiteRole.admin, 'admin-1');
+      final adminRepo = _LiveSosRepository();
+      addTearDown(adminRepo.close);
+      final adminAlerts = <LocalSosNotificationRecord>[];
+      final adminPush = PushNotificationService(
+        onShowLocalNotification: adminAlerts.add,
+      );
+      addTearDown(adminPush.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'admin-1', email: 'admin@ronda.id'),
+                [adminMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(adminMembership),
+            sosRepositoryProvider.overrideWithValue(adminRepo),
+            pushNotificationServiceProvider.overrideWithValue(adminPush),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const RoleShell(role: SiteRole.admin),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      adminRepo.emitAll([neighborRegu]);
+      await tester.pumpAndSettle();
+      expect(adminAlerts.length, 1);
+      expect(adminAlerts.single.title, contains('DARURAT SOS BARU'));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'RoleShell onResume refreshes SOS and schedules, and SosDetailTrackerScreen refreshes on resume and 5s timer until closed',
+    (tester) async {
+      final officerMembership = _membership(SiteRole.officer, 'off-1');
+      final sosRepo = _FakeSosRepository(initialEvents: [_activeSos()]);
+      final scheduleRepo = _CountingScheduleRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'off-1', email: 'off@ronda.id'),
+                [officerMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            scheduleRepositoryProvider.overrideWithValue(scheduleRepo),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const RoleShell(role: SiteRole.officer),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Jadwal tab so siteMonthSchedulesProvider has an active listener.
+      await tester.tap(find.text('Jadwal'));
+      await tester.pumpAndSettle();
+
+      final activeBeforeResume = sosRepo.watchActiveCalls;
+      final historyBeforeResume = sosRepo.watchHistoryCalls;
+      final schedulesBeforeResume = scheduleRepo.watchSchedulesCalls;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(sosRepo.watchActiveCalls, greaterThan(activeBeforeResume));
+      expect(sosRepo.watchHistoryCalls, greaterThan(historyBeforeResume));
+      expect(
+        scheduleRepo.watchSchedulesCalls,
+        greaterThan(schedulesBeforeResume),
+      );
+
+      // Now verify SosDetailTrackerScreen resume refresh + 5-second active fallback polling.
+      final trackerRepo = _FakeSosRepository(initialEvents: [_activeSos()]);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            sosRepositoryProvider.overrideWithValue(trackerRepo),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: const SosDetailTrackerScreen(sosId: 'sos-42'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Menunggu Respons'), findsOneWidget);
+
+      final trackerActiveBeforeResume = trackerRepo.watchActiveCalls;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(
+        trackerRepo.watchActiveCalls,
+        greaterThan(trackerActiveBeforeResume),
+      );
+
+      // Remote officer acknowledges SOS; 5-second periodic fallback refreshes UI automatically.
+      trackerRepo.setEvents([
+        _makeSos(
+          id: 'sos-42',
+          reporterId: 'res-1',
+          category: SosCategory.kebakaran,
+          status: SosStatus.acknowledged,
+          responderName: 'Petugas Jaga A',
+        ),
+      ]);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Menuju Lokasi'), findsOneWidget);
+
+      // Remote officer resolves SOS; 5-second tick picks up closure and cancels timer immediately.
+      trackerRepo.setEvents([
+        _makeSos(
+          id: 'sos-42',
+          reporterId: 'res-1',
+          category: SosCategory.kebakaran,
+          status: SosStatus.resolved,
+          responderName: 'Petugas Jaga A',
+          resolutionNote: 'Selesai ditangani.',
+        ),
+      ]);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Selesai'), findsOneWidget);
+
+      final activeAfterClosure = trackerRepo.watchActiveCalls;
+      final historyAfterClosure = trackerRepo.watchHistoryCalls;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(trackerRepo.watchActiveCalls, activeAfterClosure);
+      expect(trackerRepo.watchHistoryCalls, historyAfterClosure);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+SosEvent _makeSos({
+  required String id,
+  required String reporterId,
+  SosCategory category = SosCategory.kebakaran,
+  SosTier tier = SosTier.regu,
+  SosStatus status = SosStatus.open,
+  DateTime? escalatedAt,
+  DateTime? broadcastToResidentsAt,
+  String? responderName,
+  String? resolutionNote,
+  String? cancelReason,
+}) => SosEvent(
+  id: id,
+  siteId: 'site-1',
+  reporterId: reporterId,
+  category: category,
+  tier: tier,
+  broadcastRadiusMeters: 200,
+  broadcastToResidentsAt: broadcastToResidentsAt,
+  latitude: -6.2005,
+  longitude: 106.8171,
+  addressNote: 'Blok C4 No. 12',
+  note: 'Asap tebal dari gardu samping rumah.',
+  status: status,
+  triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+  escalatedAt: escalatedAt,
+  responderId: responderName != null ? 'off-2' : null,
+  acknowledgedAt:
+      status == SosStatus.acknowledged ||
+          status == SosStatus.onScene ||
+          status == SosStatus.resolved
+      ? DateTime.utc(2026, 4, 21, 15, 1)
+      : null,
+  onSceneAt: status == SosStatus.onScene || status == SosStatus.resolved
+      ? DateTime.utc(2026, 4, 21, 15, 3)
+      : null,
+  resolvedAt:
+      status == SosStatus.resolved || status == SosStatus.cancelledFalseAlarm
+      ? DateTime.utc(2026, 4, 21, 15, 10)
+      : null,
+  resolutionNote: resolutionNote,
+  cancelReason: cancelReason,
+  reporterName: 'Warga Blok C4',
+  responderName: responderName,
+);
+
+class _LiveSosRepository extends _FakeSosRepository {
+  _LiveSosRepository({super.initialEvents});
+
+  final StreamController<List<SosEvent>> _activeController =
+      StreamController<List<SosEvent>>.broadcast();
+  final StreamController<List<SosEvent>> _historyController =
+      StreamController<List<SosEvent>>.broadcast();
+
+  void emitAll(List<SosEvent> events) {
+    setEvents(events);
+    if (!_activeController.isClosed) {
+      _activeController.add(
+        events.where((e) => e.siteId == 'site-1' && e.isActive).toList(),
+      );
+    }
+    if (!_historyController.isClosed) {
+      _historyController.add(
+        events.where((e) => e.siteId == 'site-1').toList(),
+      );
+    }
+  }
+
+  @override
+  Stream<List<SosEvent>> watchActiveSos(String siteId) async* {
+    watchActiveCalls += 1;
+    yield _events.where((e) => e.siteId == siteId && e.isActive).toList();
+    yield* _activeController.stream;
+  }
+
+  @override
+  Stream<List<SosEvent>> watchSosHistory(String siteId, {int limit = 50}) async* {
+    watchHistoryCalls += 1;
+    yield _events.where((e) => e.siteId == siteId).toList();
+    yield* _historyController.stream;
+  }
+
+  Future<void> close() async {
+    await _activeController.close();
+    await _historyController.close();
+  }
+}
+
+class _CountingScheduleRepository extends UnconfiguredScheduleRepository {
+  int watchSchedulesCalls = 0;
+
+  @override
+  Stream<List<PatrolSchedule>> watchSchedules({
+    required String siteId,
+    required DateTime rangeStart,
+    required DateTime rangeEnd,
+  }) {
+    watchSchedulesCalls += 1;
+    return Stream.value(const <PatrolSchedule>[]);
+  }
 }

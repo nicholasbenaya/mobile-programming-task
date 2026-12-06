@@ -116,6 +116,40 @@ final pushNotificationServiceProvider = Provider<PushNotificationService>((
   return service;
 });
 
+typedef SosSnapshotState = ({
+  SosStatus status,
+  bool isEscalated,
+  DateTime? broadcastAt,
+});
+
+/// Keeps Realtime SOS notification snapshot and deduplication state across
+/// provider invalidations and route swaps, resetting only when site or user changes.
+class SosNotificationSessionStore {
+  String? _siteId;
+  String? _userId;
+  bool activeSeeded = false;
+  bool historySeeded = false;
+  final Map<String, SosSnapshotState> snapshot = <String, SosSnapshotState>{};
+  final Set<String> deliveredTransitions = <String>{};
+
+  void ensureScope({required String siteId, required String userId}) {
+    if (_siteId == siteId && _userId == userId) {
+      return;
+    }
+    _siteId = siteId;
+    _userId = userId;
+    activeSeeded = false;
+    historySeeded = false;
+    snapshot.clear();
+    deliveredTransitions.clear();
+  }
+}
+
+final sosNotificationSessionStoreProvider =
+    Provider<SosNotificationSessionStore>(
+      (ref) => SosNotificationSessionStore(),
+    );
+
 final activeSosEventsProvider = StreamProvider.family<List<SosEvent>, String>(
   (ref, siteId) => ref.watch(sosRepositoryProvider).watchActiveSos(siteId),
 );

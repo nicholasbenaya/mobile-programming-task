@@ -11,7 +11,13 @@ RondaDigital memisahkan data setiap wilayah secara ketat melalui `site_id` pada 
   - **Warga Umum (belum gabung wilayah)**: Peta wilayah aktif radius `<= 1 km` dan panduan darurat `110 / 112`.
   - **Warga Aktif**: Ringkasan agregat ketercapaian ronde patroli, status keamanan wilayah, laporan lingkungan, dan titip rumah kosong pribadi.
   - **Petugas Patroli**: Akses 1-jempol untuk pindai QR, daftar per pos, jadwal regu, buku mutasi, dan tanggapan darurat.
-  - **Admin Wilayah**: Tinjauan inline flag audit, grafik kepatuhan ronde, **Tabel Audit Sortable**, manajemen pos + poster QR statis, dan ekspor CSV/PDF On-Demand maupun Bulanan.
+  - **Admin Wilayah**: Tinjauan inlinclass Secrets {
+  const Secrets._();
+
+  static const supabaseUrl = 'https://pykvhihpmepkarxcmktu.supabase.co';
+  static const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB5a3ZoaWhwbWVwa2FyeGNta3R1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ2NzU5NzgsImV4cCI6MjExMDI1MTk3OH0.1E-XX5GFswrE_mRTHBym_GE9pYLywL3-LgWhvHkEAPw';
+
+}e flag audit, grafik kepatuhan ronde, **Tabel Audit Sortable**, manajemen pos + poster QR statis, dan ekspor CSV/PDF On-Demand maupun Bulanan.
 - **Check-In Forensik Dual-GPS & Sinkronisasi Offline (`lib/domain/`, `lib/data/`)**:
   - Ronde patroli kolektif **2 jam normal / 1 jam jam rawan (`00:00 - 04:59 WIB`)**.
   - Validasi koordinat ganda (saat pindai QR dan saat ambil foto kamera langsung), ekstraksi metadata EXIF JPEG pra-kompresi dalam pure Dart, hash SHA-256, alur cadangan **Laporkan Stiker QR Rusak / Hilang**, serta **Antrean Tanpa Sinyal** berbasis SQLite v2 (`sqflite`) dengan rekonsiliasi waktu `monotonic_ms` di `SyncWorker`.
@@ -57,9 +63,11 @@ Proyek `ronda_app/` dirancang dan diuji secara native untuk:
    cp .env.example .env.local
    ```
 3. Buka `.env.local` dan isi kredensial dari Supabase Dashboard (**Project Settings -> API**):
-   ```dotenv
-   SUPABASE_URL=https://<project-ref-anda>.supabase.co
-   SUPABASE_ANON_KEY=<supabase-anon-key-anda>
+   ```json
+   {
+     "SUPABASE_URL": "https://<project-ref-anda>.supabase.co",
+     "SUPABASE_ANON_KEY": "<supabase-anon-key-anda>"
+   }
    ```
 4. **Catatan Firebase FCM (`google-services.json` / `GoogleService-Info.plist`)**:
    - Kedua berkas konfigurasi Firebase (`ronda_app/android/app/google-services.json` dan `ronda_app/ios/Runner/GoogleService-Info.plist`) sudah masuk `.gitignore` dan **bersifat opsional** untuk pengujian UI serta alur Supabase lokal (jika tidak ada, `PushNotificationService.initialize` otomatis melewati inisialisasi FCM secara aman tanpa crash).

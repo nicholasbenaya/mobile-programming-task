@@ -1,0 +1,25 @@
+{
+    "project_info": {
+        "project_number": "782232131355",
+        "project_id": "rondadigital-4e50c",
+        "storage_bucket": "rondadigital-4e50c.firebasestorage.app"
+    },
+    "client": [{
+        "client_info": {
+            "mobilesdk_app_id": "1:782232131355:android:8ea13516d1697ea1f565be",
+            "android_client_info": {
+                "package_name": "id.rondadigital.ronda_app"
+            }
+        },
+        "oauth_client": [],
+        "api_key": [{
+            "current_key": "AIzaSyDcViD5Ne-i18UWu9KpiR58CtTOxJr3q9c"
+        }],
+        "services": {
+            "appinvite_service": {
+                "other_platform_oauth_client": []
+            }
+        }
+    }],
+    "configuration_version": "1"
+}

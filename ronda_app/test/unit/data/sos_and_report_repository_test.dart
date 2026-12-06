@@ -170,6 +170,13 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
   Map<String, dynamic>? lastBroadcastArgs;
   Map<String, dynamic>? lastDeviceTokenPayload;
   String? lastDeletedToken;
+  final List<({String? userId, String fcmToken, String platform})>
+      registerDeviceTokenCalls =
+      <({String? userId, String fcmToken, String platform})>[];
+  final List<({String? userId, String fcmToken})> unregisterDeviceTokenCalls =
+      <({String? userId, String fcmToken})>[];
+  final Map<String, ({String userId, String platform})> deviceTokenOwners =
+      <String, ({String userId, String platform})>{};
   Map<String, dynamic>? lastSosUpdate;
 
   @override
@@ -381,16 +388,47 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
   }
 
   @override
-  Future<void> upsertDeviceTokenRow(Map<String, dynamic> payload) async {
-    lastDeviceTokenPayload = payload;
+  Future<void> rpcRegisterMyDeviceToken({
+    required String fcmToken,
+    required String platform,
+  }) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    registerDeviceTokenCalls.add((
+      userId: userId,
+      fcmToken: fcmToken,
+      platform: platform,
+    ));
+    lastDeviceTokenPayload = <String, dynamic>{
+      'p_fcm_token': fcmToken,
+      'p_platform': platform,
+    };
+    if (userId != null && userId!.isNotEmpty) {
+      deviceTokenOwners[fcmToken] = (userId: userId!, platform: platform);
+    }
   }
 
   @override
-  Future<void> deleteDeviceTokenRow({
-    required String userId,
+  Future<void> rpcUnregisterMyDeviceToken({
     required String fcmToken,
   }) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    unregisterDeviceTokenCalls.add((
+      userId: userId,
+      fcmToken: fcmToken,
+    ));
     lastDeletedToken = fcmToken;
+    final owner = deviceTokenOwners[fcmToken];
+    if (owner != null && owner.userId == userId) {
+      deviceTokenOwners.remove(fcmToken);
+    }
   }
 }
 
@@ -777,7 +815,8 @@ void main() {
         fcmToken: 'fcm-token-123',
         platform: DevicePlatform.android,
       );
-      expect(remote.lastDeviceTokenPayload?['fcm_token'], 'fcm-token-123');
+      expect(remote.lastDeviceTokenPayload?['p_fcm_token'], 'fcm-token-123');
+      expect(remote.lastDeviceTokenPayload?['p_platform'], 'android');
 
       await repo.removeDeviceFcmToken('fcm-token-123');
       expect(remote.lastDeletedToken, 'fcm-token-123');
@@ -786,6 +825,162 @@ void main() {
       expect(active.single.reporterName, 'Siti Aminah');
       expect(active.single.responderName, 'Pak Joko');
     });
+
+    test(
+      'registerDeviceFcmToken and removeDeviceFcmToken call 0010 claim/unregister RPCs and support multi-account handoff',
+      () async {
+        remote.userId = null;
+        await expectLater(
+          repo.registerDeviceFcmToken(
+            fcmToken: 'tok-unauth',
+            platform: DevicePlatform.android,
+          ),
+          throwsA(
+            isA<AuthFailure>().having((f) => f.code, 'code', 'AUTH_REQUIRED'),
+          ),
+        );
+        // Unauthenticated remove is a safe no-op.
+        await repo.removeDeviceFcmToken('tok-unauth');
+        expect(remote.unregisterDeviceTokenCalls, isEmpty);
+
+        remote.userId = 'resident-1';
+        await expectLater(
+          repo.registerDeviceFcmToken(
+            fcmToken: '   ',
+            platform: DevicePlatform.android,
+          ),
+          throwsA(
+            isA<ValidationFailure>().having(
+              (f) => f.code,
+              'code',
+              'FCM_TOKEN_EMPTY',
+            ),
+          ),
+        );
+
+        await repo.removeDeviceFcmToken('   ');
+        expect(remote.unregisterDeviceTokenCalls, isEmpty);
+
+        // Account A claims the shared physical phone token.
+        await repo.registerDeviceFcmToken(
+          fcmToken: '  fcm-shared-phone-token  ',
+          platform: DevicePlatform.android,
+        );
+        expect(
+          remote.deviceTokenOwners['fcm-shared-phone-token'],
+          (userId: 'resident-1', platform: 'android'),
+        );
+
+        // Account B signs in on the same phone and reclaims ownership without RLS conflict.
+        remote.userId = 'officer-1';
+        await repo.registerDeviceFcmToken(
+          fcmToken: 'fcm-shared-phone-token',
+          platform: DevicePlatform.ios,
+        );
+        expect(
+          remote.deviceTokenOwners['fcm-shared-phone-token'],
+          (userId: 'officer-1', platform: 'ios'),
+        );
+
+        // A stale unregister by Account A does not remove Account B's claimed token.
+        remote.userId = 'resident-1';
+        await repo.removeDeviceFcmToken('fcm-shared-phone-token');
+        expect(
+          remote.deviceTokenOwners['fcm-shared-phone-token'],
+          (userId: 'officer-1', platform: 'ios'),
+        );
+
+        // Unregister by current owner Account B removes the token cleanly.
+        remote.userId = 'officer-1';
+        await repo.removeDeviceFcmToken('  fcm-shared-phone-token  ');
+        expect(remote.deviceTokenOwners, isEmpty);
+
+        // Verify _SupabaseSosRemoteDataSource invokes exact 0010 RPC names and params.
+        final invokedRpcs = <({String fn, Map<String, dynamic>? params})>[];
+        final dataSource = SupabaseSosRepository.createRemoteDataSourceForTest(
+          client: _RecordingSupabaseClient(),
+          rpcInvoker: (fn, {params}) async {
+            invokedRpcs.add((fn: fn, params: params));
+            return null;
+          },
+        );
+        await dataSource.rpcRegisterMyDeviceToken(
+          fcmToken: 'tok-live-1',
+          platform: 'android',
+        );
+        await dataSource.rpcUnregisterMyDeviceToken(fcmToken: 'tok-live-1');
+
+        expect(invokedRpcs, hasLength(2));
+        expect(invokedRpcs[0].fn, 'register_my_device_token');
+        expect(invokedRpcs[0].params, <String, dynamic>{
+          'p_fcm_token': 'tok-live-1',
+          'p_platform': 'android',
+        });
+        expect(invokedRpcs[1].fn, 'unregister_my_device_token');
+        expect(invokedRpcs[1].params, <String, dynamic>{
+          'p_fcm_token': 'tok-live-1',
+        });
+      },
+    );
+
+    test(
+      'acknowledgeSos, markOnScene, resolveSos, and cancelFalseAlarm trigger best-effort dispatch-sos-alert and survive Edge Function errors',
+      () async {
+        remote.userId = 'officer-1';
+        await repo.acknowledgeSos('sos-ack');
+        await repo.markOnScene('sos-scene');
+        await repo.resolveSos(
+          sosId: 'sos-res',
+          resolutionNote: 'Situasi sudah aman.',
+        );
+        remote.userId = 'resident-1';
+        await repo.cancelFalseAlarm(
+          sosId: 'sos-cancel',
+          cancelReason: 'Salah tekan tombol.',
+        );
+
+        expect(remote.dispatchCalls, <({String sosId, bool isEscalation})>[
+          (sosId: 'sos-ack', isEscalation: false),
+          (sosId: 'sos-scene', isEscalation: false),
+          (sosId: 'sos-res', isEscalation: false),
+          (sosId: 'sos-cancel', isEscalation: false),
+        ]);
+
+        // Even when dispatch-sos-alert throws transiently, all four mutations succeed.
+        remote.failEdgeDispatch = true;
+        remote.userId = 'officer-1';
+        final ack = await repo.acknowledgeSos('sos-err-1');
+        final onScene = await repo.markOnScene('sos-err-2');
+        final resolved = await repo.resolveSos(
+          sosId: 'sos-err-3',
+          resolutionNote: 'Terkendali meski FCM gagal.',
+        );
+
+        remote.userId = 'resident-1';
+        await repo.triggerSos(
+          siteId: 'site-1',
+          latitude: -7.2575,
+          longitude: 112.7521,
+        );
+        final cancelled = await repo.cancelFalseAlarm(
+          sosId: 'sos-err-4',
+          cancelReason: 'Alarm palsu uji coba.',
+        );
+
+        expect(ack.status, SosStatus.acknowledged);
+        expect(onScene.status, SosStatus.onScene);
+        expect(resolved.status, SosStatus.resolved);
+        expect(cancelled.status, SosStatus.cancelledFalseAlarm);
+
+        // Cooldown was still cleared by cancelFalseAlarm even though Edge Function threw.
+        final retriggered = await repo.triggerSos(
+          siteId: 'site-1',
+          latitude: -7.2575,
+          longitude: 112.7521,
+        );
+        expect(retriggered.status, SosStatus.open);
+      },
+    );
 
     test('supports 2-tier Option C triggerSos, triggerNearbySos with 110/112 mapping, and broadcastSosToResidents', () async {
       await expectLater(

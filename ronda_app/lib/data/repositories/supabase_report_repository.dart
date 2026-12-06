@@ -32,9 +32,16 @@ abstract interface class ReportRemoteDataSource {
     Map<String, dynamic> payload,
   );
 
+  Future<Map<String, dynamic>?> fetchIncidentReportRowById(String reportId);
+
   Future<Map<String, dynamic>> updateIncidentReportRow({
     required String reportId,
     required Map<String, dynamic> updates,
+  });
+
+  Future<String> createEvidenceSignedUrl({
+    required String storagePath,
+    required int expiresInSeconds,
   });
 
   Future<SiteRole?> fetchCallerSiteRole(String siteId);
@@ -158,6 +165,15 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
   }
 
   @override
+  Future<Map<String, dynamic>?> fetchIncidentReportRowById(String reportId) {
+    return _client
+        .from('incident_reports')
+        .select()
+        .eq('id', reportId)
+        .maybeSingle();
+  }
+
+  @override
   Future<Map<String, dynamic>> updateIncidentReportRow({
     required String reportId,
     required Map<String, dynamic> updates,
@@ -168,6 +184,16 @@ class _SupabaseReportRemoteDataSource implements ReportRemoteDataSource {
         .eq('id', reportId)
         .select()
         .single();
+  }
+
+  @override
+  Future<String> createEvidenceSignedUrl({
+    required String storagePath,
+    required int expiresInSeconds,
+  }) {
+    return _client.storage
+        .from(SupabaseCheckinRemoteUploader.patrolEvidenceBucket)
+        .createSignedUrl(storagePath, expiresInSeconds);
   }
 
   @override
@@ -631,21 +657,104 @@ class SupabaseReportRepository implements ReportRepository {
   Future<IncidentReport> updateReportStatus({
     required String reportId,
     required IncidentStatus status,
+    String? siteId,
     String? resolutionNote,
+    Uint8List? resolutionPhotoBytes,
+    String? localResolutionPhotoPath,
   }) async {
     final handlerId = _requireUserId();
+    final trimmedReportId = reportId.trim();
+    if (trimmedReportId.isEmpty) {
+      throw const ValidationFailure(
+        message: 'ID laporan wajib diisi.',
+        code: 'REPORT_ID_REQUIRED',
+      );
+    }
+    if (resolutionPhotoBytes != null && resolutionPhotoBytes.isEmpty) {
+      throw const ValidationFailure(
+        message: 'Data foto bukti penyelesaian tidak boleh kosong.',
+        code: 'REPORT_RESOLUTION_PHOTO_EMPTY',
+      );
+    }
+
     final trimmedNote = resolutionNote?.trim();
+    final trimmedLocalPath = localResolutionPhotoPath?.trim();
+    final hasBytes =
+        resolutionPhotoBytes != null && resolutionPhotoBytes.isNotEmpty;
+    final hasLocalPath =
+        trimmedLocalPath != null && trimmedLocalPath.isNotEmpty;
+    final now = _clock().toUtc();
 
     try {
+      String? remoteResolutionPhotoPath;
+      if (hasBytes || hasLocalPath) {
+        var resolvedSiteId = siteId?.trim();
+        if (resolvedSiteId == null || resolvedSiteId.isEmpty) {
+          final existing =
+              await _remote.fetchIncidentReportRowById(trimmedReportId);
+          if (existing == null) {
+            throw const NotFoundFailure(
+              message: 'Data laporan lingkungan tidak ditemukan.',
+              code: 'REPORT_NOT_FOUND',
+            );
+          }
+          resolvedSiteId = (existing['site_id'] as String?)?.trim();
+        }
+        if (resolvedSiteId == null || resolvedSiteId.isEmpty) {
+          throw const ValidationFailure(
+            message: 'Wilayah laporan tidak valid untuk unggah foto bukti.',
+            code: 'REPORT_SITE_REQUIRED',
+          );
+        }
+
+        final bytes = hasBytes
+            ? resolutionPhotoBytes
+            : await _photoReader(trimmedLocalPath!);
+        remoteResolutionPhotoPath =
+            '$resolvedSiteId/incidents/$handlerId/resolution_${trimmedReportId}_${now.millisecondsSinceEpoch}.jpg';
+        await _remote.uploadIncidentPhoto(
+          storagePath: remoteResolutionPhotoPath,
+          bytes: bytes,
+        );
+      }
+
       final row = await _remote.updateIncidentReportRow(
-        reportId: reportId,
+        reportId: trimmedReportId,
         updates: <String, dynamic>{
           'status': status.value,
           'handled_by': handlerId,
           'resolution_note': ?trimmedNote,
+          'resolution_photo_path': ?remoteResolutionPhotoPath,
+          'resolved_at': status == IncidentStatus.resolved
+              ? now.toIso8601String()
+              : null,
         },
       );
       return DtoMappers.incidentReportFromMap(row);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
+  }) async {
+    final normalizedPath = storagePath.trim();
+    if (normalizedPath.isEmpty) {
+      throw const ValidationFailure(
+        message: 'Path foto bukti laporan tidak valid.',
+        code: 'INVALID_STORAGE_PATH',
+      );
+    }
+
+    try {
+      final seconds = expiresInSeconds.clamp(60, 86400);
+      return await _remote.createEvidenceSignedUrl(
+        storagePath: normalizedPath,
+        expiresInSeconds: seconds,
+      );
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }

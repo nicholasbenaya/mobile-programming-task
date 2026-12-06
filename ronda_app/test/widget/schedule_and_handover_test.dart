@@ -83,6 +83,11 @@ class _FakeScheduleRepository implements ScheduleRepository {
   }
 
   @override
+  Future<void> deactivateShiftTemplate(String templateId) async {
+    _templates.removeWhere((t) => t.id == templateId);
+  }
+
+  @override
   Stream<List<PatrolSchedule>> watchSchedules({
     required String siteId,
     required DateTime rangeStart,

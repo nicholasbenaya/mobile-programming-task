@@ -1,6 +1,6 @@
 -- demo_seed.sql
 -- DEV / TESTING ONLY: Idempotent Supabase demo setup for RondaDigital.
--- Run this in Supabase Dashboard -> SQL Editor AFTER migrations 0001..0007.
+-- Run this in Supabase Dashboard -> SQL Editor AFTER migrations 0001..0008.
 -- Safe to re-run multiple times. Remove all demo records with demo_cleanup.sql before production.
 --
 -- Provisioned RFC 2606 .test accounts (shared dev/testing password: RondaDemo123!):
@@ -372,6 +372,7 @@ BEGIN
   FROM public.shift_templates
   WHERE site_id = v_site_id
     AND name = 'Shift Pagi'
+  ORDER BY is_active DESC, id ASC
   LIMIT 1;
 
   IF v_template_pagi_id IS NULL THEN
@@ -407,6 +408,7 @@ BEGIN
   FROM public.shift_templates
   WHERE site_id = v_site_id
     AND name = 'Shift Sore'
+  ORDER BY is_active DESC, id ASC
   LIMIT 1;
 
   IF v_template_sore_id IS NULL THEN
@@ -442,6 +444,7 @@ BEGIN
   FROM public.shift_templates
   WHERE site_id = v_site_id
     AND name = 'Shift Malam'
+  ORDER BY is_active DESC, id ASC
   LIMIT 1;
 
   IF v_template_malam_id IS NULL THEN
@@ -471,6 +474,43 @@ BEGIN
       is_active = true
     WHERE id = v_template_malam_id;
   END IF;
+
+  -- Clean up or deactivate stray Regu * and duplicate shift templates inside DEMO2026.
+  UPDATE public.patrol_schedules ps
+  SET template_id = CASE
+    WHEN st.start_time = time '06:00:00' AND st.end_time = time '14:00:00' AND st.is_overnight = false
+      THEN v_template_pagi_id
+    WHEN st.start_time = time '14:00:00' AND st.end_time = time '22:00:00' AND st.is_overnight = false
+      THEN v_template_sore_id
+    WHEN st.start_time = time '22:00:00' AND st.end_time = time '06:00:00' AND st.is_overnight = true
+      THEN v_template_malam_id
+    ELSE ps.template_id
+  END
+  FROM public.shift_templates st
+  WHERE ps.site_id = v_site_id
+    AND ps.template_id = st.id
+    AND st.site_id = v_site_id
+    AND st.id NOT IN (v_template_pagi_id, v_template_sore_id, v_template_malam_id);
+
+  DELETE FROM public.shift_templates st
+  WHERE st.site_id = v_site_id
+    AND st.id NOT IN (v_template_pagi_id, v_template_sore_id, v_template_malam_id)
+    AND (
+      lower(trim(st.name)) LIKE 'regu %'
+      OR lower(trim(st.name)) IN ('shift pagi', 'shift sore', 'shift malam')
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM public.patrol_schedules ps
+      WHERE ps.template_id = st.id
+    );
+
+  UPDATE public.shift_templates st
+  SET is_active = false
+  WHERE st.site_id = v_site_id
+    AND st.id NOT IN (v_template_pagi_id, v_template_sore_id, v_template_malam_id)
+    AND lower(trim(st.name)) LIKE 'regu %'
+    AND st.is_active = true;
 
   -- 6. Provision 2-officer crew patrol_schedules (WIB / Asia/Jakarta) for multi-officer and Tukar Jaga QA.
   v_today := (now() AT TIME ZONE 'Asia/Jakarta')::date;

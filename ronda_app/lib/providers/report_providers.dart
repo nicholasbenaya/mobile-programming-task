@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ronda_app/core/config/env.dart';
@@ -46,7 +48,16 @@ class UnconfiguredReportRepository implements ReportRepository {
   Future<IncidentReport> updateReportStatus({
     required String reportId,
     required IncidentStatus status,
+    String? siteId,
     String? resolutionNote,
+    Uint8List? resolutionPhotoBytes,
+    String? localResolutionPhotoPath,
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
   }) => Future.error(_notConfiguredFailure);
 
   @override

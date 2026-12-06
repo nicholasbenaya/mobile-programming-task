@@ -15,6 +15,8 @@ abstract interface class ScheduleRepository {
     bool isActive = true,
   });
 
+  Future<void> deactivateShiftTemplate(String templateId);
+
   Stream<List<PatrolSchedule>> watchSchedules({
     required String siteId,
     required DateTime rangeStart,

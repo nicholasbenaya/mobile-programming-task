@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 
@@ -42,6 +44,12 @@ abstract interface class SosRepository {
     required String sosId,
     required String resolutionNote,
     String? localPhotoPath,
+    Uint8List? resolutionPhotoBytes,
+  });
+
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
   });
 
   Future<SosEvent> cancelFalseAlarm({

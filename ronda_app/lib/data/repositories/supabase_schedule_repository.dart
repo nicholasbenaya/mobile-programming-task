@@ -20,10 +20,18 @@ abstract interface class ScheduleRemoteDataSource {
 
   Stream<List<Map<String, dynamic>>> watchShiftTemplateRows(String siteId);
 
+  Future<List<Map<String, dynamic>>> fetchShiftTemplateRows(String siteId);
+
   Future<Map<String, dynamic>> upsertShiftTemplateRow({
     String? templateId,
     required Map<String, dynamic> payload,
   });
+
+  Future<bool> hasSchedulesForTemplate(String templateId);
+
+  Future<void> deleteShiftTemplateRow(String templateId);
+
+  Future<void> deactivateShiftTemplateRow(String templateId);
 
   Stream<List<Map<String, dynamic>>> watchScheduleRows({
     required String siteId,
@@ -98,15 +106,20 @@ class _SupabaseScheduleRemoteDataSource implements ScheduleRemoteDataSource {
       channelName: 'shift_templates:$siteId',
       table: 'shift_templates',
       siteId: siteId,
-      fetcher: () async {
-        final rows = await _client
-            .from('shift_templates')
-            .select()
-            .eq('site_id', siteId)
-            .order('start_time', ascending: true);
-        return List<Map<String, dynamic>>.from(rows);
-      },
+      fetcher: () => fetchShiftTemplateRows(siteId),
     );
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchShiftTemplateRows(
+    String siteId,
+  ) async {
+    final rows = await _client
+        .from('shift_templates')
+        .select()
+        .eq('site_id', siteId)
+        .order('start_time', ascending: true);
+    return List<Map<String, dynamic>>.from(rows);
   }
 
   @override
@@ -123,6 +136,29 @@ class _SupabaseScheduleRemoteDataSource implements ScheduleRemoteDataSource {
           .single();
     }
     return _client.from('shift_templates').insert(payload).select().single();
+  }
+
+  @override
+  Future<bool> hasSchedulesForTemplate(String templateId) async {
+    final rows = await _client
+        .from('patrol_schedules')
+        .select('id')
+        .eq('template_id', templateId)
+        .limit(1);
+    return rows.isNotEmpty;
+  }
+
+  @override
+  Future<void> deleteShiftTemplateRow(String templateId) async {
+    await _client.from('shift_templates').delete().eq('id', templateId);
+  }
+
+  @override
+  Future<void> deactivateShiftTemplateRow(String templateId) async {
+    await _client
+        .from('shift_templates')
+        .update(const <String, dynamic>{'is_active': false})
+        .eq('id', templateId);
   }
 
   @override
@@ -500,14 +536,30 @@ class SupabaseScheduleRepository implements ScheduleRepository {
       );
     }
 
+    final formattedStart = ShiftTemplate.formatHhMm(normalizedStart);
+    final formattedEnd = ShiftTemplate.formatHhMm(normalizedEnd);
+
     try {
+      String? resolvedTemplateId = templateId?.trim();
+      if ((resolvedTemplateId == null || resolvedTemplateId.isEmpty) &&
+          isActive) {
+        final existingRows = await _remote.fetchShiftTemplateRows(siteId);
+        resolvedTemplateId = _findMatchingActiveTemplateId(
+          existingRows: existingRows,
+          name: trimmedName,
+          startTime: formattedStart,
+          endTime: formattedEnd,
+          isOvernight: isOvernight,
+        );
+      }
+
       final row = await _remote.upsertShiftTemplateRow(
-        templateId: templateId,
+        templateId: resolvedTemplateId,
         payload: <String, dynamic>{
           'site_id': siteId,
           'name': trimmedName,
-          'start_time': normalizedStart,
-          'end_time': normalizedEnd,
+          'start_time': formattedStart,
+          'end_time': formattedEnd,
           'is_overnight': isOvernight,
           'is_active': isActive,
         },
@@ -516,6 +568,75 @@ class SupabaseScheduleRepository implements ScheduleRepository {
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }
+  }
+
+  @override
+  Future<void> deactivateShiftTemplate(String templateId) async {
+    final trimmedId = templateId.trim();
+    if (trimmedId.isEmpty) {
+      throw const ValidationFailure(
+        message: 'ID template shift wajib diisi.',
+        code: 'TEMPLATE_ID_REQUIRED',
+      );
+    }
+
+    try {
+      final isReferenced = await _remote.hasSchedulesForTemplate(trimmedId);
+      if (isReferenced) {
+        await _remote.deactivateShiftTemplateRow(trimmedId);
+        return;
+      }
+
+      try {
+        await _remote.deleteShiftTemplateRow(trimmedId);
+      } on PostgrestException {
+        // Fall back to soft deactivation if a concurrent schedule reference blocks deletion.
+        await _remote.deactivateShiftTemplateRow(trimmedId);
+      }
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  static String? _findMatchingActiveTemplateId({
+    required List<Map<String, dynamic>> existingRows,
+    required String name,
+    required String startTime,
+    required String endTime,
+    required bool isOvernight,
+  }) {
+    final targetName = name.toLowerCase();
+    String? timeMatchId;
+
+    for (final row in existingRows) {
+      final rowActive = row['is_active'] as bool? ?? true;
+      if (!rowActive) {
+        continue;
+      }
+      final id = (row['id'] as String?)?.trim();
+      if (id == null || id.isEmpty) {
+        continue;
+      }
+      final rowName = ((row['name'] as String?) ?? '').trim().toLowerCase();
+      if (rowName == targetName) {
+        return id;
+      }
+      if (timeMatchId == null) {
+        final rowStart = ShiftTemplate.formatHhMm(
+          (row['start_time'] as String?) ?? '',
+        );
+        final rowEnd = ShiftTemplate.formatHhMm(
+          (row['end_time'] as String?) ?? '',
+        );
+        final rowOvernight = row['is_overnight'] as bool? ?? false;
+        if (rowStart == startTime &&
+            rowEnd == endTime &&
+            rowOvernight == isOvernight) {
+          timeMatchId = id;
+        }
+      }
+    }
+    return timeMatchId;
   }
 
   @override

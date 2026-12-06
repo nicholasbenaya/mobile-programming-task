@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/local/offline_queue_dao.dart';
+import 'package:ronda_app/data/remote/dto_mappers.dart';
 import 'package:ronda_app/data/repositories/supabase_schedule_repository.dart';
 import 'package:ronda_app/data/services/sync_worker.dart';
 import 'package:ronda_app/domain/models/models.dart';
@@ -98,10 +99,14 @@ class _FakeScheduleRemoteDataSource implements ScheduleRemoteDataSource {
   String? userId = 'officer-a';
   Object? nextError;
 
+  final List<Map<String, dynamic>> storedTemplates = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> storedSchedules = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> storedSwaps = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> storedHandovers = <Map<String, dynamic>>[];
   final List<String> uploadedHandoverPhotos = <String>[];
+  final List<String> deletedTemplateIds = <String>[];
+  final List<String> deactivatedTemplateIds = <String>[];
+  Object? nextDeleteTemplateError;
 
   Map<String, dynamic>? lastSwapUpdate;
   String? lastAcceptedSwapId;
@@ -120,7 +125,21 @@ class _FakeScheduleRemoteDataSource implements ScheduleRemoteDataSource {
 
   @override
   Stream<List<Map<String, dynamic>>> watchShiftTemplateRows(String siteId) =>
-      const Stream<List<Map<String, dynamic>>>.empty();
+      Stream<List<Map<String, dynamic>>>.value(
+        storedTemplates
+            .where((t) => t['site_id'] == siteId)
+            .toList(growable: false),
+      );
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchShiftTemplateRows(
+    String siteId,
+  ) async {
+    _throwIfConfigured();
+    return storedTemplates
+        .where((t) => t['site_id'] == siteId)
+        .toList(growable: false);
+  }
 
   @override
   Future<Map<String, dynamic>> upsertShiftTemplateRow({
@@ -128,10 +147,57 @@ class _FakeScheduleRemoteDataSource implements ScheduleRemoteDataSource {
     required Map<String, dynamic> payload,
   }) async {
     _throwIfConfigured();
-    return <String, dynamic>{
-      'id': templateId ?? 'tpl-1',
+    if (templateId != null && templateId.isNotEmpty) {
+      final idx = storedTemplates.indexWhere((t) => t['id'] == templateId);
+      final updated = <String, dynamic>{
+        'id': templateId,
+        ...payload,
+      };
+      if (idx >= 0) {
+        storedTemplates[idx] = updated;
+      } else {
+        storedTemplates.add(updated);
+      }
+      return updated;
+    }
+    final created = <String, dynamic>{
+      'id': 'tpl-${storedTemplates.length + 1}',
       ...payload,
     };
+    storedTemplates.add(created);
+    return created;
+  }
+
+  @override
+  Future<bool> hasSchedulesForTemplate(String templateId) async {
+    _throwIfConfigured();
+    return storedSchedules.any((s) => s['template_id'] == templateId);
+  }
+
+  @override
+  Future<void> deleteShiftTemplateRow(String templateId) async {
+    _throwIfConfigured();
+    final err = nextDeleteTemplateError;
+    if (err != null) {
+      nextDeleteTemplateError = null;
+      throw err;
+    }
+    deletedTemplateIds.add(templateId);
+    storedTemplates.removeWhere((t) => t['id'] == templateId);
+  }
+
+  @override
+  Future<void> deactivateShiftTemplateRow(String templateId) async {
+    _throwIfConfigured();
+    deactivatedTemplateIds.add(templateId);
+    for (var i = 0; i < storedTemplates.length; i++) {
+      if (storedTemplates[i]['id'] == templateId) {
+        storedTemplates[i] = <String, dynamic>{
+          ...storedTemplates[i],
+          'is_active': false,
+        };
+      }
+    }
   }
 
   @override
@@ -724,6 +790,131 @@ void main() {
       expect(toppedUp, hasLength(1));
       expect(toppedUp.single.officerId, isNot('officer-a'));
       expect(remote.storedSchedules, hasLength(2));
+    });
+
+    test('normalizes shift template HH:mm and deduplicates active templates by name or window', () async {
+      final mapped = DtoMappers.shiftTemplateFromMap(<String, dynamic>{
+        'id': 'tpl-malam',
+        'site_id': 'site-1',
+        'name': 'Shift Malam',
+        'start_time': '22:00:00',
+        'end_time': '06:00:00',
+        'is_overnight': true,
+        'is_active': true,
+      });
+      expect(mapped.startTime, '22:00');
+      expect(mapped.endTime, '06:00');
+      expect(mapped.timeRangeLabel, '22:00 - 06:00');
+
+      remote.storedTemplates.add(<String, dynamic>{
+        'id': 'tpl-existing',
+        'site_id': 'site-1',
+        'name': 'Shift Malam',
+        'start_time': '22:00:00',
+        'end_time': '06:00:00',
+        'is_overnight': true,
+        'is_active': true,
+      });
+
+      // Deduplicates case-insensitive name match without inserting a second row.
+      final byName = await repo.saveShiftTemplate(
+        siteId: 'site-1',
+        name: 'shift malam',
+        startTime: '22:00:00',
+        endTime: '06:00:00',
+        isOvernight: true,
+      );
+      expect(byName.id, 'tpl-existing');
+      expect(byName.startTime, '22:00');
+      expect(byName.endTime, '06:00');
+      expect(remote.storedTemplates, hasLength(1));
+
+      // Deduplicates matching normalized (startTime, endTime, isOvernight) window.
+      final byWindow = await repo.saveShiftTemplate(
+        siteId: 'site-1',
+        name: 'Regu Malam',
+        startTime: '22:00',
+        endTime: '06:00',
+        isOvernight: true,
+      );
+      expect(byWindow.id, 'tpl-existing');
+      expect(remote.storedTemplates, hasLength(1));
+
+      // Inserts a new template when neither name nor window matches any active row.
+      final morning = await repo.saveShiftTemplate(
+        siteId: 'site-1',
+        name: 'Shift Pagi',
+        startTime: '06:00:00',
+        endTime: '14:00:00',
+        isOvernight: false,
+      );
+      expect(morning.id, isNot('tpl-existing'));
+      expect(morning.timeRangeLabel, '06:00 - 14:00');
+      expect(remote.storedTemplates, hasLength(2));
+    });
+
+    test('deactivateShiftTemplate deletes unreferenced templates and soft-deactivates referenced or locked ones', () async {
+      remote.storedTemplates.addAll(<Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'tpl-unused',
+          'site_id': 'site-1',
+          'name': 'Regu Malam',
+          'start_time': '08:00:00',
+          'end_time': '12:00:00',
+          'is_overnight': false,
+          'is_active': true,
+        },
+        <String, dynamic>{
+          'id': 'tpl-referenced',
+          'site_id': 'site-1',
+          'name': 'Regu Malam',
+          'start_time': '08:00:00',
+          'end_time': '12:00:00',
+          'is_overnight': false,
+          'is_active': true,
+        },
+        <String, dynamic>{
+          'id': 'tpl-fallback',
+          'site_id': 'site-1',
+          'name': 'Regu Sore',
+          'start_time': '14:00:00',
+          'end_time': '22:00:00',
+          'is_overnight': false,
+          'is_active': true,
+        },
+      ]);
+      remote.storedSchedules.add(<String, dynamic>{
+        'id': 'sched-ref-1',
+        'site_id': 'site-1',
+        'officer_id': 'officer-a',
+        'template_id': 'tpl-referenced',
+        'shift_name': 'Regu Malam',
+        'shift_date': '2026-06-10',
+        'starts_at': '2026-06-10T01:00:00Z',
+        'ends_at': '2026-06-10T05:00:00Z',
+        'status': 'scheduled',
+        'created_at': '2026-06-01T00:00:00Z',
+      });
+
+      await repo.deactivateShiftTemplate('tpl-unused');
+      expect(remote.deletedTemplateIds, ['tpl-unused']);
+      expect(remote.storedTemplates.any((t) => t['id'] == 'tpl-unused'), isFalse);
+
+      await repo.deactivateShiftTemplate('tpl-referenced');
+      expect(remote.deactivatedTemplateIds, contains('tpl-referenced'));
+      final deactivatedRow = remote.storedTemplates
+          .firstWhere((t) => t['id'] == 'tpl-referenced');
+      expect(deactivatedRow['is_active'], isFalse);
+
+      remote.nextDeleteTemplateError = const PostgrestException(
+        message: 'Foreign key violation',
+        code: '23503',
+      );
+      await repo.deactivateShiftTemplate('tpl-fallback');
+      expect(remote.deactivatedTemplateIds, contains('tpl-fallback'));
+      final fallbackRow = remote.storedTemplates
+          .firstWhere((t) => t['id'] == 'tpl-fallback');
+      expect(fallbackRow['is_active'], isFalse);
     });
   });
 }

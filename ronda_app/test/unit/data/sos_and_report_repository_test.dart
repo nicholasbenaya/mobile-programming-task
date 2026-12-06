@@ -92,6 +92,8 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
   final List<({String sosId, bool isEscalation})> dispatchCalls =
       <({String sosId, bool isEscalation})>[];
   final List<String> uploadedResolutionPaths = <String>[];
+  final List<({String storagePath, int expiresInSeconds})> signedUrlRequests =
+      <({String storagePath, int expiresInSeconds})>[];
   Map<String, dynamic>? lastInsertedSosPayload;
   Map<String, dynamic>? lastNearbySosArgs;
   Map<String, dynamic>? lastBroadcastArgs;
@@ -282,6 +284,22 @@ class _FakeSosRemoteDataSource implements SosRemoteDataSource {
   }
 
   @override
+  Future<String> createEvidenceSignedUrl({
+    required String storagePath,
+    required int expiresInSeconds,
+  }) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    signedUrlRequests.add(
+      (storagePath: storagePath, expiresInSeconds: expiresInSeconds),
+    );
+    return 'https://signed.example.test/$storagePath?exp=$expiresInSeconds';
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> fetchProfilesByIds(
     List<String> userIds,
   ) async {
@@ -311,6 +329,8 @@ class _FakeReportRemoteDataSource implements ReportRemoteDataSource {
   Object? nextError;
 
   final List<String> uploadedIncidentPhotos = <String>[];
+  final List<({String storagePath, int expiresInSeconds})> signedUrlRequests =
+      <({String storagePath, int expiresInSeconds})>[];
   final List<Map<String, dynamic>> insertedReports = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> incidentReportFeedRows = <Map<String, dynamic>>[
     <String, dynamic>{
@@ -384,6 +404,23 @@ class _FakeReportRemoteDataSource implements ReportRemoteDataSource {
   }
 
   @override
+  Future<Map<String, dynamic>?> fetchIncidentReportRowById(
+    String reportId,
+  ) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    for (final row in incidentReportFeedRows) {
+      if (row['id'] == reportId) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  @override
   Future<Map<String, dynamic>> updateIncidentReportRow({
     required String reportId,
     required Map<String, dynamic> updates,
@@ -407,9 +444,27 @@ class _FakeReportRemoteDataSource implements ReportRemoteDataSource {
       'status': updates['status'],
       'handled_by': updates['handled_by'],
       'resolution_note': updates['resolution_note'],
+      'resolution_photo_path': updates['resolution_photo_path'],
+      'resolved_at': updates['resolved_at'],
       'created_at': '2026-06-10T10:00:00Z',
       'updated_at': '2026-06-10T12:00:00Z',
     };
+  }
+
+  @override
+  Future<String> createEvidenceSignedUrl({
+    required String storagePath,
+    required int expiresInSeconds,
+  }) async {
+    final err = nextError;
+    if (err != null) {
+      nextError = null;
+      throw err;
+    }
+    signedUrlRequests.add(
+      (storagePath: storagePath, expiresInSeconds: expiresInSeconds),
+    );
+    return 'https://signed.example.test/$storagePath?exp=$expiresInSeconds';
   }
 
   @override
@@ -610,7 +665,34 @@ void main() {
       expect(resolved.status, SosStatus.resolved);
       expect(
         remote.uploadedResolutionPaths,
-        ['site-1/sos/officer-1/sos-1_resolved.jpg'],
+        ['site-1/sos/officer-1/resolved_sos-1.jpg'],
+      );
+
+      final resolvedWithBytes = await repo.resolveSos(
+        sosId: 'sos-2',
+        resolutionNote: 'Api berhasil dipadamkan.',
+        resolutionPhotoBytes: Uint8List.fromList([9, 8, 7]),
+      );
+      expect(
+        resolvedWithBytes.resolutionPhotoPath,
+        'site-1/sos/officer-1/resolved_sos-2.jpg',
+      );
+      expect(
+        remote.uploadedResolutionPaths.last,
+        'site-1/sos/officer-1/resolved_sos-2.jpg',
+      );
+
+      final signedUrl = await repo.createEvidenceSignedUrl(
+        'site-1/sos/officer-1/resolved_sos-1.jpg',
+        expiresInSeconds: 1800,
+      );
+      expect(
+        signedUrl,
+        'https://signed.example.test/site-1/sos/officer-1/resolved_sos-1.jpg?exp=1800',
+      );
+      await expectLater(
+        repo.createEvidenceSignedUrl('   '),
+        throwsA(isA<ValidationFailure>()),
       );
 
       remote.userId = 'resident-1';
@@ -726,6 +808,7 @@ void main() {
     late _InMemoryReportQueue queueStore;
     late _FakeConnectivity connectivity;
     late List<String> deletedPhotos;
+    late DateTime reportNow;
     late SupabaseReportRepository repo;
 
     setUp(() {
@@ -733,12 +816,14 @@ void main() {
       queueStore = _InMemoryReportQueue();
       connectivity = _FakeConnectivity();
       deletedPhotos = <String>[];
+      reportNow = DateTime.utc(2026, 6, 10, 12, 0, 0);
       repo = SupabaseReportRepository.withDataSource(
         remoteDataSource: remote,
         queueStore: queueStore,
         connectivityMonitor: connectivity,
         photoReader: (_) async => Uint8List.fromList([4, 5, 6]),
         photoDeleter: (path) async => deletedPhotos.add(path),
+        clock: () => reportNow,
       );
     });
 
@@ -943,6 +1028,65 @@ void main() {
       expect(logs.single.isEmptyHouseCheckin, isTrue);
       expect(logs.single.emptyHouseLabel, 'Blok B-14');
       expect(logs.single.officerName, 'Pak Joko');
+    });
+
+    test('uploads incident resolution photos (bytes and local path), sets/clears resolvedAt, and creates signed URLs', () async {
+      remote.userId = 'officer-1';
+      final expectedMs = reportNow.millisecondsSinceEpoch;
+
+      // Upload from raw bytes with explicit siteId.
+      final resolvedWithBytes = await repo.updateReportStatus(
+        reportId: 'rep-1',
+        siteId: 'site-1',
+        status: IncidentStatus.resolved,
+        resolutionNote: 'Lampu jalan sudah diganti.',
+        resolutionPhotoBytes: Uint8List.fromList([1, 2, 3, 4]),
+      );
+      final expectedPath =
+          'site-1/incidents/officer-1/resolution_rep-1_$expectedMs.jpg';
+      expect(remote.uploadedIncidentPhotos.last, expectedPath);
+      expect(resolvedWithBytes.resolutionPhotoPath, expectedPath);
+      expect(resolvedWithBytes.resolvedAt, reportNow);
+      expect(remote.lastReportStatusUpdate?['resolution_photo_path'], expectedPath);
+      expect(
+        remote.lastReportStatusUpdate?['resolved_at'],
+        reportNow.toIso8601String(),
+      );
+
+      // Upload from localResolutionPhotoPath resolving siteId from fetched report row.
+      reportNow = reportNow.add(const Duration(minutes: 5));
+      final secondMs = reportNow.millisecondsSinceEpoch;
+      final resolvedWithPath = await repo.updateReportStatus(
+        reportId: 'rep-1',
+        status: IncidentStatus.resolved,
+        resolutionNote: 'Foto perbaikan terbaru.',
+        localResolutionPhotoPath: '/local/fix.jpg',
+      );
+      final expectedSecondPath =
+          'site-1/incidents/officer-1/resolution_rep-1_$secondMs.jpg';
+      expect(remote.uploadedIncidentPhotos.last, expectedSecondPath);
+      expect(resolvedWithPath.resolutionPhotoPath, expectedSecondPath);
+      expect(resolvedWithPath.resolvedAt, reportNow);
+
+      // Reopening clears resolved_at.
+      final reopened = await repo.updateReportStatus(
+        reportId: 'rep-1',
+        status: IncidentStatus.inProgress,
+        resolutionNote: 'Perlu pengecekan ulang.',
+      );
+      expect(reopened.resolvedAt, isNull);
+      expect(remote.lastReportStatusUpdate?['resolved_at'], isNull);
+
+      // Signed URL creation validates non-empty path and clamps expiry.
+      final signed = await repo.createEvidenceSignedUrl(
+        expectedPath,
+        expiresInSeconds: 3600,
+      );
+      expect(signed, 'https://signed.example.test/$expectedPath?exp=3600');
+      await expectLater(
+        repo.createEvidenceSignedUrl(''),
+        throwsA(isA<ValidationFailure>()),
+      );
     });
   });
 }

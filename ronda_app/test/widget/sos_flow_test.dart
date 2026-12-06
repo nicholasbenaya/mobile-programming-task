@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -201,8 +202,12 @@ class _FakeSosRepository implements SosRepository {
     required String sosId,
     required String resolutionNote,
     String? localPhotoPath,
+    Uint8List? resolutionPhotoBytes,
   }) async {
     resolveCalls += 1;
+    final hasPhoto =
+        (resolutionPhotoBytes != null && resolutionPhotoBytes.isNotEmpty) ||
+        (localPhotoPath != null && localPhotoPath.trim().isNotEmpty);
     return _update(
       sosId,
       (e) => SosEvent(
@@ -225,11 +230,20 @@ class _FakeSosRepository implements SosRepository {
         onSceneAt: e.onSceneAt,
         resolvedAt: DateTime.utc(2026, 4, 21, 15, 10),
         resolutionNote: resolutionNote,
+        resolutionPhotoPath: hasPhoto
+            ? '${e.siteId}/sos/off-1/resolved_${e.id}.jpg'
+            : e.resolutionPhotoPath,
         reporterName: e.reporterName,
         responderName: e.responderName ?? 'Petugas Jaga A',
       ),
     );
   }
+
+  @override
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
+  }) async => 'https://signed.example.test/$storagePath';
 
   @override
   Future<SosEvent> cancelFalseAlarm({

@@ -4,9 +4,12 @@
 -- Safe to re-run multiple times. Remove all demo records with demo_cleanup.sql before production.
 --
 -- Provisioned RFC 2606 .test accounts (shared dev/testing password: RondaDemo123!):
---   1. admin.demo@rondadigital.test   (role: admin, active)
---   2. petugas.demo@rondadigital.test (role: officer, active)
---   3. warga.demo@rondadigital.test   (role: resident, active)
+--   1. admin.demo@rondadigital.test    (role: admin, active)
+--   2. petugas.demo@rondadigital.test  (role: officer, active)
+--   3. petugas2.demo@rondadigital.test (role: officer, active)
+--   4. petugas3.demo@rondadigital.test (role: officer, active)
+--   5. petugas4.demo@rondadigital.test (role: officer, active)
+--   6. warga.demo@rondadigital.test    (role: resident, active)
 --
 -- Note: This script intentionally does NOT seed fake patrol check-ins, fake photos,
 -- fake incident reports, fake SOS events, or fake compliance metrics.
@@ -22,16 +25,25 @@ DECLARE
 
   v_admin_email constant text := 'admin.demo@rondadigital.test';
   v_officer_email constant text := 'petugas.demo@rondadigital.test';
+  v_officer2_email constant text := 'petugas2.demo@rondadigital.test';
+  v_officer3_email constant text := 'petugas3.demo@rondadigital.test';
+  v_officer4_email constant text := 'petugas4.demo@rondadigital.test';
   v_resident_email constant text := 'warga.demo@rondadigital.test';
 
   v_default_admin_id constant uuid := '11111111-1111-4111-8111-000000000001'::uuid;
   v_default_officer_id constant uuid := '11111111-1111-4111-8111-000000000002'::uuid;
   v_default_resident_id constant uuid := '11111111-1111-4111-8111-000000000003'::uuid;
+  v_default_officer2_id constant uuid := '11111111-1111-4111-8111-000000000004'::uuid;
+  v_default_officer3_id constant uuid := '11111111-1111-4111-8111-000000000005'::uuid;
+  v_default_officer4_id constant uuid := '11111111-1111-4111-8111-000000000006'::uuid;
   v_default_site_id constant uuid := '22222222-2222-4222-8222-000000000001'::uuid;
   v_handover_event_id constant uuid := '33333333-3333-4333-8333-000000000001'::uuid;
 
   v_admin_id uuid;
   v_officer_id uuid;
+  v_officer2_id uuid;
+  v_officer3_id uuid;
+  v_officer4_id uuid;
   v_resident_id uuid;
   v_site_id uuid;
   v_template_pagi_id uuid;
@@ -41,21 +53,27 @@ DECLARE
 
   v_today date;
   v_tomorrow date;
-  v_today_start timestamptz;
-  v_today_end timestamptz;
-  v_tomorrow_start timestamptz;
-  v_tomorrow_end timestamptz;
+  v_today_malam_start timestamptz;
+  v_today_malam_end timestamptz;
+  v_tomorrow_sore_start timestamptz;
+  v_tomorrow_sore_end timestamptz;
+  v_tomorrow_malam_start timestamptz;
+  v_tomorrow_malam_end timestamptz;
 
   v_user_spec record;
+  v_sched_spec record;
   v_user_id uuid;
 BEGIN
-  -- 1. Provision or refresh the 3 RFC 2606 .test accounts in auth.users, auth.identities, and public.profiles.
+  -- 1. Provision or refresh the 6 RFC 2606 .test accounts in auth.users, auth.identities, and public.profiles.
   FOR v_user_spec IN
     SELECT *
     FROM (
       VALUES
         (v_default_admin_id, v_admin_email, 'Admin Demo', '081200000001'),
         (v_default_officer_id, v_officer_email, 'Petugas Demo', '081200000002'),
+        (v_default_officer2_id, v_officer2_email, 'Petugas Demo 2', '081200000004'),
+        (v_default_officer3_id, v_officer3_email, 'Petugas Demo 3', '081200000005'),
+        (v_default_officer4_id, v_officer4_email, 'Petugas Demo 4', '081200000006'),
         (v_default_resident_id, v_resident_email, 'Warga Demo', '081200000003')
     ) AS specs(default_id, email, full_name, phone_whatsapp)
   LOOP
@@ -198,6 +216,12 @@ BEGIN
       v_admin_id := v_user_id;
     ELSIF v_user_spec.email = v_officer_email THEN
       v_officer_id := v_user_id;
+    ELSIF v_user_spec.email = v_officer2_email THEN
+      v_officer2_id := v_user_id;
+    ELSIF v_user_spec.email = v_officer3_email THEN
+      v_officer3_id := v_user_id;
+    ELSIF v_user_spec.email = v_officer4_email THEN
+      v_officer4_id := v_user_id;
     ELSIF v_user_spec.email = v_resident_email THEN
       v_resident_id := v_user_id;
     END IF;
@@ -266,11 +290,14 @@ BEGIN
     WHERE id = v_site_id;
   END IF;
 
-  -- 3. Provision active site_memberships for all 3 roles.
+  -- 3. Provision active site_memberships for all 6 demo accounts (1 admin, 4 officers, 1 resident).
   INSERT INTO public.site_memberships (site_id, user_id, role, status, unit_address)
   VALUES
     (v_site_id, v_admin_id, 'admin', 'active', 'Sekretariat RT 01'),
     (v_site_id, v_officer_id, 'officer', 'active', 'Pos Kamling Utama'),
+    (v_site_id, v_officer2_id, 'officer', 'active', 'Pos Gerbang Utama'),
+    (v_site_id, v_officer3_id, 'officer', 'active', 'Pos Simpang Blok B'),
+    (v_site_id, v_officer4_id, 'officer', 'active', 'Pos Taman Belakang'),
     (v_site_id, v_resident_id, 'resident', 'active', 'Blok A No. 12')
   ON CONFLICT (site_id, user_id) DO UPDATE
   SET
@@ -445,77 +472,62 @@ BEGIN
     WHERE id = v_template_malam_id;
   END IF;
 
-  -- 6. Provision today and tomorrow patrol_schedules (WIB / Asia/Jakarta) for the demo officer.
+  -- 6. Provision 2-officer crew patrol_schedules (WIB / Asia/Jakarta) for multi-officer and Tukar Jaga QA.
   v_today := (now() AT TIME ZONE 'Asia/Jakarta')::date;
   v_tomorrow := v_today + 1;
 
-  v_today_start := ((v_today + time '22:00:00') AT TIME ZONE 'Asia/Jakarta');
-  v_today_end := (((v_today + 1) + time '06:00:00') AT TIME ZONE 'Asia/Jakarta');
+  v_today_malam_start := ((v_today + time '22:00:00') AT TIME ZONE 'Asia/Jakarta');
+  v_today_malam_end := (((v_today + 1) + time '06:00:00') AT TIME ZONE 'Asia/Jakarta');
 
-  v_tomorrow_start := ((v_tomorrow + time '22:00:00') AT TIME ZONE 'Asia/Jakarta');
-  v_tomorrow_end := (((v_tomorrow + 1) + time '06:00:00') AT TIME ZONE 'Asia/Jakarta');
+  v_tomorrow_sore_start := ((v_tomorrow + time '14:00:00') AT TIME ZONE 'Asia/Jakarta');
+  v_tomorrow_sore_end := ((v_tomorrow + time '22:00:00') AT TIME ZONE 'Asia/Jakarta');
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.patrol_schedules ps
-    WHERE ps.site_id = v_site_id
-      AND ps.officer_id = v_officer_id
-      AND ps.status IN ('scheduled', 'completed')
-      AND v_today_start < ps.ends_at
-      AND v_today_end > ps.starts_at
-  ) THEN
-    INSERT INTO public.patrol_schedules (
-      site_id,
-      officer_id,
-      template_id,
-      shift_name,
-      shift_date,
-      starts_at,
-      ends_at,
-      status
-    )
-    VALUES (
-      v_site_id,
-      v_officer_id,
-      v_template_malam_id,
-      'Shift Malam',
-      v_today,
-      v_today_start,
-      v_today_end,
-      'scheduled'
-    );
-  END IF;
+  v_tomorrow_malam_start := ((v_tomorrow + time '22:00:00') AT TIME ZONE 'Asia/Jakarta');
+  v_tomorrow_malam_end := (((v_tomorrow + 1) + time '06:00:00') AT TIME ZONE 'Asia/Jakarta');
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.patrol_schedules ps
-    WHERE ps.site_id = v_site_id
-      AND ps.officer_id = v_officer_id
-      AND ps.status IN ('scheduled', 'completed')
-      AND v_tomorrow_start < ps.ends_at
-      AND v_tomorrow_end > ps.starts_at
-  ) THEN
-    INSERT INTO public.patrol_schedules (
-      site_id,
-      officer_id,
-      template_id,
-      shift_name,
-      shift_date,
-      starts_at,
-      ends_at,
-      status
-    )
-    VALUES (
-      v_site_id,
-      v_officer_id,
-      v_template_malam_id,
-      'Shift Malam',
-      v_tomorrow,
-      v_tomorrow_start,
-      v_tomorrow_end,
-      'scheduled'
-    );
-  END IF;
+  FOR v_sched_spec IN
+    SELECT *
+    FROM (
+      VALUES
+        (v_officer_id, v_template_malam_id, 'Shift Malam', v_today, v_today_malam_start, v_today_malam_end),
+        (v_officer2_id, v_template_malam_id, 'Shift Malam', v_today, v_today_malam_start, v_today_malam_end),
+        (v_officer3_id, v_template_sore_id, 'Shift Sore', v_tomorrow, v_tomorrow_sore_start, v_tomorrow_sore_end),
+        (v_officer4_id, v_template_sore_id, 'Shift Sore', v_tomorrow, v_tomorrow_sore_start, v_tomorrow_sore_end),
+        (v_officer_id, v_template_malam_id, 'Shift Malam', v_tomorrow, v_tomorrow_malam_start, v_tomorrow_malam_end),
+        (v_officer2_id, v_template_malam_id, 'Shift Malam', v_tomorrow, v_tomorrow_malam_start, v_tomorrow_malam_end)
+    ) AS scheds(officer_id, template_id, shift_name, shift_date, starts_at, ends_at)
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1
+      FROM public.patrol_schedules ps
+      WHERE ps.site_id = v_site_id
+        AND ps.officer_id = v_sched_spec.officer_id
+        AND ps.status IN ('scheduled', 'completed')
+        AND v_sched_spec.starts_at < ps.ends_at
+        AND v_sched_spec.ends_at > ps.starts_at
+    ) THEN
+      INSERT INTO public.patrol_schedules (
+        site_id,
+        officer_id,
+        template_id,
+        shift_name,
+        shift_date,
+        starts_at,
+        ends_at,
+        status
+      )
+      VALUES (
+        v_site_id,
+        v_sched_spec.officer_id,
+        v_sched_spec.template_id,
+        v_sched_spec.shift_name,
+        v_sched_spec.shift_date,
+        v_sched_spec.starts_at,
+        v_sched_spec.ends_at,
+        'scheduled'
+      );
+    END IF;
+  END LOOP;
 
   -- 7. Provision 1 unread shift_handovers entry for testing Buku Mutasi acknowledgement.
   INSERT INTO public.shift_handovers (

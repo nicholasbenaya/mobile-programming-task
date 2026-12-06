@@ -136,17 +136,20 @@ To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrat
 
 1. Open `ronda_app/supabase/seed/demo_seed.sql` and run it in **SQL Editor**.
    - Safe to re-run multiple times.
-   - Creates 1 demo site (`Wilayah Uji Coba RT 01 (Demo)`, invite code `DEMO2026`), 3 checkpoints (`POS-01`, `POS-02`, `POS-03`), 2 shift templates (`Shift Sore`, `Shift Malam`), today + tomorrow `Shift Malam` schedules for the demo officer, and 1 unread Buku Mutasi handover note.
-   - Intentionally does **not** seed fake patrol check-ins, fake photos, or fake compliance metrics.
+   - Creates 1 demo site (`Wilayah Uji Coba RT 01 (Demo)`, invite code `DEMO2026`), 6 active demo accounts across all 3 roles (1 `admin`, 4 `officer` accounts ready for multi-officer crew scheduling and peer `Tukar Jaga`, and 1 `resident`), 3 checkpoints (`POS-01`, `POS-02`, `POS-03`), 3 continuous 8-hour shift templates (`Shift Pagi`, `Shift Sore`, `Shift Malam`), 2-officer crew schedules (today `Shift Malam` for `Petugas Demo` + `Petugas Demo 2`, tomorrow `Shift Sore` for `Petugas Demo 3` + `Petugas Demo 4`, and tomorrow `Shift Malam` for `Petugas Demo` + `Petugas Demo 2`), and 1 unread Buku Mutasi handover note.
+   - Intentionally does **not** seed fake patrol check-ins, fake photos, fake incident reports, fake SOS events, or fake compliance metrics.
 
 ### Testing-Only Logins (RFC 2606 `.test`)
 
-| Role | Email | Password | Display Name |
-| :--- | :--- | :--- | :--- |
-| `admin` | `admin.demo@rondadigital.test` | `RondaDemo123!` | Admin Demo |
-| `officer` | `petugas.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo |
-| `resident` | `warga.demo@rondadigital.test` | `RondaDemo123!` | Warga Demo |
+| Role | Email | Password | Display Name | Unit / Pos |
+| :--- | :--- | :--- | :--- | :--- |
+| `admin` | `admin.demo@rondadigital.test` | `RondaDemo123!` | Admin Demo | Sekretariat RT 01 |
+| `officer` | `petugas.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo | Pos Kamling Utama |
+| `officer` | `petugas2.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo 2 | Pos Gerbang Utama |
+| `officer` | `petugas3.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo 3 | Pos Simpang Blok B |
+| `officer` | `petugas4.demo@rondadigital.test` | `RondaDemo123!` | Petugas Demo 4 | Pos Taman Belakang |
+| `resident` | `warga.demo@rondadigital.test` | `RondaDemo123!` | Warga Demo | Blok A No. 12 |
 
 ### Removing Demo Data Before Production
 
-Run `ronda_app/supabase/seed/demo_cleanup.sql` in Supabase Dashboard (**SQL Editor**). It is idempotent and deletes only the `DEMO2026` demo site (cascading its scoped records) and the 3 `@rondadigital.test` demo accounts/profiles. If you uploaded test evidence photos during QA, clear the demo site folder inside the private `patrol-evidence` Storage bucket from the Supabase Dashboard.
+Run `ronda_app/supabase/seed/demo_cleanup.sql` in Supabase Dashboard (**SQL Editor**). It is idempotent and deletes only the `DEMO2026` demo site (cascading its scoped records) and all 6 `@rondadigital.test` demo accounts/profiles. If you uploaded test evidence photos during QA, clear the demo site folder inside the private `patrol-evidence` Storage bucket from the Supabase Dashboard.

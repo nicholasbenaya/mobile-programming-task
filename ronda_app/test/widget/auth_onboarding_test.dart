@@ -1,11 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/app.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/data/services/push_notification_service.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
@@ -16,6 +20,7 @@ import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
+import 'package:ronda_app/presentation/auth/create_site_screen.dart';
 import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
 import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
 import 'package:ronda_app/presentation/shared/v3_round_bar_chart.dart';
@@ -1396,7 +1401,171 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'CreateSiteScreen auto-initializes map center from user GPS and preserves manual map tap',
+      (tester) async {
+        await setViewport(tester, width: 390, height: 844);
+
+        // 1. Auto-initializes center from user GPS when no manual tap occurred.
+        final autoRepo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'user-gps-1',
+            email: 'admin@ronda.id',
+          ),
+        );
+        addTearDown(autoRepo.dispose);
+
+        final autoAdapter = _CreateSiteLocationAdapter(
+          positionFuture: Future<Position>.value(
+            Position(
+              latitude: -6.90248,
+              longitude: 107.61881,
+              timestamp: DateTime.utc(2026, 4, 21, 15, 0),
+              accuracy: 7.0,
+              altitude: 0,
+              altitudeAccuracy: 0,
+              heading: 0,
+              headingAccuracy: 0,
+              speed: 0,
+              speedAccuracy: 0,
+              isMocked: false,
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(autoRepo),
+              locationServiceProvider.overrideWithValue(
+                LocationService(adapter: autoAdapter),
+              ),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Buat Wilayah Baru'));
+        await tester.pumpAndSettle();
+        expect(find.byType(CreateSiteScreen), findsOneWidget);
+        expect(
+          find.textContaining('Titik pusat: -6.90248, 107.61881'),
+          findsOneWidget,
+        );
+        final autoMap = tester.widget<FlutterMap>(find.byType(FlutterMap));
+        expect(autoMap.mapController!.camera.center.latitude, closeTo(-6.90248, 1e-4));
+        expect(autoMap.mapController!.camera.center.longitude, closeTo(107.61881, 1e-4));
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Nama Wilayah'),
+          'Perumahan Bandung Utara',
+        );
+        await tester.ensureVisible(find.text('Simpan & Buat Wilayah'));
+        await tester.tap(find.text('Simpan & Buat Wilayah'));
+        await tester.pumpAndSettle();
+
+        final createdSites = await autoRepo.listMySites();
+        expect(createdSites.single.site.centerLat, closeTo(-6.90248, 1e-5));
+        expect(createdSites.single.site.centerLng, closeTo(107.61881, 1e-5));
+
+        // 2. Manual map tap before delayed GPS resolves must NOT be overwritten.
+        final manualRepo = FakeAuthSiteRepository(
+          initialUser: const AuthSessionUser(
+            id: 'user-gps-2',
+            email: 'admin2@ronda.id',
+          ),
+        );
+        addTearDown(manualRepo.dispose);
+
+        final delayedGps = Completer<Position>();
+        final manualAdapter = _CreateSiteLocationAdapter(
+          positionFuture: delayedGps.future,
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              authSiteRepositoryProvider.overrideWithValue(manualRepo),
+              locationServiceProvider.overrideWithValue(
+                LocationService(adapter: manualAdapter),
+              ),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: const RondaApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Buat Wilayah Baru'));
+        await tester.pumpAndSettle();
+        expect(find.byType(CreateSiteScreen), findsOneWidget);
+
+        // User manually taps a point on the map before delayed GPS finishes.
+        final manualMap = tester.widget<FlutterMap>(find.byType(FlutterMap));
+        manualMap.options.onTap?.call(
+          const TapPosition(Offset.zero, Offset.zero),
+          const LatLng(-6.17539, 106.82715),
+        );
+        await tester.pump();
+
+        delayedGps.complete(
+          Position(
+            latitude: -6.90248,
+            longitude: 107.61881,
+            timestamp: DateTime.utc(2026, 4, 21, 15, 0),
+            accuracy: 6.5,
+            altitude: 0,
+            altitudeAccuracy: 0,
+            heading: 0,
+            headingAccuracy: 0,
+            speed: 0,
+            speedAccuracy: 0,
+            isMocked: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Titik pusat: -6.17539, 106.82715'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _CreateSiteLocationAdapter implements LocationAdapter {
+  _CreateSiteLocationAdapter({required this.positionFuture});
+
+  final Future<Position> positionFuture;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async => true;
+
+  @override
+  Future<LocationPermission> checkPermission() async =>
+      LocationPermission.whileInUse;
+
+  @override
+  Future<LocationPermission> requestPermission() async =>
+      LocationPermission.whileInUse;
+
+  @override
+  Future<Position> getCurrentPosition(LocationSettings settings) =>
+      positionFuture;
+
+  @override
+  Future<Position?> getLastKnownPosition() async => null;
+
+  @override
+  Stream<Position> getPositionStream(LocationSettings settings) =>
+      const Stream<Position>.empty();
 }
 
 class _AuthAwareFcmSosRepository extends UnconfiguredSosRepository {

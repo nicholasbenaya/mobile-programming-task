@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,8 +8,10 @@ import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
 /// V3 borderless point-center + radius site creation screen (zero polygons, overlapping sites allowed).
 class CreateSiteScreen extends ConsumerStatefulWidget {
@@ -27,7 +31,18 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
   LatLng _center = const LatLng(-7.25747, 112.75209);
   double _geofenceMeters = 30;
   bool _isSubmitting = false;
+  bool _hasManualCenterSelection = false;
+  bool _isMapReady = false;
+  LatLng? _pendingAutoCenter;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_initUserGpsCenter()),
+    );
+  }
 
   @override
   void dispose() {
@@ -35,6 +50,41 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
     _addressController.dispose();
     _mapController.dispose();
     super.dispose();
+  }
+
+  void _handleMapReady() {
+    if (!mounted) return;
+    _isMapReady = true;
+    final pending = _pendingAutoCenter;
+    _pendingAutoCenter = null;
+    if (pending != null && !_hasManualCenterSelection) {
+      _mapController.move(pending, 16);
+    }
+  }
+
+  void _applyAutoCenter(LocationReading reading) {
+    if (!mounted || _hasManualCenterSelection) return;
+    final nextCenter = LatLng(reading.latitude, reading.longitude);
+    setState(() => _center = nextCenter);
+    if (_isMapReady) {
+      _mapController.move(nextCenter, 16);
+    } else {
+      _pendingAutoCenter = nextCenter;
+    }
+  }
+
+  Future<void> _initUserGpsCenter() async {
+    if (!mounted || _hasManualCenterSelection) return;
+    final cached = ref.read(lastKnownLocationProvider);
+    final service = ref.read(locationServiceProvider);
+    final lastKnownNotifier = ref.read(lastKnownLocationProvider.notifier);
+    if (cached != null) _applyAutoCenter(cached);
+    try {
+      final warmed = await service.warmUpIfPermitted();
+      if (!mounted || warmed == null) return;
+      lastKnownNotifier.update(warmed);
+      if (!_hasManualCenterSelection) _applyAutoCenter(warmed);
+    } catch (_) {}
   }
 
   Future<void> _submit() async {
@@ -175,124 +225,67 @@ class _CreateSiteScreenState extends ConsumerState<CreateSiteScreen> {
                     ),
                     const SizedBox(height: CivicTokens.spaceLg),
                     DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: tokens.surface,
-                        borderRadius: BorderRadius.circular(
-                          CivicTokens.radiusCard,
-                        ),
-                      ),
+                      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(CivicTokens.radiusCard)),
                       child: Padding(
                         padding: const EdgeInsets.all(CivicTokens.spaceLg),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              'Titik Pusat Peta Wilayah',
-                              style: textTheme.titleLarge,
-                            ),
-                            const SizedBox(height: CivicTokens.spaceXs),
-                            Text(
-                              'Ketuk peta untuk memilih satu titik pusat dan radius tanpa menggambar poligon. Wilayah bertetangga tetap didukung.',
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: tokens.inkSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: CivicTokens.spaceMd),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(
-                                CivicTokens.radiusControl,
-                              ),
-                              child: SizedBox(
-                                height: 220,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: tokens.surfaceSubtle,
-                                  ),
-                                  child: FlutterMap(
-                                    mapController: _mapController,
-                                    options: MapOptions(
-                                      initialCenter: _center,
-                                      initialZoom: 16,
-                                      onTap: (_, point) {
-                                        setState(() => _center = point);
-                                      },
-                                    ),
-                                    children: [
-                                      if (enableTiles)
-                                        TileLayer(
-                                          urlTemplate:
-                                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                          userAgentPackageName:
-                                              'id.rondadigital.ronda_app',
-                                        ),
-                                      CircleLayer(
-                                        circles: [
-                                          CircleMarker(
-                                            point: _center,
-                                            radius: _geofenceMeters,
-                                            useRadiusInMeter: true,
-                                            color: tokens.accentFill.withValues(
-                                              alpha: 0.18,
-                                            ),
-                                            borderColor:
-                                                tokens.accentOperational,
-                                            borderStrokeWidth: 2,
-                                          ),
-                                        ],
-                                      ),
-                                      MarkerLayer(
-                                        markers: [
-                                          Marker(
-                                            point: _center,
-                                            width: 40,
-                                            height: 40,
-                                            child: Icon(
-                                              Icons.location_on_rounded,
-                                              size: 36,
-                                              color: tokens.brandPrimary,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: CivicTokens.spaceMd),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          Text('Titik Pusat Peta Wilayah', style: textTheme.titleLarge),
+                          const SizedBox(height: CivicTokens.spaceXs),
+                          Text('Ketuk peta untuk memilih satu titik pusat dan radius tanpa menggambar poligon. Wilayah bertetangga tetap didukung.', style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary)),
+                          const SizedBox(height: CivicTokens.spaceMd),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(CivicTokens.radiusControl),
+                            child: SizedBox(
+                              height: 220,
+                              child: ColoredBox(
                                 color: tokens.surfaceSubtle,
-                                borderRadius: BorderRadius.circular(
-                                  CivicTokens.radiusControl,
-                                ),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(
-                                  CivicTokens.spaceMd,
-                                ),
-                                child: Row(
+                                child: FlutterMap(
+                                  mapController: _mapController,
+                                  options: MapOptions(
+                                    initialCenter: _center,
+                                    initialZoom: 16,
+                                    onMapReady: _handleMapReady,
+                                    onTap: (_, point) => setState(() {
+                                      _hasManualCenterSelection = true;
+                                      _pendingAutoCenter = null;
+                                      _center = point;
+                                    }),
+                                  ),
                                   children: [
-                                    Icon(
-                                      Icons.my_location_outlined,
-                                      size: 18,
-                                      color: tokens.inkSecondary,
-                                    ),
-                                    const SizedBox(width: CivicTokens.spaceSm),
-                                    Expanded(
-                                      child: Text(
-                                        'Titik pusat: ${_center.latitude.toStringAsFixed(5)}, ${_center.longitude.toStringAsFixed(5)} · Radius ${_geofenceMeters.round()} m',
-                                        style: textTheme.bodySmall?.copyWith(
-                                          color: tokens.inkSecondary,
-                                        ),
+                                    if (enableTiles)
+                                      TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'id.rondadigital.ronda_app'),
+                                    CircleLayer(circles: [
+                                      CircleMarker(
+                                        point: _center, radius: _geofenceMeters, useRadiusInMeter: true,
+                                        color: tokens.accentFill.withValues(alpha: 0.18), borderColor: tokens.accentOperational, borderStrokeWidth: 2,
                                       ),
-                                    ),
+                                    ]),
+                                    MarkerLayer(markers: [
+                                      Marker(point: _center, width: 40, height: 40, child: Icon(Icons.location_on_rounded, size: 36, color: tokens.brandPrimary)),
+                                    ]),
                                   ],
                                 ),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: CivicTokens.spaceMd),
+                          DecoratedBox(
+                            decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(CivicTokens.radiusControl)),
+                            child: Padding(
+                              padding: const EdgeInsets.all(CivicTokens.spaceMd),
+                              child: Row(children: [
+                                Icon(Icons.my_location_outlined, size: 18, color: tokens.inkSecondary),
+                                const SizedBox(width: CivicTokens.spaceSm),
+                                Expanded(
+                                  child: Text(
+                                    'Titik pusat: ${_center.latitude.toStringAsFixed(5)}, ${_center.longitude.toStringAsFixed(5)} · Radius ${_geofenceMeters.round()} m',
+                                    style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
+                                  ),
+                                ),
+                              ]),
+                            ),
+                          ),
+                        ]),
                       ),
                     ),
                     const SizedBox(height: CivicTokens.spaceXl),

@@ -1,6 +1,10 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:ronda_app/core/config/env.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
@@ -184,9 +188,42 @@ final checkpointRepositoryProvider = Provider<CheckpointRepository>((ref) {
   }
 });
 
-final locationServiceProvider = Provider<LocationService>(
-  (ref) => LocationService(),
-);
+class _HeadlessTestLocationAdapter implements LocationAdapter {
+  const _HeadlessTestLocationAdapter();
+
+  static final MissingPluginException _missingPlugin = MissingPluginException(
+    'No geolocator plugin in FLUTTER_TEST.',
+  );
+
+  @override
+  Future<bool> isLocationServiceEnabled() => Future<bool>.error(_missingPlugin);
+
+  @override
+  Future<LocationPermission> checkPermission() =>
+      Future<LocationPermission>.error(_missingPlugin);
+
+  @override
+  Future<LocationPermission> requestPermission() =>
+      Future<LocationPermission>.error(_missingPlugin);
+
+  @override
+  Future<Position> getCurrentPosition(LocationSettings settings) =>
+      Future<Position>.error(_missingPlugin);
+
+  @override
+  Future<Position?> getLastKnownPosition() async => null;
+
+  @override
+  Stream<Position> getPositionStream(LocationSettings settings) =>
+      Stream<Position>.error(_missingPlugin);
+}
+
+final locationServiceProvider = Provider<LocationService>((ref) {
+  if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+    return LocationService(adapter: const _HeadlessTestLocationAdapter());
+  }
+  return LocationService();
+});
 
 final qrPosterExporterProvider = Provider<QrPosterExporter>(
   (ref) => const SharePlusQrPosterExporter(),
@@ -224,16 +261,56 @@ final mapShiftCheckinsProvider =
           .watchShiftCheckins(siteId: siteId, since: since);
     });
 
+/// Session-scoped last known GPS fix preserved across tab switches even after
+/// [liveLocationProvider] auto-disposes when leaving the map screen.
+class LastKnownLocationNotifier extends Notifier<LocationReading?> {
+  @override
+  LocationReading? build() {
+    return ref.watch(locationServiceProvider).lastKnownReading;
+  }
+
+  void update(LocationReading? reading) {
+    if (reading == null) {
+      return;
+    }
+    final service = ref.read(locationServiceProvider);
+    service.recordReading(reading);
+    state = service.lastKnownReading ?? reading;
+  }
+}
+
+final lastKnownLocationProvider =
+    NotifierProvider<LastKnownLocationNotifier, LocationReading?>(
+      LastKnownLocationNotifier.new,
+    );
+
 /// Streams live GPS location while gracefully handling missing platform plugins or denied GPS.
 final liveLocationProvider = StreamProvider.autoDispose<LocationReading?>(
   (ref) async* {
     final service = ref.watch(locationServiceProvider);
+    final lastKnownNotifier = ref.read(lastKnownLocationProvider.notifier);
+    var disposed = false;
+    ref.onDispose(() {
+      disposed = true;
+    });
     try {
       final initial = await service.getCurrentReading(
         timeout: const Duration(seconds: 8),
       );
+      if (!disposed) {
+        lastKnownNotifier.update(initial);
+      } else {
+        service.recordReading(initial);
+      }
       yield initial;
-      yield* service.watchReadings(distanceFilterMeters: 5);
+      yield* service.watchReadings(distanceFilterMeters: 5).map((reading) {
+        if (!disposed) {
+          lastKnownNotifier.update(reading);
+        } else {
+          service.recordReading(reading);
+        }
+        return reading;
+      });
     } on MissingPluginException {
       yield null;
     } on AppFailure catch (failure) {

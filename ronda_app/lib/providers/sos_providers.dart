@@ -6,11 +6,13 @@ import 'package:ronda_app/core/config/env.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
 import 'package:ronda_app/data/repositories/supabase_sos_repository.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/data/services/push_notification_service.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 
 /// Safe fallback repository when Supabase runtime config is absent (headless widget tests).
 class UnconfiguredSosRepository implements SosRepository {
@@ -332,6 +334,36 @@ final sosActionControllerProvider =
     NotifierProvider<SosActionController, AsyncValue<void>>(
       SosActionController.new,
     );
+
+/// Resolves accurate coordinates for an emergency SOS trigger using fresh live/cached GPS,
+/// an active high-accuracy GPS fix, session/OS last-known readings, or the site fallback.
+Future<ResolvedSosLocation> resolveReliableSosCoordinates(
+  WidgetRef ref, {
+  required double fallbackLatitude,
+  required double fallbackLongitude,
+}) async {
+  // Only read liveLocationProvider when already active so SOS never spawns a duplicate
+  // unwatched autoDispose GPS stream on screens like SharedTimelineHomeScreen.
+  final live = ref.read(liveLocationProvider.exists)
+      ? ref.read(liveLocationProvider).asData?.value
+      : null;
+  final cached = ref.read(lastKnownLocationProvider);
+  final service = ref.read(locationServiceProvider);
+  final lastKnownNotifier = ref.read(lastKnownLocationProvider.notifier);
+  final resolved = await service.resolveReliableSosCoordinates(
+    candidateReading: live ?? cached,
+    fallbackLatitude: fallbackLatitude,
+    fallbackLongitude: fallbackLongitude,
+  );
+  if (resolved.reading != null) {
+    try {
+      lastKnownNotifier.update(resolved.reading);
+    } catch (_) {
+      // Safe no-op if ProviderScope disposed while awaiting GPS.
+    }
+  }
+  return resolved;
+}
 
 extension SosCategoryMeta on SosCategory {
   String get labelId => switch (this) {

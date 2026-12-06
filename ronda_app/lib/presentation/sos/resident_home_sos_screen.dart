@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
@@ -43,27 +46,47 @@ class _ResidentHomeSosScreenState extends ConsumerState<ResidentHomeSosScreen> {
 
   Future<void> _triggerSos() async {
     final active = widget.activeMembership;
-    final location = ref.read(liveLocationProvider).asData?.value;
     setState(() => _isSubmitting = true);
     try {
       if (active != null) {
+        final resolved = await resolveReliableSosCoordinates(
+          ref,
+          fallbackLatitude: active.site.centerLat,
+          fallbackLongitude: active.site.centerLng,
+        );
+        if (!mounted) return;
+        final addressNote = LocationService.formatSosAddressNoteWithGpsStatus(
+          baseAddressNote: active.membership.unitAddress,
+          usedFallbackWithoutGps: resolved.usedFallbackWithoutGps,
+        );
         final created = await ref.read(sosActionControllerProvider.notifier).triggerSos(
           siteId: active.site.id,
           category: _category,
           tier: _tier,
-          latitude: location?.latitude ?? active.site.centerLat,
-          longitude: location?.longitude ?? active.site.centerLng,
-          addressNote: active.membership.unitAddress,
+          latitude: resolved.latitude,
+          longitude: resolved.longitude,
+          addressNote: addressNote,
           note: _noteCtrl.text.trim(),
         );
         _noteCtrl.clear();
         if (mounted) context.go(AppRoutes.sosDetail(created.id));
       } else {
+        final resolved = await resolveReliableSosCoordinates(
+          ref,
+          fallbackLatitude: -7.25747,
+          fallbackLongitude: 112.75209,
+        );
+        if (!mounted) return;
+        final addressNote = LocationService.formatSosAddressNoteWithGpsStatus(
+          baseAddressNote: '',
+          usedFallbackWithoutGps: resolved.usedFallbackWithoutGps,
+        );
         final created = await ref.read(sosActionControllerProvider.notifier).triggerNearbySos(
-          latitude: location?.latitude ?? -7.25747,
-          longitude: location?.longitude ?? 112.75209,
+          latitude: resolved.latitude,
+          longitude: resolved.longitude,
           category: _category,
           tier: _tier,
+          addressNote: addressNote,
           note: _noteCtrl.text.trim(),
         );
         _noteCtrl.clear();
@@ -91,7 +114,9 @@ class _ResidentHomeSosScreenState extends ConsumerState<ResidentHomeSosScreen> {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final active = widget.activeMembership;
-    final loc = ref.watch(liveLocationProvider).asData?.value;
+    final loc =
+        ref.watch(liveLocationProvider).asData?.value ??
+        ref.watch(lastKnownLocationProvider);
 
     if (active == null) {
       final lat = loc?.latitude ?? -7.25747;
@@ -208,7 +233,14 @@ class _ResidentHomeSosScreenState extends ConsumerState<ResidentHomeSosScreen> {
                   ),
                   const SizedBox(height: CivicTokens.spaceSm),
                   FilledButton.icon(
-                    onPressed: () => context.go(AppRoutes.sosDetail(activeSos.first.id)),
+                    onPressed: () {
+                      unawaited(
+                        ref
+                            .read(pushNotificationServiceProvider)
+                            .stopNativeSosSiren(),
+                      );
+                      context.go(AppRoutes.sosDetail(activeSos.first.id));
+                    },
                     icon: const Icon(Icons.track_changes_outlined),
                     label: const Text('Buka Pelacak SOS'),
                   ),

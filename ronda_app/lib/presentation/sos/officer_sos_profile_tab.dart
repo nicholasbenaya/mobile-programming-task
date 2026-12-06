@@ -1,15 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/presentation/auth/member_profile_panel.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
-import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
 enum _OfficerSosSection { sos, profile }
@@ -37,16 +39,25 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
 
   Future<void> _triggerBackupSos() async {
     final site = widget.activeMembership.site;
-    final location = ref.read(liveLocationProvider).asData?.value;
     setState(() => _isSubmitting = true);
     try {
+      final resolved = await resolveReliableSosCoordinates(
+        ref,
+        fallbackLatitude: site.centerLat,
+        fallbackLongitude: site.centerLng,
+      );
+      if (!mounted) return;
+      final addressNote = LocationService.formatSosAddressNoteWithGpsStatus(
+        baseAddressNote: 'Bantuan Petugas Patroli',
+        usedFallbackWithoutGps: resolved.usedFallbackWithoutGps,
+      );
       final created = await ref.read(sosActionControllerProvider.notifier).triggerSos(
         siteId: site.id,
         category: _category,
         tier: _tier,
-        latitude: location?.latitude ?? site.centerLat,
-        longitude: location?.longitude ?? site.centerLng,
-        addressNote: 'Bantuan Petugas Patroli',
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+        addressNote: addressNote,
         note: 'Permintaan bantuan darurat dari petugas di lapangan.',
       );
       if (mounted) context.go(AppRoutes.sosDetail(created.id));
@@ -154,7 +165,14 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
                                 ],
                                 const SizedBox(height: CivicTokens.spaceSm),
                                 FilledButton.icon(
-                                  onPressed: () => context.go(AppRoutes.sosDetail(sos.id)),
+                                  onPressed: () {
+                                    unawaited(
+                                      ref
+                                          .read(pushNotificationServiceProvider)
+                                          .stopNativeSosSiren(),
+                                    );
+                                    context.go(AppRoutes.sosDetail(sos.id));
+                                  },
                                   icon: const Icon(Icons.directions_run_rounded),
                                   label: const Text('Tanggapi / Buka Pelacak'),
                                 ),

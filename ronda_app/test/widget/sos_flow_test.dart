@@ -8,6 +8,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/core/config/env.dart';
@@ -25,6 +26,7 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
+import 'package:ronda_app/presentation/home/shared_timeline_home_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
 import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
@@ -62,6 +64,9 @@ class _FakeSosRepository implements SosRepository {
   final AuthSessionUser? Function()? currentUserReader;
   int triggerCalls = 0;
   SosTier? lastTriggeredTier;
+  double? lastTriggeredLatitude;
+  double? lastTriggeredLongitude;
+  String? lastTriggeredAddressNote;
   int broadcastCalls = 0;
   int ackCalls = 0;
   int onSceneCalls = 0;
@@ -96,6 +101,9 @@ class _FakeSosRepository implements SosRepository {
   }) async {
     triggerCalls += 1;
     lastTriggeredTier = tier;
+    lastTriggeredLatitude = latitude;
+    lastTriggeredLongitude = longitude;
+    lastTriggeredAddressNote = addressNote;
     final created = SosEvent(
       id: 'sos-new-$triggerCalls',
       siteId: siteId,
@@ -2536,6 +2544,271 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'SharedTimelineHomeScreen SOS trigger acquires active GPS when liveLocationProvider was not watched and appends fallback notice only when GPS is unavailable',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final residentMembership = _membership(SiteRole.resident, 'res-1');
+
+      // Scenario 1: liveLocationProvider was NEVER watched and initState warmUp sees denied
+      // permission (no prompt on home mount). Holding SOS actively invokes getCurrentReading()
+      // and sends true GPS coordinates instead of site.centerLat / site.centerLng.
+      final activeGpsAdapter = _TestSosLocationAdapter(
+        serviceEnabled: true,
+        permission: LocationPermission.denied,
+        requestedPermission: LocationPermission.whileInUse,
+        positionToReturn: Position(
+          latitude: -6.91474,
+          longitude: 107.60981,
+          timestamp: DateTime.utc(2026, 4, 21, 15, 0),
+          accuracy: 8.5,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: 0,
+          speedAccuracy: 0,
+          isMocked: false,
+        ),
+      );
+      final sosRepoWithGps = _FakeSosRepository();
+      final routerWithGps = GoRouter(
+        initialLocation: AppRoutes.residentHome,
+        routes: [
+          GoRoute(
+            path: AppRoutes.residentHome,
+            builder: (_, _) => Scaffold(
+              body: SharedTimelineHomeScreen(
+                activeMembership: residentMembership,
+              ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.sosDetailPattern,
+            builder: (_, state) =>
+                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+          ),
+        ],
+      );
+      addTearDown(routerWithGps.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'res-1', email: 'warga@ronda.id'),
+                [residentMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(residentMembership),
+            sosRepositoryProvider.overrideWithValue(sosRepoWithGps),
+            locationServiceProvider.overrideWithValue(
+              LocationService(adapter: activeGpsAdapter),
+            ),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            emptyHouseWatchesProvider('site-1').overrideWith(
+              (ref) => Stream.value(const <EmptyHouseWatch>[]),
+            ),
+            incidentReportsProvider(
+              const ReportQueryKey(siteId: 'site-1'),
+            ).overrideWith((ref) => Stream.value(const <IncidentReport>[])),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.light(),
+            routerConfig: routerWithGps,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Passive initState warmup must never call requestPermission or getCurrentPosition while denied.
+      expect(activeGpsAdapter.requestPermissionCalls, 0);
+      expect(activeGpsAdapter.getCurrentPositionCalls, 0);
+
+      await tester.ensureVisible(find.text('SOS DARURAT'));
+      await tester.pumpAndSettle();
+      final gesture1 = await tester.startGesture(
+        tester.getCenter(find.text('SOS DARURAT')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 3100));
+      await gesture1.up();
+      await tester.pumpAndSettle();
+
+      expect(activeGpsAdapter.getCurrentPositionCalls, greaterThanOrEqualTo(1));
+      expect(sosRepoWithGps.triggerCalls, 1);
+      expect(sosRepoWithGps.lastTriggeredLatitude, closeTo(-6.91474, 1e-6));
+      expect(sosRepoWithGps.lastTriggeredLongitude, closeTo(107.60981, 1e-6));
+      expect(sosRepoWithGps.lastTriggeredAddressNote, 'Blok C4');
+      expect(
+        sosRepoWithGps.lastTriggeredAddressNote,
+        isNot(contains('GPS pelapor tidak aktif')),
+      );
+
+      // Close SOS so tracker polling cancels cleanly before Scenario 2.
+      sosRepoWithGps.setEvents([
+        _makeSos(
+          id: 'sos-new-1',
+          reporterId: 'res-1',
+          status: SosStatus.resolved,
+          resolutionNote: 'Selesai',
+        ),
+      ]);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      // Scenario 2: GPS completely disabled with no lastKnownPosition falls back to site center
+      // and appends "(GPS pelapor tidak aktif)" to addressNote.
+      final disabledGpsAdapter = _TestSosLocationAdapter(
+        serviceEnabled: false,
+        permission: LocationPermission.denied,
+        requestedPermission: LocationPermission.denied,
+      );
+      final sosRepoFallback = _FakeSosRepository();
+      final routerFallback = GoRouter(
+        initialLocation: AppRoutes.residentHome,
+        routes: [
+          GoRoute(
+            path: AppRoutes.residentHome,
+            builder: (_, _) => Scaffold(
+              body: SharedTimelineHomeScreen(
+                activeMembership: residentMembership,
+              ),
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.sosDetailPattern,
+            builder: (_, state) =>
+                SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+          ),
+        ],
+      );
+      addTearDown(routerFallback.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            authSiteRepositoryProvider.overrideWithValue(
+              _StubAuthSiteRepo(
+                const AuthSessionUser(id: 'res-1', email: 'warga@ronda.id'),
+                [residentMembership],
+              ),
+            ),
+            activeMembershipProvider.overrideWithValue(residentMembership),
+            sosRepositoryProvider.overrideWithValue(sosRepoFallback),
+            locationServiceProvider.overrideWithValue(
+              LocationService(adapter: disabledGpsAdapter),
+            ),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                .overrideWith((ref) => Stream.value(const [])),
+            sitePatrolSummaryProvider('site-1').overrideWith(
+              (ref) async => const <String, CheckpointPatrolSummary>{},
+            ),
+            emptyHouseWatchesProvider('site-1').overrideWith(
+              (ref) => Stream.value(const <EmptyHouseWatch>[]),
+            ),
+            incidentReportsProvider(
+              const ReportQueryKey(siteId: 'site-1'),
+            ).overrideWith((ref) => Stream.value(const <IncidentReport>[])),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.light(),
+            routerConfig: routerFallback,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('SOS DARURAT'));
+      await tester.pumpAndSettle();
+      final gesture2 = await tester.startGesture(
+        tester.getCenter(find.text('SOS DARURAT')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 3100));
+      await gesture2.up();
+      await tester.pumpAndSettle();
+
+      expect(sosRepoFallback.triggerCalls, 1);
+      expect(sosRepoFallback.lastTriggeredLatitude, closeTo(-6.2, 1e-6));
+      expect(sosRepoFallback.lastTriggeredLongitude, closeTo(106.8166, 1e-6));
+      expect(
+        sosRepoFallback.lastTriggeredAddressNote,
+        'Blok C4 (GPS pelapor tidak aktif)',
+      );
+
+      // Resolve SOS so tracker timer stops cleanly.
+      sosRepoFallback.setEvents([
+        _makeSos(
+          id: 'sos-new-1',
+          reporterId: 'res-1',
+          status: SosStatus.resolved,
+          resolutionNote: 'Selesai',
+        ),
+      ]);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _TestSosLocationAdapter implements LocationAdapter {
+  _TestSosLocationAdapter({
+    required this.serviceEnabled,
+    required this.permission,
+    required this.requestedPermission,
+    this.positionToReturn,
+  });
+
+  bool serviceEnabled;
+  LocationPermission permission;
+  LocationPermission requestedPermission;
+  Position? positionToReturn;
+  int requestPermissionCalls = 0;
+  int getCurrentPositionCalls = 0;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async => serviceEnabled;
+
+  @override
+  Future<LocationPermission> checkPermission() async => permission;
+
+  @override
+  Future<LocationPermission> requestPermission() async {
+    requestPermissionCalls += 1;
+    permission = requestedPermission;
+    return permission;
+  }
+
+  @override
+  Future<Position> getCurrentPosition(LocationSettings settings) async {
+    getCurrentPositionCalls += 1;
+    if (!serviceEnabled || positionToReturn == null) {
+      throw const LocationServiceDisabledException();
+    }
+    return positionToReturn!;
+  }
+
+  @override
+  Future<Position?> getLastKnownPosition() async => null;
+
+  @override
+  Stream<Position> getPositionStream(LocationSettings settings) =>
+      const Stream<Position>.empty();
 }
 
 class _MutableAuthSiteRepo extends UnconfiguredAuthSiteRepository {

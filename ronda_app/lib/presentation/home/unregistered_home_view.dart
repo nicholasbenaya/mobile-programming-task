@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
@@ -36,7 +37,21 @@ class _UnregisteredHomeViewState extends ConsumerState<UnregisteredHomeView> {
   Future<void> _triggerNearbySos(LatLng origin) async {
     setState(() => _isTriggeringSos = true);
     try {
-      await ref.read(sosRepositoryProvider).triggerNearbySos(latitude: origin.latitude, longitude: origin.longitude);
+      final resolved = await resolveReliableSosCoordinates(
+        ref,
+        fallbackLatitude: origin.latitude,
+        fallbackLongitude: origin.longitude,
+      );
+      if (!mounted) return;
+      final addressNote = LocationService.formatSosAddressNoteWithGpsStatus(
+        baseAddressNote: '',
+        usedFallbackWithoutGps: resolved.usedFallbackWithoutGps,
+      );
+      await ref.read(sosRepositoryProvider).triggerNearbySos(
+        latitude: resolved.latitude,
+        longitude: resolved.longitude,
+        addressNote: addressNote,
+      );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Sinyal darurat terkirim ke regu patroli aktif dalam radius 1 km.')),
@@ -58,7 +73,9 @@ class _UnregisteredHomeViewState extends ConsumerState<UnregisteredHomeView> {
     final profile = ref.watch(myProfileProvider).asData?.value;
     final user = ref.watch(authSessionProvider).asData?.value;
     final pendingSites = ref.watch(pendingMembershipsProvider);
-    final loc = ref.watch(liveLocationProvider).asData?.value;
+    final loc =
+        ref.watch(liveLocationProvider).asData?.value ??
+        ref.watch(lastKnownLocationProvider);
     final enableTiles = ref.watch(mapNetworkTilesEnabledProvider);
     final center = loc != null ? LatLng(loc.latitude, loc.longitude) : _kDefaultCenter;
     final nearbySites = ref
@@ -191,7 +208,9 @@ class UnregisteredNearbyMapPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
-    final loc = ref.watch(liveLocationProvider).asData?.value;
+    final loc =
+        ref.watch(liveLocationProvider).asData?.value ??
+        ref.watch(lastKnownLocationProvider);
     final enableTiles = ref.watch(mapNetworkTilesEnabledProvider);
     final center = loc != null ? LatLng(loc.latitude, loc.longitude) : _kDefaultCenter;
     final nearbySites = ref

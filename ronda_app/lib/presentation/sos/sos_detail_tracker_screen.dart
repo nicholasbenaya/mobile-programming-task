@@ -56,7 +56,20 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
       unawaited(
         ref.read(pushNotificationServiceProvider).stopNativeSosSiren(),
       );
+      unawaited(_warmUpResponderGps());
     });
+  }
+
+  Future<void> _warmUpResponderGps() async {
+    if (!mounted) return;
+    final service = ref.read(locationServiceProvider);
+    final lastKnownNotifier = ref.read(lastKnownLocationProvider.notifier);
+    try {
+      final reading = await service.warmUpIfPermitted();
+      if (mounted && reading != null) {
+        lastKnownNotifier.update(reading);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -201,7 +214,9 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final enableTiles = ref.watch(mapNetworkTilesEnabledProvider);
-    final userLoc = ref.watch(liveLocationProvider).asData?.value;
+    final userLoc =
+        ref.watch(liveLocationProvider).asData?.value ??
+        ref.watch(lastKnownLocationProvider);
     final point = LatLng(sos.latitude, sos.longitude);
     final responderPoint = userLoc != null ? LatLng(userLoc.latitude, userLoc.longitude) : null;
     final canCancel = sos.isActive && (sos.reporterId == userId || role == SiteRole.admin);

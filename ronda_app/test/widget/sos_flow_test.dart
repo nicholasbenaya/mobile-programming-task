@@ -2764,6 +2764,125 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'SosDetailTrackerScreen separates self-reported Staff caller UX from fellow Staff responder UX',
+    (tester) async {
+      final selfSos = SosEvent(
+        id: 'sos-self-staff',
+        siteId: 'site-1',
+        reporterId: 'off-1',
+        category: SosCategory.pencurian,
+        tier: SosTier.regu,
+        broadcastRadiusMeters: 200,
+        latitude: -6.2005,
+        longitude: 106.8171,
+        addressNote: 'Pos Gerbang Barat',
+        note: 'Butuh bantuan regu segera.',
+        status: SosStatus.open,
+        triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+        reporterName: 'Petugas Jaga A',
+      );
+
+      // 1. Self-reported Officer sees caller callout + cancel + broadcast + separated self-handling fallback.
+      final selfRepo = _FakeSosRepository(initialEvents: [selfSos]);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            activeMembershipProvider.overrideWithValue(
+              _membership(SiteRole.officer, 'off-1'),
+            ),
+            sosRepositoryProvider.overrideWithValue(selfRepo),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const SosDetailTrackerScreen(sosId: 'sos-self-staff'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final selfScrollable = find
+          .descendant(
+            of: find.byType(SosDetailTrackerScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Tangani / Selesaikan Sendiri'),
+        180,
+        scrollable: selfScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Sinyal darurat Anda telah dikirim ke rekan petugas jaga dan pengurus wilayah.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Batalkan Panggilan Darurat'), findsOneWidget);
+      expect(find.text('Siarkan ke Warga 200 m'), findsOneWidget);
+      expect(find.text('Tangani / Selesaikan Sendiri'), findsOneWidget);
+      expect(find.text('Tanggapi & Menuju Lokasi'), findsNothing);
+
+      // Self-handling fallback opens SosResolveDialog and resolves cleanly.
+      await tester.tap(find.text('Tangani / Selesaikan Sendiri'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField),
+        'Situasi sudah diamankan oleh regu sendiri.',
+      );
+      await tester.tap(find.text('Tandai Selesai'));
+      await tester.pumpAndSettle();
+      expect(selfRepo.resolveCalls, 1);
+
+      // 2. Fellow Officer (reporterId != currentUserId) sees primary responder controls.
+      final fellowRepo = _FakeSosRepository(initialEvents: [selfSos]);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            activeMembershipProvider.overrideWithValue(
+              _membership(SiteRole.officer, 'off-2'),
+            ),
+            sosRepositoryProvider.overrideWithValue(fellowRepo),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: const SosDetailTrackerScreen(sosId: 'sos-self-staff'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fellowScrollable = find
+          .descendant(
+            of: find.byType(SosDetailTrackerScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Tanggapi & Menuju Lokasi'),
+        180,
+        scrollable: fellowScrollable,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tanggapi & Menuju Lokasi'), findsOneWidget);
+      expect(find.text('Tangani / Selesaikan Sendiri'), findsNothing);
+      expect(
+        find.text(
+          'Sinyal darurat Anda telah dikirim ke rekan petugas jaga dan pengurus wilayah.',
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _TestSosLocationAdapter implements LocationAdapter {

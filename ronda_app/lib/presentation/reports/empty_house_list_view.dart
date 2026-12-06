@@ -22,11 +22,7 @@ enum _StaffWatchFilter { all, pending, active }
 /// Residents see only their own watches plus Officer patrol photo history.
 /// Admins approve/reject pending requests; Staff perform no-QR live photo check-ins.
 class EmptyHouseListView extends ConsumerStatefulWidget {
-  const EmptyHouseListView({
-    super.key,
-    required this.activeMembership,
-    this.onOpenOfficerCheckin,
-  });
+  const EmptyHouseListView({super.key, required this.activeMembership, this.onOpenOfficerCheckin});
 
   final SiteMembershipWithSite activeMembership;
   final Future<void> Function(EmptyHouseWatch watch)? onOpenOfficerCheckin;
@@ -47,11 +43,7 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
       await action();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(okMsg)));
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppFailure.fromException(error).message)),
-        );
-      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AppFailure.fromException(error).message)));
     }
   }
 
@@ -126,26 +118,34 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
             Padding(
               padding: const EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceSm, CivicTokens.spaceLg, CivicTokens.spaceSm),
               child: _role.isStaff
-                  ? SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          ChoiceChip(label: const Text('Semua'), selected: _staffFilter == _StaffWatchFilter.all, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.all)),
-                          const SizedBox(width: CivicTokens.spaceSm),
-                          ChoiceChip(label: Text(pendingCount > 0 ? 'Perlu Persetujuan ($pendingCount)' : 'Perlu Persetujuan'), selected: _staffFilter == _StaffWatchFilter.pending, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.pending)),
-                          const SizedBox(width: CivicTokens.spaceSm),
-                          ChoiceChip(label: Text(activeCount > 0 ? 'Pantauan Aktif ($activeCount)' : 'Pantauan Aktif'), selected: _staffFilter == _StaffWatchFilter.active, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.active)),
-                        ],
-                      ),
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: Text('Pantauan Rumah Kosong', style: textTheme.titleMedium)),
+                            OutlinedButton.icon(onPressed: _openCreateForm, icon: const Icon(Icons.add_home_work_outlined, size: 18), label: const Text('Ajukan Titip Rumah')),
+                          ],
+                        ),
+                        const SizedBox(height: CivicTokens.spaceSm),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              ChoiceChip(label: const Text('Semua'), selected: _staffFilter == _StaffWatchFilter.all, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.all)),
+                              const SizedBox(width: CivicTokens.spaceSm),
+                              ChoiceChip(label: Text(pendingCount > 0 ? 'Perlu Persetujuan ($pendingCount)' : 'Perlu Persetujuan'), selected: _staffFilter == _StaffWatchFilter.pending, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.pending)),
+                              const SizedBox(width: CivicTokens.spaceSm),
+                              ChoiceChip(label: Text(activeCount > 0 ? 'Pantauan Aktif ($activeCount)' : 'Pantauan Aktif'), selected: _staffFilter == _StaffWatchFilter.active, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.active)),
+                            ],
+                          ),
+                        ),
+                      ],
                     )
                   : Row(
                       children: [
                         Expanded(child: Text('Titip Rumah Anda', style: textTheme.titleMedium)),
-                        FilledButton.icon(
-                          onPressed: _openCreateForm,
-                          icon: const Icon(Icons.home_work_outlined, size: 18),
-                          label: const Text('Ajukan Titip Rumah'),
-                        ),
+                        FilledButton.icon(onPressed: _openCreateForm, icon: const Icon(Icons.home_work_outlined, size: 18), label: const Text('Ajukan Titip Rumah')),
                       ],
                     ),
             ),
@@ -226,10 +226,7 @@ class _EmptyHouseCard extends ConsumerWidget {
     final checkinsAsync = showHistory ? ref.watch(emptyHouseCheckinsProvider(item.id)) : null;
 
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: tokens.surfaceElevated,
-        borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-      ),
+      decoration: BoxDecoration(color: tokens.surfaceElevated, borderRadius: BorderRadius.circular(CivicTokens.radiusCard)),
       child: Padding(
         padding: const EdgeInsets.all(CivicTokens.spaceLg),
         child: Column(

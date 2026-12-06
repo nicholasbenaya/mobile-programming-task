@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 
@@ -23,7 +25,15 @@ abstract interface class ReportRepository {
   Future<IncidentReport> updateReportStatus({
     required String reportId,
     required IncidentStatus status,
+    String? siteId,
     String? resolutionNote,
+    Uint8List? resolutionPhotoBytes,
+    String? localResolutionPhotoPath,
+  });
+
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
   });
 
   Stream<List<EmptyHouseWatch>> watchEmptyHouseWatches(String siteId);

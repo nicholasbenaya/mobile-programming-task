@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ronda_app/core/config/env.dart';
@@ -68,6 +70,13 @@ class UnconfiguredSosRepository implements SosRepository {
     required String sosId,
     required String resolutionNote,
     String? localPhotoPath,
+    Uint8List? resolutionPhotoBytes,
+  }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
   }) => Future.error(_notConfiguredFailure);
 
   @override

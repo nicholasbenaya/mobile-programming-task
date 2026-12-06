@@ -1,6 +1,6 @@
 # Supabase Backend Setup & Migrations (`ronda_app/supabase/`)
 
-This folder holds the idempotent PostgreSQL schema migrations (`0001..0007`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
+This folder holds the idempotent PostgreSQL schema migrations (`0001..0008`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
 
 Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or `GoogleService-Info.plist` to Git.
 
@@ -19,6 +19,10 @@ Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or
    - 2-Tier SOS columns on `sos_events` (`tier`: `regu` / `massal`, `broadcast_radius_m` default `200`, `broadcast_to_residents_at`) plus `find_nearby_public_sites`, `trigger_nearby_sos`, and `broadcast_sos_to_residents` RPCs.
    - Anonymous reporting on `incident_reports` (`is_anonymous`, `incident_reports_feed` view, `resolve_incident_reporter_name`, `mask_incident_reporter_id`) so residents see `Warga (Anonim)` while Admin/Officer retain reporter identity for verification.
    - Updated `submit_patrol_checkin` RPC and Google Play compliant permanent account deletion RPC (`delete_my_account`).
+8. `migrations/0008_incident_resolution_photo_and_shift_cleanup.sql`:
+   - Idempotent `shift_templates` cleanup that consolidates duplicate canonical shifts, deletes unreferenced erroneous/duplicate `Regu *` templates, and soft-deactivates (`is_active = false`) still-referenced erroneous `Regu *` rows so `patrol_schedules` history stays intact.
+   - Adds `resolution_photo_path` and `resolved_at` columns to `incident_reports`, backfills existing resolved rows from `updated_at`, adds the `BEFORE INSERT OR UPDATE` trigger `sync_incident_report_resolved_at`, and appends `resolution_photo_path, resolved_at` to `public.incident_reports_feed` (`WITH (security_invoker = true)`).
+   - Updates `patrol_evidence_select` on `storage.objects` (`patrol-evidence`) so Tier-1 and nearby SOS reporters (`se.reporter_id = auth.uid()`) can generate signed URLs for officer-uploaded SOS resolution photos alongside existing `handovers`, `checkins`, and `incidents` rules.
 
 ## 2. Applying Migrations to Your Supabase Project
 
@@ -35,12 +39,12 @@ supabase db push
 ### Option B: Supabase Dashboard SQL Editor
 
 1. Open your Supabase project Dashboard and go to **SQL Editor**.
-2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0007_v3_domain_delta.sql`.
+2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0008_incident_resolution_photo_and_shift_cleanup.sql`.
 3. All migrations are idempotent and safe to re-run if interrupted.
 
 ## 3. Post-Migration Verification Queries
 
-Run these checks in the Supabase SQL Editor after applying `0001..0007`:
+Run these checks in the Supabase SQL Editor after applying `0001..0008`:
 
 ```sql
 -- 1. Confirm all 14 application tables exist with RLS enabled.
@@ -92,6 +96,19 @@ WHERE routine_schema = 'public'
     'delete_my_account'
   )
 ORDER BY routine_name;
+
+-- 6. Confirm 0008 incident_reports resolution columns, feed view, and trigger exist.
+SELECT column_name
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name IN ('incident_reports', 'incident_reports_feed')
+  AND column_name IN ('resolution_photo_path', 'resolved_at')
+ORDER BY table_name, column_name;
+
+SELECT tgname
+FROM pg_trigger
+WHERE tgrelid = 'public.incident_reports'::regclass
+  AND tgname = 'sync_incident_report_resolved_at';
 ```
 
 ## 4. Flutter Client Runtime Configuration
@@ -132,7 +149,7 @@ Ensure `escalate-stale-sos` remains scheduled every 1 minute via Supabase Cron s
 
 ## 6. Demo / Testing Seed (Dev & QA Only)
 
-To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0007` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
+To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0008` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
 
 1. Open `ronda_app/supabase/seed/demo_seed.sql` and run it in **SQL Editor**.
    - Safe to re-run multiple times.

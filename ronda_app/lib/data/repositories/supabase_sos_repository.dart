@@ -54,6 +54,11 @@ abstract interface class SosRemoteDataSource {
     required Uint8List bytes,
   });
 
+  Future<String> createEvidenceSignedUrl({
+    required String storagePath,
+    required int expiresInSeconds,
+  });
+
   Future<List<Map<String, dynamic>>> fetchProfilesByIds(List<String> userIds);
 
   Future<void> upsertDeviceTokenRow(Map<String, dynamic> payload);
@@ -224,6 +229,16 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
             upsert: true,
           ),
         );
+  }
+
+  @override
+  Future<String> createEvidenceSignedUrl({
+    required String storagePath,
+    required int expiresInSeconds,
+  }) {
+    return _client.storage
+        .from(SupabaseCheckinRemoteUploader.patrolEvidenceBucket)
+        .createSignedUrl(storagePath, expiresInSeconds);
   }
 
   @override
@@ -541,8 +556,10 @@ class SupabaseSosRepository implements SosRepository {
     required String sosId,
     required String resolutionNote,
     String? localPhotoPath,
+    Uint8List? resolutionPhotoBytes,
   }) async {
     final responderId = _requireUserId();
+    final trimmedSosId = sosId.trim();
     final trimmedNote = resolutionNote.trim();
     if (trimmedNote.length < 3) {
       throw const ValidationFailure(
@@ -550,11 +567,23 @@ class SupabaseSosRepository implements SosRepository {
         code: 'SOS_RESOLUTION_NOTE_TOO_SHORT',
       );
     }
+    if (resolutionPhotoBytes != null && resolutionPhotoBytes.isEmpty) {
+      throw const ValidationFailure(
+        message: 'Data foto bukti penyelesaian SOS tidak boleh kosong.',
+        code: 'SOS_RESOLUTION_PHOTO_EMPTY',
+      );
+    }
+
+    final hasBytes =
+        resolutionPhotoBytes != null && resolutionPhotoBytes.isNotEmpty;
+    final trimmedLocalPath = localPhotoPath?.trim();
+    final hasLocalPath =
+        trimmedLocalPath != null && trimmedLocalPath.isNotEmpty;
 
     try {
       String? remotePhotoPath;
-      if (localPhotoPath != null && localPhotoPath.trim().isNotEmpty) {
-        final existing = await _remote.fetchSosRowById(sosId);
+      if (hasBytes || hasLocalPath) {
+        final existing = await _remote.fetchSosRowById(trimmedSosId);
         if (existing == null) {
           throw const NotFoundFailure(
             message: 'Data kejadian SOS tidak ditemukan.',
@@ -562,8 +591,10 @@ class SupabaseSosRepository implements SosRepository {
           );
         }
         final siteId = existing['site_id'] as String;
-        final bytes = await _photoReader(localPhotoPath);
-        remotePhotoPath = '$siteId/sos/$responderId/${sosId}_resolved.jpg';
+        final bytes = hasBytes
+            ? resolutionPhotoBytes
+            : await _photoReader(trimmedLocalPath!);
+        remotePhotoPath = '$siteId/sos/$responderId/resolved_$trimmedSosId.jpg';
         await _remote.uploadSosResolutionPhoto(
           storagePath: remotePhotoPath,
           bytes: bytes,
@@ -571,7 +602,7 @@ class SupabaseSosRepository implements SosRepository {
       }
 
       final row = await _remote.updateSosRow(
-        sosId: sosId,
+        sosId: trimmedSosId,
         updates: <String, dynamic>{
           'status': SosStatus.resolved.value,
           'responder_id': responderId,
@@ -581,6 +612,30 @@ class SupabaseSosRepository implements SosRepository {
         },
       );
       return DtoMappers.sosEventFromMap(row);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
+  }) async {
+    final normalizedPath = storagePath.trim();
+    if (normalizedPath.isEmpty) {
+      throw const ValidationFailure(
+        message: 'Path foto bukti SOS tidak valid.',
+        code: 'INVALID_STORAGE_PATH',
+      );
+    }
+
+    try {
+      final seconds = expiresInSeconds.clamp(60, 86400);
+      return await _remote.createEvidenceSignedUrl(
+        storagePath: normalizedPath,
+        expiresInSeconds: seconds,
+      );
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);
     }

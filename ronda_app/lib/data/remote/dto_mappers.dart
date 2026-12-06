@@ -135,8 +135,8 @@ abstract final class DtoMappers {
       id: _reqString(map, 'id'),
       siteId: _reqString(map, 'site_id'),
       name: _reqString(map, 'name'),
-      startTime: _reqString(map, 'start_time'),
-      endTime: _reqString(map, 'end_time'),
+      startTime: ShiftTemplate.formatHhMm(_reqString(map, 'start_time')),
+      endTime: ShiftTemplate.formatHhMm(_reqString(map, 'end_time')),
       isOvernight: _optBool(map, 'is_overnight') ?? false,
       isActive: _optBool(map, 'is_active') ?? true,
     );
@@ -340,6 +340,7 @@ abstract final class DtoMappers {
   }
 
   static IncidentReport incidentReportFromMap(Map<String, dynamic> map) {
+    final rawResolutionPhoto = _optString(map, 'resolution_photo_path')?.trim();
     return IncidentReport(
       id: _reqString(map, 'id'),
       clientEventId: _optString(map, 'client_event_id'),
@@ -355,6 +356,11 @@ abstract final class DtoMappers {
       isAnonymous: _optBool(map, 'is_anonymous') ?? false,
       handledBy: _optString(map, 'handled_by'),
       resolutionNote: _optString(map, 'resolution_note'),
+      resolutionPhotoPath: rawResolutionPhoto != null &&
+              rawResolutionPhoto.isNotEmpty
+          ? rawResolutionPhoto
+          : null,
+      resolvedAt: _optDateTime(map, 'resolved_at'),
       createdAt: _reqDateTime(map, 'created_at'),
       updatedAt: _reqDateTime(map, 'updated_at'),
       reporterName: _optString(map, 'reporter_name'),

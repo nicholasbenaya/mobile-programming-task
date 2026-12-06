@@ -334,5 +334,110 @@ void main() {
       );
       expect(summary.roundCompletionRate, 1.0);
     });
+
+    test('ShiftTemplate formats SQL time strings to HH:mm and builds timeRangeLabel', () {
+      expect(ShiftTemplate.formatHhMm('06:00:00'), '06:00');
+      expect(ShiftTemplate.formatHhMm('22:00'), '22:00');
+      expect(ShiftTemplate.formatHhMm(' 8:05:00 '), '08:05');
+      expect(ShiftTemplate.formatHhMm('14:30:15.123'), '14:30');
+      expect(ShiftTemplate.formatHhMm('invalid'), 'invalid');
+
+      const night = ShiftTemplate(
+        id: 'tpl-1',
+        siteId: 'site-1',
+        name: 'Shift Malam',
+        startTime: '22:00:00',
+        endTime: '06:00:00',
+        isOvernight: true,
+        isActive: true,
+      );
+      expect(night.timeRangeLabel, '22:00 - 06:00');
+    });
+
+    test('IncidentReport includes resolutionPhotoPath and resolvedAt in equality and hashCode', () {
+      final createdAt = DateTime.utc(2026, 6, 10, 10, 0);
+      final resolvedAt = DateTime.utc(2026, 6, 10, 12, 30);
+
+      final first = IncidentReport(
+        id: 'rep-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: IncidentCategory.utilitas,
+        title: 'Lampu jalan mati',
+        description: 'Tiang lampu dekat pos 2 padam.',
+        photoPath: 'site-1/incidents/res-1/rep-1.jpg',
+        latitude: -6.2,
+        longitude: 106.8,
+        status: IncidentStatus.resolved,
+        handledBy: 'off-1',
+        resolutionNote: 'Bohlam sudah diganti.',
+        resolutionPhotoPath: 'site-1/incidents/off-1/resolution_rep-1_123.jpg',
+        resolvedAt: resolvedAt,
+        createdAt: createdAt,
+        updatedAt: resolvedAt,
+      );
+
+      final same = IncidentReport(
+        id: 'rep-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: IncidentCategory.utilitas,
+        title: 'Lampu jalan mati',
+        description: 'Tiang lampu dekat pos 2 padam.',
+        photoPath: 'site-1/incidents/res-1/rep-1.jpg',
+        latitude: -6.2,
+        longitude: 106.8,
+        status: IncidentStatus.resolved,
+        handledBy: 'off-1',
+        resolutionNote: 'Bohlam sudah diganti.',
+        resolutionPhotoPath: 'site-1/incidents/off-1/resolution_rep-1_123.jpg',
+        resolvedAt: resolvedAt,
+        createdAt: createdAt,
+        updatedAt: resolvedAt,
+      );
+
+      final differentPhoto = IncidentReport(
+        id: 'rep-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: IncidentCategory.utilitas,
+        title: 'Lampu jalan mati',
+        description: 'Tiang lampu dekat pos 2 padam.',
+        photoPath: 'site-1/incidents/res-1/rep-1.jpg',
+        latitude: -6.2,
+        longitude: 106.8,
+        status: IncidentStatus.resolved,
+        handledBy: 'off-1',
+        resolutionNote: 'Bohlam sudah diganti.',
+        resolutionPhotoPath: 'site-1/incidents/off-1/resolution_rep-1_999.jpg',
+        resolvedAt: resolvedAt,
+        createdAt: createdAt,
+        updatedAt: resolvedAt,
+      );
+
+      final differentTime = IncidentReport(
+        id: 'rep-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: IncidentCategory.utilitas,
+        title: 'Lampu jalan mati',
+        description: 'Tiang lampu dekat pos 2 padam.',
+        photoPath: 'site-1/incidents/res-1/rep-1.jpg',
+        latitude: -6.2,
+        longitude: 106.8,
+        status: IncidentStatus.resolved,
+        handledBy: 'off-1',
+        resolutionNote: 'Bohlam sudah diganti.',
+        resolutionPhotoPath: 'site-1/incidents/off-1/resolution_rep-1_123.jpg',
+        resolvedAt: resolvedAt.add(const Duration(minutes: 5)),
+        createdAt: createdAt,
+        updatedAt: resolvedAt,
+      );
+
+      expect(first, equals(same));
+      expect(first.hashCode, equals(same.hashCode));
+      expect(first, isNot(equals(differentPhoto)));
+      expect(first, isNot(equals(differentTime)));
+    });
   });
 }

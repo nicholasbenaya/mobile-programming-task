@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,11 +103,18 @@ class _FakeReportRepository implements ReportRepository {
   Future<IncidentReport> updateReportStatus({
     required String reportId,
     required IncidentStatus status,
+    String? siteId,
     String? resolutionNote,
+    Uint8List? resolutionPhotoBytes,
+    String? localResolutionPhotoPath,
   }) async {
     triageCalls += 1;
     final idx = _reports.indexWhere((r) => r.id == reportId);
     final current = _reports[idx];
+    final hasPhoto =
+        (resolutionPhotoBytes != null && resolutionPhotoBytes.isNotEmpty) ||
+        (localResolutionPhotoPath != null &&
+            localResolutionPhotoPath.trim().isNotEmpty);
     final updated = IncidentReport(
       id: current.id,
       siteId: current.siteId,
@@ -120,6 +129,12 @@ class _FakeReportRepository implements ReportRepository {
       isAnonymous: current.isAnonymous,
       handledBy: 'off-1',
       resolutionNote: resolutionNote,
+      resolutionPhotoPath: hasPhoto
+          ? '${siteId ?? current.siteId}/incidents/off-1/resolution_${current.id}.jpg'
+          : current.resolutionPhotoPath,
+      resolvedAt: status == IncidentStatus.resolved
+          ? DateTime.utc(2026, 4, 21, 13)
+          : null,
       createdAt: current.createdAt,
       updatedAt: DateTime.utc(2026, 4, 21, 13),
       reporterName: current.reporterName,
@@ -128,6 +143,12 @@ class _FakeReportRepository implements ReportRepository {
     _reports[idx] = updated;
     return updated;
   }
+
+  @override
+  Future<String> createEvidenceSignedUrl(
+    String storagePath, {
+    int expiresInSeconds = 3600,
+  }) async => 'https://signed.example.test/$storagePath';
 
   @override
   Stream<List<EmptyHouseWatch>> watchEmptyHouseWatches(String siteId) =>

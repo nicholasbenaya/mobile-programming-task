@@ -19,6 +19,8 @@ class IncidentReport {
     this.isAnonymous = false,
     this.handledBy,
     this.resolutionNote,
+    this.resolutionPhotoPath,
+    this.resolvedAt,
     this.reporterName,
     this.handledByName,
   });
@@ -37,6 +39,8 @@ class IncidentReport {
   final bool isAnonymous;
   final String? handledBy;
   final String? resolutionNote;
+  final String? resolutionPhotoPath;
+  final DateTime? resolvedAt;
   final DateTime createdAt;
   final DateTime updatedAt;
   final String? reporterName;
@@ -60,6 +64,8 @@ class IncidentReport {
           other.isAnonymous == isAnonymous &&
           other.handledBy == handledBy &&
           other.resolutionNote == resolutionNote &&
+          other.resolutionPhotoPath == resolutionPhotoPath &&
+          other.resolvedAt == resolvedAt &&
           other.createdAt == createdAt &&
           other.updatedAt == updatedAt;
 
@@ -79,6 +85,8 @@ class IncidentReport {
         isAnonymous,
         handledBy,
         resolutionNote,
+        resolutionPhotoPath,
+        resolvedAt,
         createdAt,
         updatedAt,
       ]);

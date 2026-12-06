@@ -20,6 +20,28 @@ class ShiftTemplate {
   final bool isOvernight;
   final bool isActive;
 
+  static final RegExp _hhMmPattern = RegExp(
+    r'^(\d{1,2}):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$',
+  );
+
+  /// Formats a SQL `TIME` or `HH:mm(:ss)` string into canonical `HH:mm`.
+  static String formatHhMm(String raw) {
+    final trimmed = raw.trim();
+    final match = _hhMmPattern.firstMatch(trimmed);
+    if (match != null) {
+      final hour = int.tryParse(match.group(1)!);
+      final minute = match.group(2)!;
+      if (hour != null && hour >= 0 && hour <= 23) {
+        return '${hour.toString().padLeft(2, '0')}:$minute';
+      }
+    }
+    return trimmed;
+  }
+
+  /// Formatted shift range (`HH:mm - HH:mm`) without trailing `:00` seconds.
+  String get timeRangeLabel =>
+      '${formatHhMm(startTime)} - ${formatHhMm(endTime)}';
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||

@@ -38,6 +38,10 @@ class UnconfiguredScheduleRepository implements ScheduleRepository {
   }) => Future.error(_notConfiguredFailure);
 
   @override
+  Future<void> deactivateShiftTemplate(String templateId) =>
+      Future.error(_notConfiguredFailure);
+
+  @override
   Stream<List<PatrolSchedule>> watchSchedules({
     required String siteId,
     required DateTime rangeStart,

@@ -9,6 +9,14 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
+typedef _SosNotifyCallback = void Function({
+  required String dedupeKey,
+  required String title,
+  required String body,
+  bool playSiren,
+  bool stopSiren,
+});
+
 /// Watches site-scoped active and historical SOS streams to trigger Firebase-independent
 /// local alarm notifications with initial-snapshot anti-spam and transition deduplication.
 class SosRealtimeNotificationWatcher extends ConsumerStatefulWidget {
@@ -125,9 +133,12 @@ class _SosRealtimeNotificationWatcherState
       required String dedupeKey,
       required String title,
       required String body,
+      bool playSiren = false,
+      bool stopSiren = false,
     }) {
-      if (!store.deliveredTransitions.add(dedupeKey)) {
-        return;
+      if (!store.deliveredTransitions.add(dedupeKey)) return;
+      if (stopSiren) {
+        unawaited(pushService.stopNativeSosSiren());
       }
       unawaited(
         pushService.showLocalSosNotification(
@@ -135,23 +146,17 @@ class _SosRealtimeNotificationWatcherState
           dedupeKey: dedupeKey,
           title: title,
           body: body,
+          playSiren: playSiren,
         ),
       );
     }
 
     if (previous == null) {
       // Ignore previously unseen rows that arrive already terminal from history.
-      if (!sos.isActive) {
-        return;
-      }
+      if (!sos.isActive) return;
       if (sos.status == SosStatus.open) {
-        if (sos.reporterId == currentUserId) {
-          return;
-        }
-        final shouldAlertNewSos = role.isStaff || sos.isBroadcastToResidents;
-        if (!shouldAlertNewSos) {
-          return;
-        }
+        if (sos.reporterId == currentUserId) return;
+        if (!role.isStaff && !sos.isBroadcastToResidents) return;
         final key = PushNotificationService.buildSosDedupeKey(
           sosId: sos.id,
           statusValue: sos.status.value,
@@ -163,6 +168,7 @@ class _SosRealtimeNotificationWatcherState
             title: 'ESKALASI DARURAT SOS: ${sos.category.labelId}',
             body:
                 '$reporter$loc di $siteName membutuhkan bantuan segera (siaran radius ${sos.broadcastRadiusMeters} m).',
+            playSiren: true,
           );
         } else if (sos.isBroadcastToResidents) {
           notify(
@@ -170,6 +176,7 @@ class _SosRealtimeNotificationWatcherState
             title: 'DARURAT MASSAL: ${sos.category.labelId}',
             body:
                 '$reporter$loc di $siteName memicu alarm darurat massal (radius ${sos.broadcastRadiusMeters} m).',
+            playSiren: true,
           );
         } else {
           notify(
@@ -177,27 +184,21 @@ class _SosRealtimeNotificationWatcherState
             title: 'DARURAT SOS BARU: ${sos.category.labelId}',
             body:
                 '$reporter$loc di $siteName memicu panggilan darurat petugas jaga.',
+            playSiren: true,
           );
         }
         return;
       }
 
       if (isUpdateAudience) {
-        _notifyHandlingStatus(
-          sos: sos,
-          reporter: reporter,
-          loc: loc,
-          responder: responder,
-          notify: notify,
-        );
+        _notifyHandlingStatus(sos: sos, reporter: reporter, loc: loc, responder: responder, notify: notify);
       }
       return;
     }
 
     if (sos.isActive) {
       final becameEscalated = !previous.isEscalated && current.isEscalated;
-      final becameBroadcast =
-          previous.broadcastAt == null && current.broadcastAt != null;
+      final becameBroadcast = previous.broadcastAt == null && current.broadcastAt != null;
       if (becameEscalated) {
         final broadcastKey = PushNotificationService.buildSosDedupeKey(
           sosId: sos.id,
@@ -215,6 +216,7 @@ class _SosRealtimeNotificationWatcherState
           title: 'ESKALASI DARURAT SOS: ${sos.category.labelId}',
           body:
               'Panggilan darurat dari $reporter$loc belum tertangani penuh dan disiarkan ke radius ${sos.broadcastRadiusMeters} m.',
+          playSiren: true,
         );
       } else if (becameBroadcast) {
         notify(
@@ -224,27 +226,18 @@ class _SosRealtimeNotificationWatcherState
             isEscalated: sos.isEscalated,
             isBroadcastTransition: true,
           ),
-          title:
-              'SIARAN DARURAT WARGA ${sos.broadcastRadiusMeters} M: ${sos.category.labelId}',
+          title: 'SIARAN DARURAT WARGA ${sos.broadcastRadiusMeters} M: ${sos.category.labelId}',
           body:
               'Petugas menyiarkan peringatan darurat untuk lokasi $reporter$loc dalam radius ${sos.broadcastRadiusMeters} m.',
+          playSiren: true,
         );
       }
     }
 
-    if (previous.status == current.status || !isUpdateAudience) {
-      return;
-    }
+    if (previous.status == current.status || !isUpdateAudience) return;
 
-    if (current.status == SosStatus.acknowledged ||
-        current.status == SosStatus.onScene) {
-      _notifyHandlingStatus(
-        sos: sos,
-        reporter: reporter,
-        loc: loc,
-        responder: responder,
-        notify: notify,
-      );
+    if (current.status == SosStatus.acknowledged || current.status == SosStatus.onScene) {
+      _notifyHandlingStatus(sos: sos, reporter: reporter, loc: loc, responder: responder, notify: notify);
       return;
     }
 
@@ -261,6 +254,7 @@ class _SosRealtimeNotificationWatcherState
         body: note.isNotEmpty
             ? 'Penanganan darurat di lokasi $reporter$loc dinyatakan Selesai. Catatan: $note'
             : 'Penanganan darurat di lokasi $reporter$loc dinyatakan Selesai.',
+        stopSiren: true,
       );
     } else if (current.status == SosStatus.cancelledFalseAlarm) {
       final reason = sos.cancelReason?.trim() ?? '';
@@ -270,6 +264,7 @@ class _SosRealtimeNotificationWatcherState
         body: reason.isNotEmpty
             ? 'Panggilan darurat dari $reporter$loc telah Dibatalkan. Alasan: $reason'
             : 'Panggilan darurat dari $reporter$loc telah Dibatalkan.',
+        stopSiren: true,
       );
     }
   }
@@ -279,12 +274,7 @@ class _SosRealtimeNotificationWatcherState
     required String reporter,
     required String loc,
     required String responder,
-    required void Function({
-      required String dedupeKey,
-      required String title,
-      required String body,
-    })
-    notify,
+    required _SosNotifyCallback notify,
   }) {
     final key = PushNotificationService.buildSosDedupeKey(
       sosId: sos.id,
@@ -296,6 +286,7 @@ class _SosRealtimeNotificationWatcherState
         dedupeKey: key,
         title: 'STATUS SOS: Menuju Lokasi (${sos.category.labelId})',
         body: '$responder sedang menuju lokasi darurat $reporter$loc.',
+        stopSiren: true,
       );
     } else if (sos.status == SosStatus.onScene) {
       notify(

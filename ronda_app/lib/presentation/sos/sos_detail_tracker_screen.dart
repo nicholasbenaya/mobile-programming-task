@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
@@ -11,7 +10,6 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
-import 'package:ronda_app/domain/services/haversine_calculator.dart';
 import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
@@ -19,6 +17,7 @@ import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
 import 'package:ronda_app/presentation/sos/sos_realtime_notification_watcher.dart';
 import 'package:ronda_app/presentation/sos/sos_resolve_dialog.dart';
+import 'package:ronda_app/presentation/sos/sos_tracker_map_card.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
@@ -52,6 +51,12 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
   void initState() {
     super.initState();
     _lifecycleListener = AppLifecycleListener(onResume: _refreshSosStreams);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref.read(pushNotificationServiceProvider).stopNativeSosSiren(),
+      );
+    });
   }
 
   @override
@@ -87,6 +92,7 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
   }
 
   Future<void> _runAction(Future<void> Function() action, String okMsg) async {
+    unawaited(ref.read(pushNotificationServiceProvider).stopNativeSosSiren());
     setState(() => _isBusy = true);
     try {
       await action();
@@ -198,9 +204,6 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
     final userLoc = ref.watch(liveLocationProvider).asData?.value;
     final point = LatLng(sos.latitude, sos.longitude);
     final responderPoint = userLoc != null ? LatLng(userLoc.latitude, userLoc.longitude) : null;
-    final dist = responderPoint == null
-        ? null
-        : HaversineCalculator.distanceMeters(lat1: responderPoint.latitude, lng1: responderPoint.longitude, lat2: sos.latitude, lng2: sos.longitude);
     final canCancel = sos.isActive && (sos.reporterId == userId || role == SiteRole.admin);
     final notifier = ref.read(sosActionControllerProvider.notifier);
 
@@ -216,38 +219,14 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
           subtitle: 'Pelapor: ${sos.reporterName ?? 'Warga Wilayah'}${sos.addressNote.isNotEmpty ? ' · ${sos.addressNote}' : ''}${sos.note.trim().isNotEmpty ? '\nCatatan: ${sos.note}' : ''}',
         ),
         const SizedBox(height: CivicTokens.spaceMd),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-          child: SizedBox(
-            height: 204,
-            child: ColoredBox(
-              color: tokens.surfaceSubtle,
-              child: FlutterMap(
-                options: MapOptions(initialCenter: point, initialZoom: 16.2, interactionOptions: const InteractionOptions(flags: InteractiveFlag.pinchZoom | InteractiveFlag.doubleTapZoom)),
-                children: [
-                  if (enableTiles) TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'id.rondadigital.ronda_app'),
-                  CircleLayer(circles: [CircleMarker(point: point, radius: sos.broadcastRadiusMeters.toDouble(), useRadiusInMeter: true, color: tokens.statusEmergency.withValues(alpha: sos.isBroadcastToResidents ? 0.16 : 0.08), borderColor: tokens.statusEmergency, borderStrokeWidth: 2)]),
-                  MarkerLayer(markers: [
-                    Marker(point: point, width: 44, height: 44, child: Icon(Icons.emergency_rounded, color: tokens.statusEmergency, size: 38)),
-                    if (responderPoint != null) Marker(point: responderPoint, width: 22, height: 22, child: DecoratedBox(decoration: BoxDecoration(color: tokens.brandPrimary, shape: BoxShape.circle, border: Border.all(color: tokens.onBrandPrimary, width: 2)))),
-                  ]),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: CivicTokens.spaceSm),
-        Material(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-          child: Padding(
-            padding: const EdgeInsets.all(CivicTokens.spaceMd),
-            child: Row(children: [
-              Icon(Icons.directions_run_rounded, color: tokens.brandPrimary, size: 20),
-              const SizedBox(width: CivicTokens.spaceSm),
-              Expanded(child: Text(dist != null ? 'Jarak Anda ke lokasi darurat: ${dist.toStringAsFixed(0)} m (Ring ${sos.broadcastRadiusMeters} m)' : 'Ring siaran warga ${sos.broadcastRadiusMeters} m · Petugas aktif: ${sos.responderName ?? 'Menunggu tanggapan'}', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary))),
-            ]),
-          ),
+        SosTrackerMapCard(
+          sosPoint: point,
+          responderPoint: responderPoint,
+          broadcastRadiusMeters: sos.broadcastRadiusMeters,
+          isBroadcastToResidents: sos.isBroadcastToResidents,
+          responderName: sos.responderName,
+          reporterName: sos.reporterName,
+          enableTiles: enableTiles,
         ),
         const SizedBox(height: CivicTokens.spaceMd),
         ForensicStrip(

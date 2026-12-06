@@ -64,7 +64,7 @@ Proyek `ronda_app/` dirancang dan diuji secara native untuk:
 4. **Catatan Firebase FCM (`google-services.json` / `GoogleService-Info.plist`)**:
    - Kedua berkas konfigurasi Firebase (`ronda_app/android/app/google-services.json` dan `ronda_app/ios/Runner/GoogleService-Info.plist`) sudah masuk `.gitignore` dan **bersifat opsional** untuk pengujian UI serta alur Supabase lokal (jika tidak ada, `PushNotificationService.initialize` otomatis melewati inisialisasi FCM secara aman tanpa crash).
    - Berkas tersebut **wajib** ditempatkan secara lokal hanya saat Anda ingin menguji pengiriman alarm push SOS latar belakang secara live atau ketika membangun APK/AAB rilis Android (`com.google.gms.google-services`).
-   - Detail alarm SOS: Android Channel ID `rondadigital_sos_alarm` (`Importance.max`, full-screen intent, pola getar), aset audio `assets/audio/sos_alarm.wav` dan `android/app/src/main/res/raw/sos_alarm.wav` (28.8 KB), serta deep-link `/sos/:sosId`.
+   - Detail alarm SOS: Android Channel ID `rondadigital_sos_alarm_v2` (`Importance.max`, `AudioAttributesUsage.alarm`, pola getar, dan sirene native `USAGE_ALARM`), aset audio `assets/audio/sos_alarm.wav` dan `android/app/src/main/res/raw/sos_alarm.wav` (28.8 KB), serta deep-link `/sos/:sosId`.
 
 ## 4. Persiapan Backend Supabase & Data Demo Siap Pakai
 

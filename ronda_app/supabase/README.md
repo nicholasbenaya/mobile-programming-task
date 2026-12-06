@@ -1,6 +1,6 @@
 # Supabase Backend Setup & Migrations (`ronda_app/supabase/`)
 
-This folder holds the idempotent PostgreSQL schema migrations (`0001..0010`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
+This folder holds the idempotent PostgreSQL schema migrations (`0001..0011`), Row-Level Security (RLS) policies, private Storage rules, Realtime publication setup, and Deno Edge Functions for **RondaDigital V3**.
 
 Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or `GoogleService-Info.plist` to Git.
 
@@ -31,6 +31,9 @@ Never commit `.env`, `.env.local`, service role keys, `google-services.json`, or
    - Creates `public.register_my_device_token(p_fcm_token text, p_platform text)` (`SECURITY DEFINER`, `SET search_path = public, extensions`) so switching accounts on the same physical phone cleanly transfers `fcm_token` ownership to `auth.uid()` without hitting `device_tokens_manage_own` RLS `42501`.
    - Creates `public.unregister_my_device_token(p_fcm_token text)` (`SECURITY DEFINER`, `SET search_path = public, extensions`) to delete the caller's own token cleanly on sign-out without disturbing tokens already reclaimed by another account.
    - Revokes public execution and grants `EXECUTE` on both RPCs strictly to `authenticated`.
+11. `migrations/0011_profile_default_site.sql`:
+   - Adds nullable `default_site_id uuid REFERENCES public.sites(id) ON DELETE SET NULL` to `public.profiles` plus partial index `idx_profiles_default_site_id` (additive and backward-compatible with existing clients).
+   - Creates `public.set_my_default_site(p_site_id uuid)` (`SECURITY DEFINER`, `SET search_path = public, extensions`) verifying active membership when `p_site_id IS NOT NULL`, updating `public.profiles.default_site_id`, and granting `EXECUTE` strictly to `authenticated`.
 
 ## 2. Applying Migrations to Your Supabase Project
 
@@ -47,12 +50,12 @@ supabase db push
 ### Option B: Supabase Dashboard SQL Editor
 
 1. Open your Supabase project Dashboard and go to **SQL Editor**.
-2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0010_fcm_device_token_claim_rpc.sql`.
+2. Execute each file in `ronda_app/supabase/migrations/` strictly in order from `0001_core_multi_tenant.sql` through `0011_profile_default_site.sql`.
 3. All migrations are idempotent and safe to re-run if interrupted.
 
 ## 3. Post-Migration Verification Queries
 
-Run these checks in the Supabase SQL Editor after applying `0001..0010`:
+Run these checks in the Supabase SQL Editor after applying `0001..0011`:
 
 ```sql
 -- 1. Confirm all 14 application tables exist with RLS enabled.
@@ -103,7 +106,8 @@ WHERE routine_schema = 'public'
     'review_empty_house_watch',
     'delete_my_account',
     'register_my_device_token',
-    'unregister_my_device_token'
+    'unregister_my_device_token',
+    'set_my_default_site'
   )
 ORDER BY routine_name;
 
@@ -138,6 +142,19 @@ SELECT tgname
 FROM pg_trigger
 WHERE tgrelid = 'public.patrol_schedules'::regclass
   AND tgname = 'trg_touch_patrol_schedules_updated_at';
+
+-- 8. Confirm 0011 profiles.default_site_id column and partial index exist.
+SELECT column_name, is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public'
+  AND table_name = 'profiles'
+  AND column_name = 'default_site_id';
+
+SELECT indexname
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND tablename = 'profiles'
+  AND indexname = 'idx_profiles_default_site_id';
 ```
 
 ## 4. Flutter Client Runtime Configuration
@@ -180,7 +197,7 @@ Ensure `escalate-stale-sos` remains scheduled every 1 minute via Supabase Cron s
 
 ## 6. Demo / Testing Seed (Dev & QA Only)
 
-To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0010` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
+To test all 3 roles (`admin`, `officer`, `resident`) right after applying migrations `0001..0011` without manual registration, run the idempotent demo scripts in Supabase Dashboard (**SQL Editor**):
 
 1. Open `ronda_app/supabase/seed/demo_seed.sql` and run it in **SQL Editor**.
    - Safe to re-run multiple times.

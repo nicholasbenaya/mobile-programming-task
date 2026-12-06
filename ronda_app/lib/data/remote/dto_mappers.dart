@@ -3,10 +3,15 @@ import 'package:ronda_app/domain/models/models.dart';
 /// Pure static DTO mappers translating Supabase JSON rows into domain entities.
 abstract final class DtoMappers {
   static UserProfile userProfileFromMap(Map<String, dynamic> map) {
+    final rawDefaultSite = _optString(map, 'default_site_id')?.trim();
     return UserProfile(
       id: _reqString(map, 'id'),
       fullName: _optString(map, 'full_name') ?? '',
       phoneWhatsapp: _optString(map, 'phone_whatsapp') ?? '',
+      defaultSiteId:
+          rawDefaultSite != null && rawDefaultSite.isNotEmpty
+              ? rawDefaultSite
+              : null,
       createdAt: _reqDateTime(map, 'created_at'),
     );
   }

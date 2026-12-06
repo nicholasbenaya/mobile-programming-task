@@ -24,22 +24,28 @@ class UserProfile {
     required this.fullName,
     required this.phoneWhatsapp,
     required this.createdAt,
+    this.defaultSiteId,
   });
 
   final String id;
   final String fullName;
   final String phoneWhatsapp;
   final DateTime createdAt;
+  final String? defaultSiteId;
 
   UserProfile copyWith({
     String? fullName,
     String? phoneWhatsapp,
+    String? defaultSiteId,
+    bool clearDefaultSite = false,
   }) {
     return UserProfile(
       id: id,
       fullName: fullName ?? this.fullName,
       phoneWhatsapp: phoneWhatsapp ?? this.phoneWhatsapp,
       createdAt: createdAt,
+      defaultSiteId:
+          clearDefaultSite ? null : (defaultSiteId ?? this.defaultSiteId),
     );
   }
 
@@ -50,8 +56,10 @@ class UserProfile {
           other.id == id &&
           other.fullName == fullName &&
           other.phoneWhatsapp == phoneWhatsapp &&
-          other.createdAt == createdAt;
+          other.createdAt == createdAt &&
+          other.defaultSiteId == defaultSiteId;
 
   @override
-  int get hashCode => Object.hash(id, fullName, phoneWhatsapp, createdAt);
+  int get hashCode =>
+      Object.hash(id, fullName, phoneWhatsapp, createdAt, defaultSiteId);
 }

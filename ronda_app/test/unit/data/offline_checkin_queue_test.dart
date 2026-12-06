@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/local/offline_database.dart';
 import 'package:ronda_app/data/local/offline_queue_dao.dart';
+import 'package:ronda_app/data/local/user_site_preferences_dao.dart';
 import 'package:ronda_app/data/repositories/offline_checkin_repository.dart';
 import 'package:ronda_app/data/services/forensic_photo_service.dart';
 import 'package:ronda_app/data/services/location_service.dart';
@@ -476,7 +477,13 @@ class _FakeSqliteDatabase implements Database {
       : columns = Set<String>.from(initialColumns);
 
   final Set<String> columns;
+  final Set<String> createdTables = <String>{};
   final List<String> executedStatements = <String>[];
+  final Map<String, Map<String, Object?>> userPreferencesRows =
+      <String, Map<String, Object?>>{};
+
+  @override
+  bool get isOpen => true;
 
   @override
   Future<List<Map<String, Object?>>> rawQuery(
@@ -494,13 +501,61 @@ class _FakeSqliteDatabase implements Database {
   @override
   Future<void> execute(String sql, [List<Object?>? arguments]) async {
     executedStatements.add(sql);
-    final match = RegExp(
+    final alterMatch = RegExp(
       r'ALTER TABLE \w+ ADD COLUMN (\w+)\s+',
       caseSensitive: false,
     ).firstMatch(sql);
-    if (match != null) {
-      columns.add(match.group(1)!);
+    if (alterMatch != null) {
+      columns.add(alterMatch.group(1)!);
     }
+    final createMatch = RegExp(
+      r'CREATE TABLE IF NOT EXISTS (\w+)\s*\(',
+      caseSensitive: false,
+    ).firstMatch(sql);
+    if (createMatch != null) {
+      createdTables.add(createMatch.group(1)!);
+    }
+  }
+
+  @override
+  Future<int> insert(
+    String table,
+    Map<String, Object?> values, {
+    String? nullColumnHack,
+    ConflictAlgorithm? conflictAlgorithm,
+  }) async {
+    if (table == OfflineDatabase.userSitePreferencesTable) {
+      final userId = values['user_id'] as String;
+      userPreferencesRows[userId] = Map<String, Object?>.from(values);
+      return 1;
+    }
+    return 0;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> query(
+    String table, {
+    bool? distinct,
+    List<String>? columns,
+    String? where,
+    List<Object?>? whereArgs,
+    String? groupBy,
+    String? having,
+    String? orderBy,
+    int? limit,
+    int? offset,
+  }) async {
+    if (table == OfflineDatabase.userSitePreferencesTable &&
+        where == 'user_id = ?' &&
+        whereArgs != null &&
+        whereArgs.isNotEmpty) {
+      final row = userPreferencesRows[whereArgs.first];
+      if (row == null) {
+        return const <Map<String, Object?>>[];
+      }
+      return <Map<String, Object?>>[Map<String, Object?>.from(row)];
+    }
+    return const <Map<String, Object?>>[];
   }
 
   @override
@@ -1162,6 +1217,128 @@ void main() {
       expect(
         secondRunStatements.where((s) => s.startsWith('ALTER TABLE')),
         isEmpty,
+      );
+    });
+
+    test('upgrades SQLite schema from v2 to v3 creating user_site_preferences idempotently', () async {
+      expect(OfflineDatabase.schemaVersion, 3);
+
+      final createDb = _FakeSqliteDatabase(const <String>[]);
+      await OfflineDatabase.createSchema(createDb, OfflineDatabase.schemaVersion);
+      expect(
+        createDb.createdTables,
+        contains(OfflineDatabase.userSitePreferencesTable),
+      );
+
+      final upgradeDb = _FakeSqliteDatabase(const <String>[]);
+      await OfflineDatabase.upgradeSchema(upgradeDb, 2, 3);
+      expect(
+        upgradeDb.createdTables,
+        contains(OfflineDatabase.userSitePreferencesTable),
+      );
+      expect(
+        upgradeDb.executedStatements.any(
+          (s) =>
+              s.contains('CREATE TABLE IF NOT EXISTS user_site_preferences') &&
+              s.contains('user_id TEXT PRIMARY KEY') &&
+              s.contains('default_site_id TEXT') &&
+              s.contains('last_active_site_id TEXT') &&
+              s.contains('updated_at TEXT NOT NULL'),
+        ),
+        isTrue,
+      );
+
+      // Re-running upgradeSchema(2, 3) stays idempotent with IF NOT EXISTS and zero ALTER TABLEs.
+      await OfflineDatabase.upgradeSchema(upgradeDb, 2, 3);
+      expect(
+        upgradeDb.executedStatements.where((s) => s.startsWith('ALTER TABLE')),
+        isEmpty,
+      );
+    });
+
+    test('UserSitePreferencesDao persists default and last active sites, preserves lastActive on remote sync, and supports headless fallback', () async {
+      var now = DateTime.utc(2026, 6, 10, 12, 0, 0);
+      final fakeDb = _FakeSqliteDatabase(const <String>[]);
+      final dao = UserSitePreferencesDao(
+        OfflineDatabase.forTest(fakeDb),
+        () => now,
+      );
+
+      expect(await dao.getPreferences('user-1'), isNull);
+      expect(await dao.getPreferences('   '), isNull);
+
+      // Save last active site first.
+      final afterLastActive = await dao.saveLastActiveSite(
+        userId: 'user-1',
+        siteId: 'site-b',
+      );
+      expect(afterLastActive.defaultSiteId, isNull);
+      expect(afterLastActive.lastActiveSiteId, 'site-b');
+      expect(afterLastActive.preferredStartupSiteId, 'site-b');
+
+      // Save explicit default site preserves last_active_site_id.
+      now = now.add(const Duration(seconds: 10));
+      final afterDefault = await dao.saveDefaultSite(
+        userId: 'user-1',
+        siteId: 'site-a',
+      );
+      expect(afterDefault.defaultSiteId, 'site-a');
+      expect(afterDefault.lastActiveSiteId, 'site-b');
+      expect(afterDefault.preferredStartupSiteId, 'site-a');
+      expect(afterDefault.updatedAt, now);
+
+      // Verify persisted row in fake SQLite table and roundtrip equality.
+      final reloaded = await dao.getPreferences('user-1');
+      expect(reloaded, equals(afterDefault));
+      expect(reloaded.hashCode, equals(afterDefault.hashCode));
+
+      // syncRemoteDefaultSite updates default_site_id while strictly preserving last_active_site_id.
+      now = now.add(const Duration(seconds: 20));
+      final syncedNew = await dao.syncRemoteDefaultSite(
+        userId: 'user-1',
+        remoteDefaultSiteId: 'site-c',
+      );
+      expect(syncedNew.defaultSiteId, 'site-c');
+      expect(syncedNew.lastActiveSiteId, 'site-b');
+
+      // Clearing remote default site to null still preserves last_active_site_id.
+      now = now.add(const Duration(seconds: 30));
+      final syncedCleared = await dao.syncRemoteDefaultSite(
+        userId: 'user-1',
+        remoteDefaultSiteId: null,
+      );
+      expect(syncedCleared.defaultSiteId, isNull);
+      expect(syncedCleared.lastActiveSiteId, 'site-b');
+      expect(syncedCleared.preferredStartupSiteId, 'site-b');
+
+      // Concurrent saveLastActiveSite + syncRemoteDefaultSite serialize without clobbering either column.
+      await Future.wait(<Future<UserSitePreferences>>[
+        dao.saveLastActiveSite(userId: 'user-2', siteId: 'site-last'),
+        dao.syncRemoteDefaultSite(
+          userId: 'user-2',
+          remoteDefaultSiteId: 'site-def',
+        ),
+      ]);
+      final concurrentPrefs = await dao.getPreferences('user-2');
+      expect(concurrentPrefs?.lastActiveSiteId, 'site-last');
+      expect(concurrentPrefs?.defaultSiteId, 'site-def');
+
+      // In-memory constructor works cleanly in headless tests without sqflite bindings.
+      final memDao = UserSitePreferencesDao.inMemory(clock: () => now);
+      await memDao.saveLastActiveSite(userId: 'user-mem', siteId: 'site-m1');
+      final memSynced = await memDao.syncRemoteDefaultSite(
+        userId: 'user-mem',
+        remoteDefaultSiteId: 'site-m2',
+      );
+      expect(memSynced.lastActiveSiteId, 'site-m1');
+      expect(memSynced.defaultSiteId, 'site-m2');
+      expect(
+        memSynced.copyWith(clearDefaultSite: true).defaultSiteId,
+        isNull,
+      );
+      expect(
+        memSynced.copyWith(clearLastActiveSite: true).lastActiveSiteId,
+        isNull,
       );
     });
 

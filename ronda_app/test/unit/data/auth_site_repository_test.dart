@@ -10,6 +10,8 @@ import 'package:ronda_app/data/repositories/supabase_checkpoint_repository.dart'
 import 'package:ronda_app/domain/models/models.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+class _FakeSupabaseClientForAuthTest extends Fake implements SupabaseClient {}
+
 class _FakeAuthSiteDataSource implements AuthSiteDataSource {
   AuthSessionUser? user = const AuthSessionUser(
     id: 'user-admin',
@@ -30,6 +32,9 @@ class _FakeAuthSiteDataSource implements AuthSiteDataSource {
   bool throwOnSignOut = false;
   Map<String, dynamic>? lastNearbyParams;
   List<Map<String, dynamic>> nearbySiteRows = <Map<String, dynamic>>[];
+  String? currentDefaultSiteId;
+  String? lastSetDefaultSiteParam;
+  int setDefaultSiteCalls = 0;
   Object? nextError;
 
   List<Map<String, dynamic>> mySitesRows = <Map<String, dynamic>>[];
@@ -114,6 +119,7 @@ class _FakeAuthSiteDataSource implements AuthSiteDataSource {
       'id': userId,
       'full_name': 'Budi Santoso',
       'phone_whatsapp': '081234567890',
+      'default_site_id': currentDefaultSiteId,
       'created_at': '2026-06-01T00:00:00Z',
     };
   }
@@ -129,6 +135,22 @@ class _FakeAuthSiteDataSource implements AuthSiteDataSource {
       'id': userId,
       'full_name': fullName,
       'phone_whatsapp': phoneWhatsapp,
+      'default_site_id': currentDefaultSiteId,
+      'created_at': '2026-06-01T00:00:00Z',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> rpcSetMyDefaultSite(String? siteId) async {
+    _throwIfConfigured();
+    setDefaultSiteCalls++;
+    lastSetDefaultSiteParam = siteId;
+    currentDefaultSiteId = siteId;
+    return <String, dynamic>{
+      'id': user!.id,
+      'full_name': 'Budi Santoso',
+      'phone_whatsapp': '081234567890',
+      'default_site_id': siteId,
       'created_at': '2026-06-01T00:00:00Z',
     };
   }
@@ -534,6 +556,44 @@ void main() {
       expect(nearby.name, 'Perumahan Melati');
       expect(nearby.distanceMeters, 320.5);
     });
+
+    test('maps UserProfile default_site_id (present, missing, null, blank) and supports copyWith clearDefaultSite', () {
+      final withDefault = DtoMappers.userProfileFromMap(<String, dynamic>{
+        'id': 'u-1',
+        'full_name': 'Siti Rahma',
+        'phone_whatsapp': '08123456789',
+        'default_site_id': '  site-default-1  ',
+        'created_at': '2026-06-01T00:00:00Z',
+      });
+      expect(withDefault.defaultSiteId, 'site-default-1');
+
+      final withoutKey = DtoMappers.userProfileFromMap(<String, dynamic>{
+        'id': 'u-1',
+        'full_name': 'Siti Rahma',
+        'phone_whatsapp': '08123456789',
+        'created_at': '2026-06-01T00:00:00Z',
+      });
+      expect(withoutKey.defaultSiteId, isNull);
+      expect(withDefault == withoutKey, isFalse);
+
+      final blankDefault = DtoMappers.userProfileFromMap(<String, dynamic>{
+        'id': 'u-1',
+        'full_name': 'Siti Rahma',
+        'phone_whatsapp': '08123456789',
+        'default_site_id': '   ',
+        'created_at': '2026-06-01T00:00:00Z',
+      });
+      expect(blankDefault.defaultSiteId, isNull);
+      expect(blankDefault, equals(withoutKey));
+      expect(blankDefault.hashCode, equals(withoutKey.hashCode));
+
+      final preserved = withDefault.copyWith(fullName: 'Siti Updated');
+      expect(preserved.defaultSiteId, 'site-default-1');
+
+      final cleared = withDefault.copyWith(clearDefaultSite: true);
+      expect(cleared.defaultSiteId, isNull);
+      expect(cleared, equals(withoutKey));
+    });
   });
 
   group('SupabaseAuthSiteRepository', () {
@@ -795,6 +855,75 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('setMyDefaultSite invokes set_my_default_site RPC, supports clearing, and maps errors cleanly', () async {
+      final updated = await repo.setMyDefaultSite('  site-2  ');
+      expect(updated.defaultSiteId, 'site-2');
+      expect(dataSource.lastSetDefaultSiteParam, 'site-2');
+      expect(dataSource.setDefaultSiteCalls, 1);
+
+      final fetched = await repo.fetchMyProfile();
+      expect(fetched?.defaultSiteId, 'site-2');
+
+      // Blank string or null clears the default site.
+      final clearedBlank = await repo.setMyDefaultSite('   ');
+      expect(clearedBlank.defaultSiteId, isNull);
+      expect(dataSource.lastSetDefaultSiteParam, isNull);
+
+      final clearedNull = await repo.setMyDefaultSite(null);
+      expect(clearedNull.defaultSiteId, isNull);
+      expect(dataSource.setDefaultSiteCalls, 3);
+
+      // Server P0001 active-membership guard maps to ServerFailure preserving message and code.
+      dataSource.nextError = const PostgrestException(
+        message: 'Anda bukan anggota aktif di wilayah tersebut.',
+        code: 'P0001',
+      );
+      await expectLater(
+        repo.setMyDefaultSite('site-not-member'),
+        throwsA(
+          isA<ServerFailure>()
+              .having((f) => f.code, 'code', 'P0001')
+              .having((f) => f.message, 'message', contains('anggota aktif')),
+        ),
+      );
+
+      // Network failure maps cleanly.
+      dataSource.nextError = const SocketException('Offline');
+      await expectLater(
+        repo.setMyDefaultSite('site-2'),
+        throwsA(isA<NetworkFailure>()),
+      );
+
+      // Unauthenticated caller fails before calling RPC.
+      dataSource.user = null;
+      await expectLater(
+        repo.setMyDefaultSite('site-2'),
+        throwsA(isA<AuthFailure>().having((f) => f.code, 'code', 'AUTH_REQUIRED')),
+      );
+
+      // Verify _SupabaseAuthSiteDataSource invokes exact set_my_default_site RPC and params.
+      final invokedRpcs = <({String fn, Map<String, dynamic>? params})>[];
+      final liveDataSource = SupabaseAuthSiteRepository.createDataSourceForTest(
+        client: _FakeSupabaseClientForAuthTest(),
+        rpcInvoker: (fn, {params}) async {
+          invokedRpcs.add((fn: fn, params: params));
+          return <String, dynamic>{
+            'id': 'user-admin',
+            'full_name': 'Admin',
+            'phone_whatsapp': '0812',
+            'default_site_id': params?['p_site_id'],
+            'created_at': '2026-06-01T00:00:00Z',
+          };
+        },
+      );
+      final rpcRow = await liveDataSource.rpcSetMyDefaultSite('site-99');
+      expect(rpcRow['default_site_id'], 'site-99');
+      expect(invokedRpcs.single.fn, 'set_my_default_site');
+      expect(invokedRpcs.single.params, <String, dynamic>{
+        'p_site_id': 'site-99',
+      });
     });
   });
 

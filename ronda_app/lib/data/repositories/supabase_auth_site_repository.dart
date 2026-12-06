@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/remote/dto_mappers.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
@@ -43,6 +44,8 @@ abstract interface class AuthSiteDataSource {
     required String phoneWhatsapp,
   });
 
+  Future<Map<String, dynamic>> rpcSetMyDefaultSite(String? siteId);
+
   Future<List<Map<String, dynamic>>> fetchMyMembershipsWithSites(String userId);
 
   Future<Map<String, dynamic>> rpcCreateSiteWithAdmin(
@@ -75,10 +78,33 @@ abstract interface class AuthSiteDataSource {
   Future<void> deleteMembershipRow(String membershipId);
 }
 
+typedef _AuthRpcInvoker = Future<dynamic> Function(
+  String fn, {
+  Map<String, dynamic>? params,
+});
+
 class _SupabaseAuthSiteDataSource implements AuthSiteDataSource {
-  const _SupabaseAuthSiteDataSource(this._client);
+  const _SupabaseAuthSiteDataSource(
+    this._client, {
+    this.rpcInvoker,
+  });
+
+  static const String _profileSelectColumns =
+      'id, full_name, phone_whatsapp, default_site_id, created_at';
 
   final SupabaseClient _client;
+  final _AuthRpcInvoker? rpcInvoker;
+
+  Future<dynamic> _invokeRpc(
+    String fn, {
+    Map<String, dynamic>? params,
+  }) {
+    final override = rpcInvoker;
+    if (override != null) {
+      return override(fn, params: params);
+    }
+    return _client.rpc(fn, params: params);
+  }
 
   @override
   AuthSessionUser? get currentUser => _toSessionUser(_client.auth.currentUser);
@@ -173,7 +199,11 @@ class _SupabaseAuthSiteDataSource implements AuthSiteDataSource {
 
   @override
   Future<Map<String, dynamic>?> fetchProfileRow(String userId) {
-    return _client.from('profiles').select().eq('id', userId).maybeSingle();
+    return _client
+        .from('profiles')
+        .select(_profileSelectColumns)
+        .eq('id', userId)
+        .maybeSingle();
   }
 
   @override
@@ -189,8 +219,17 @@ class _SupabaseAuthSiteDataSource implements AuthSiteDataSource {
           'full_name': fullName,
           'phone_whatsapp': phoneWhatsapp,
         })
-        .select()
+        .select(_profileSelectColumns)
         .single();
+  }
+
+  @override
+  Future<Map<String, dynamic>> rpcSetMyDefaultSite(String? siteId) async {
+    final result = await _invokeRpc(
+      'set_my_default_site',
+      params: <String, dynamic>{'p_site_id': siteId},
+    );
+    return Map<String, dynamic>.from(result as Map);
   }
 
   @override
@@ -316,6 +355,20 @@ class SupabaseAuthSiteRepository implements AuthSiteRepository {
 
   SupabaseAuthSiteRepository.withDataSource(AuthSiteDataSource dataSource)
       : _dataSource = dataSource;
+
+  @visibleForTesting
+  static AuthSiteDataSource createDataSourceForTest({
+    required SupabaseClient client,
+    Future<dynamic> Function(
+      String fn, {
+      Map<String, dynamic>? params,
+    })? rpcInvoker,
+  }) {
+    return _SupabaseAuthSiteDataSource(
+      client,
+      rpcInvoker: rpcInvoker,
+    );
+  }
 
   final AuthSiteDataSource _dataSource;
 
@@ -497,6 +550,22 @@ class SupabaseAuthSiteRepository implements AuthSiteRepository {
         fullName: trimmedName,
         phoneWhatsapp: phoneWhatsapp.trim(),
       );
+      return DtoMappers.userProfileFromMap(row);
+    } catch (error, stackTrace) {
+      throw mapSupabaseError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<UserProfile> setMyDefaultSite(String? siteId) async {
+    _requireCurrentUser();
+    final trimmedSiteId = siteId?.trim();
+    final effectiveSiteId =
+        trimmedSiteId != null && trimmedSiteId.isNotEmpty
+            ? trimmedSiteId
+            : null;
+    try {
+      final row = await _dataSource.rpcSetMyDefaultSite(effectiveSiteId);
       return DtoMappers.userProfileFromMap(row);
     } catch (error, stackTrace) {
       throw mapSupabaseError(error, stackTrace);

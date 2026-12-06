@@ -163,8 +163,29 @@ class FakeAuthSiteRepository implements AuthSiteRepository {
       id: _currentUser!.id,
       fullName: fullName,
       phoneWhatsapp: phoneWhatsapp,
-      createdAt: DateTime.utc(2026, 1, 1),
+      defaultSiteId: _profile?.defaultSiteId,
+      createdAt: _profile?.createdAt ?? DateTime.utc(2026, 1, 1),
     );
+    return _profile!;
+  }
+
+  @override
+  Future<UserProfile> setMyDefaultSite(String? siteId) async {
+    final userId = _currentUser?.id ?? _profile?.id ?? 'user-1';
+    final normalized = siteId?.trim();
+    final effectiveSiteId =
+        normalized != null && normalized.isNotEmpty ? normalized : null;
+    final base =
+        _profile ??
+        UserProfile(
+          id: userId,
+          fullName: 'Pengguna Uji',
+          phoneWhatsapp: '081234567890',
+          createdAt: DateTime.utc(2026, 1, 1),
+        );
+    _profile = effectiveSiteId == null
+        ? base.copyWith(clearDefaultSite: true)
+        : base.copyWith(defaultSiteId: effectiveSiteId);
     return _profile!;
   }
 

@@ -69,6 +69,10 @@ class UnconfiguredAuthSiteRepository implements AuthSiteRepository {
   }) => Future.error(_notConfiguredFailure);
 
   @override
+  Future<UserProfile> setMyDefaultSite(String? siteId) =>
+      Future.error(_notConfiguredFailure);
+
+  @override
   Future<List<SiteMembershipWithSite>> listMySites() async =>
       const <SiteMembershipWithSite>[];
 

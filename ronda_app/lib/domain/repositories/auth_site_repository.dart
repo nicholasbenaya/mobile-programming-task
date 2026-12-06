@@ -39,6 +39,8 @@ abstract interface class AuthSiteRepository {
     required String phoneWhatsapp,
   });
 
+  Future<UserProfile> setMyDefaultSite(String? siteId);
+
   Future<List<SiteMembershipWithSite>> listMySites();
 
   Future<Site> createSite({

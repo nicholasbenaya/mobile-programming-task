@@ -387,6 +387,15 @@ class _StubAuthSiteRepo implements AuthSiteRepository {
   Future<List<SiteMembershipWithSite>> listMySites() async => sites;
 
   @override
+  Future<UserProfile> setMyDefaultSite(String? siteId) async => UserProfile(
+    id: user.id,
+    fullName: 'Pengguna Uji',
+    phoneWhatsapp: '',
+    defaultSiteId: siteId,
+    createdAt: DateTime.utc(2026, 4, 1),
+  );
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

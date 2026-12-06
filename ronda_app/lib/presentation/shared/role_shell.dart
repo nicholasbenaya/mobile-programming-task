@@ -16,6 +16,7 @@ import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/presentation/schedule/schedule_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/v3_floating_pill_dock.dart';
 import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
+import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
@@ -107,10 +108,11 @@ class _RoleShellState extends ConsumerState<RoleShell> {
       ),
       1 => PatrolMapScreen(activeMembership: active),
       2 => ScheduleHubScreen(activeMembership: active),
-      _ =>
-        effectiveRole == SiteRole.admin
-            ? SiteMembersSettingsScreen(activeMembership: active)
-            : MemberProfilePanel(active: active, allowUnitEdit: true),
+      _ => switch (effectiveRole) {
+        SiteRole.admin => SiteMembersSettingsScreen(activeMembership: active),
+        SiteRole.officer => OfficerSosProfileTab(activeMembership: active),
+        SiteRole.resident => MemberProfilePanel(active: active, allowUnitEdit: true),
+      },
     };
   }
 

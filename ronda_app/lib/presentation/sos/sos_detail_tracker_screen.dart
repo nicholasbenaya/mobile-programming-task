@@ -50,6 +50,13 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
   Future<String?> _promptNote({required String title, required String label, required String confirmLabel}) =>
       showDialog<String>(context: context, builder: (_) => _SosNotePromptDialog(title: title, label: label, confirmLabel: confirmLabel));
 
+  Future<void> _resolveSosWithNote(Site site, SosEvent sos) async {
+    final note = await _promptNote(title: 'Selesaikan Penanganan SOS', label: 'Ringkasan penanganan di lapangan', confirmLabel: 'Tandai Selesai');
+    if (note != null) {
+      await _runAction(() => ref.read(sosActionControllerProvider.notifier).resolveSos(siteId: site.id, sosId: sos.id, resolutionNote: note), 'Insiden darurat ditandai selesai.');
+    }
+  }
+
   String _formatSlaTimer(SosEvent sos, Site site) {
     final elapsed = (widget.nowProvider?.call() ?? DateTime.now()).toUtc().difference(sos.triggeredAt.toUtc());
     final mins = elapsed.inMinutes.clamp(0, 999);
@@ -84,24 +91,13 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
 
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          tooltip: 'Kembali ke Beranda',
-          onPressed: () => context.go(homeRoute),
-          icon: const Icon(Icons.arrow_back),
-        ),
+        leading: IconButton(tooltip: 'Kembali ke Beranda', onPressed: () => context.go(homeRoute), icon: const Icon(Icons.arrow_back)),
         title: const Text('Pelacak Darurat SOS'),
         actions: [
           if (currentSos != null)
             Padding(
               padding: const EdgeInsets.only(right: CivicTokens.spaceMd),
-              child: Center(
-                child: StatusBadge.custom(
-                  label: currentSos.status.labelId,
-                  icon: currentSos.status.icon,
-                  tone: currentSos.status.tone,
-                  compact: true,
-                ),
-              ),
+              child: Center(child: StatusBadge.custom(label: currentSos.status.labelId, icon: currentSos.status.icon, tone: currentSos.status.tone, compact: true)),
             ),
         ],
       ),
@@ -139,17 +135,12 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
     final responderPoint = userLoc != null ? LatLng(userLoc.latitude, userLoc.longitude) : null;
     final dist = responderPoint == null
         ? null
-        : HaversineCalculator.distanceMeters(
-            lat1: responderPoint.latitude,
-            lng1: responderPoint.longitude,
-            lat2: sos.latitude,
-            lng2: sos.longitude,
-          );
+        : HaversineCalculator.distanceMeters(lat1: responderPoint.latitude, lng1: responderPoint.longitude, lat2: sos.latitude, lng2: sos.longitude);
     final canCancel = sos.isActive && (sos.reporterId == userId || role == SiteRole.admin);
     final notifier = ref.read(sosActionControllerProvider.notifier);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceLg, CivicTokens.spaceLg, 88),
+      padding: EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceLg, CivicTokens.spaceLg, MediaQuery.viewPaddingOf(context).bottom + CivicTokens.space2xl),
       children: [
         V3AmbientHeroCard(
           mood: sos.isActive ? V3HeroMood.activeSosCrimson : V3HeroMood.daytimeSky,
@@ -196,13 +187,7 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
                           point: responderPoint,
                           width: 22,
                           height: 22,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: tokens.brandPrimary,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: tokens.onBrandPrimary, width: 2),
-                            ),
-                          ),
+                          child: DecoratedBox(decoration: BoxDecoration(color: tokens.brandPrimary, shape: BoxShape.circle, border: Border.all(color: tokens.onBrandPrimary, width: 2))),
                         ),
                     ],
                   ),
@@ -269,6 +254,12 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
                 icon: const Icon(Icons.location_on_outlined),
                 label: const Text('Tandai Saya Sudah di Lokasi'),
               ),
+            if (sos.status == SosStatus.onScene)
+              FilledButton.icon(
+                onPressed: _isBusy ? null : () => _resolveSosWithNote(site, sos),
+                icon: const Icon(Icons.check_circle_outline),
+                label: const Text('Selesaikan SOS'),
+              ),
             const SizedBox(height: CivicTokens.spaceSm),
             if (!sos.isBroadcastToResidents)
               OutlinedButton.icon(
@@ -281,15 +272,14 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
                 alignment: Alignment.centerLeft,
                 child: StatusBadge.custom(label: 'Siaran Warga 200 m Aktif', icon: Icons.campaign_outlined, tone: StatusTone.rejected, compact: true),
               ),
-            const SizedBox(height: CivicTokens.spaceSm),
-            OutlinedButton.icon(
-              onPressed: _isBusy ? null : () async {
-                final note = await _promptNote(title: 'Selesaikan Penanganan SOS', label: 'Ringkasan penanganan di lapangan', confirmLabel: 'Tandai Selesai');
-                if (note != null) await _runAction(() => notifier.resolveSos(siteId: site.id, sosId: sos.id, resolutionNote: note), 'Insiden darurat ditandai selesai.');
-              },
-              icon: const Icon(Icons.check_circle_outline),
-              label: const Text('Selesaikan SOS'),
-            ),
+            if (sos.status == SosStatus.open || sos.status == SosStatus.acknowledged) ...[
+              const SizedBox(height: CivicTokens.spaceSm),
+              OutlinedButton.icon(
+                onPressed: _isBusy ? null : () => _resolveSosWithNote(site, sos),
+                icon: const Icon(Icons.check_circle_outline),
+                label: const Text('Selesaikan SOS'),
+              ),
+            ],
           ],
           if (canCancel) ...[
             const SizedBox(height: CivicTokens.spaceSm),

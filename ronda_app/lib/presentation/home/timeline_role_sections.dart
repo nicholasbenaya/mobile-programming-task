@@ -75,14 +75,7 @@ class V3QuickActionPillRow extends StatelessWidget {
 /// Resident aggregate-only Bento tiles, collective round timeline, and community reports.
 /// Strictly NEVER exposes individual checkpoint scan times or unverified checkpoint gaps.
 class ResidentAggregateTimelineSection extends StatelessWidget {
-  const ResidentAggregateTimelineSection({
-    super.key,
-    required this.rounds,
-    required this.ownEmptyHouse,
-    required this.reports,
-    required this.onOpenEmptyHouseForm,
-    required this.onOpenCreateReport,
-  });
+  const ResidentAggregateTimelineSection({super.key, required this.rounds, required this.ownEmptyHouse, required this.reports, required this.onOpenEmptyHouseForm, required this.onOpenCreateReport});
 
   final List<PatrolRoundEvaluation> rounds;
   final EmptyHouseWatch? ownEmptyHouse;
@@ -116,12 +109,7 @@ class ResidentAggregateTimelineSection extends StatelessWidget {
         const SizedBox(height: CivicTokens.spaceSm),
         for (final eval in rounds.reversed.take(3)) ...[_AggregateRoundCard(evaluation: eval), const SizedBox(height: CivicTokens.spaceSm)],
         const SizedBox(height: CivicTokens.spaceLg),
-        Row(
-          children: [
-            Expanded(child: Text('Laporan Lingkungan', style: textTheme.titleLarge)),
-            TextButton.icon(onPressed: onOpenCreateReport, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Buat Laporan')),
-          ],
-        ),
+        Row(children: [Expanded(child: Text('Laporan Lingkungan', style: textTheme.titleLarge)), TextButton.icon(onPressed: onOpenCreateReport, icon: const Icon(Icons.add_rounded, size: 18), label: const Text('Buat Laporan'))]),
         if (reports.isEmpty)
           _cardBox(tokens, child: Text('Belum ada laporan warga terbaru. Laporkan gangguan fasilitas atau lingkungan kapan saja.', style: textTheme.bodyMedium?.copyWith(color: tokens.inkSecondary)))
         else
@@ -138,10 +126,7 @@ class ResidentAggregateTimelineSection extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(r.title, style: textTheme.titleMedium),
-                        Text(
-                          'Dilaporkan oleh ${r.isAnonymous ? 'Warga (Anonim)' : ((r.reporterName?.trim().isNotEmpty ?? false) ? r.reporterName!.trim() : 'Warga Wilayah')}',
-                          style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary),
-                        ),
+                        Text('Dilaporkan oleh ${r.isAnonymous ? 'Warga (Anonim)' : ((r.reporterName?.trim().isNotEmpty ?? false) ? r.reporterName!.trim() : 'Warga Wilayah')}', style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
                       ],
                     ),
                   ),
@@ -160,16 +145,9 @@ class ResidentAggregateTimelineSection extends StatelessWidget {
 /// Officer Bento metrics, subtle offline queue pill, and expanded collective checklist.
 class OfficerChecklistTimelineSection extends StatelessWidget {
   const OfficerChecklistTimelineSection({
-    super.key,
-    required this.currentRound,
-    required this.checkpoints,
-    required this.activeEmptyHouses,
-    required this.pendingOfflineCount,
-    required this.unreadHandoverCount,
-    required this.onOpenOfflineQueue,
-    required this.onScanCheckpoint,
-    required this.onOpenReports,
-    required this.onOpenSchedule,
+    super.key, required this.currentRound, required this.checkpoints, required this.activeEmptyHouses,
+    required this.pendingOfflineCount, required this.unreadHandoverCount, required this.onOpenOfflineQueue,
+    required this.onScanCheckpoint, required this.onOpenReports, required this.onOpenSchedule,
   });
 
   final PatrolRoundEvaluation currentRound;
@@ -268,14 +246,8 @@ class OfficerChecklistTimelineSection extends StatelessWidget {
 /// Admin inline audit items, pending Member/Mudik approval card, and minimalist round bar chart.
 class AdminAuditTimelineSection extends StatelessWidget {
   const AdminAuditTimelineSection({
-    super.key,
-    required this.flaggedCheckins,
-    required this.rounds,
-    required this.pendingMembersCount,
-    required this.pendingEmptyHouses,
-    required this.onOpenCheckinDetail,
-    required this.onOpenWilayahTab,
-    required this.onReviewEmptyHouse,
+    super.key, required this.flaggedCheckins, required this.rounds, required this.pendingMembersCount,
+    required this.pendingEmptyHouses, required this.onOpenCheckinDetail, required this.onOpenWilayahTab, required this.onReviewEmptyHouse,
   });
 
   final List<PatrolCheckin> flaggedCheckins;
@@ -290,9 +262,7 @@ class AdminAuditTimelineSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
-    final buckets = rounds
-        .map((e) => V3RoundBarBucket(label: e.window.shortLabel, complianceRatio: e.completionRate ?? 0.0, isActive: e.status == PatrolRoundStatus.inProgress, isPeakNight: e.window.isPeakNight))
-        .toList(growable: false);
+    final buckets = rounds.map((e) => V3RoundBarBucket(label: e.window.shortLabel, complianceRatio: e.completionRate ?? 0.0, isActive: e.status == PatrolRoundStatus.inProgress, isPeakNight: e.window.isPeakNight)).toList(growable: false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -322,8 +292,7 @@ class AdminAuditTimelineSection extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text('Menunggu Persetujuan', style: textTheme.titleMedium),
-                if (pendingMembersCount > 0)
-                  Row(children: [Expanded(child: Text('$pendingMembersCount permohonan anggota baru')), TextButton(onPressed: onOpenWilayahTab, child: const Text('Kelola'))]),
+                if (pendingMembersCount > 0) Row(children: [Expanded(child: Text('$pendingMembersCount permohonan anggota baru')), TextButton(onPressed: onOpenWilayahTab, child: const Text('Kelola'))]),
                 for (final w in pendingEmptyHouses.take(2))
                   Row(children: [Expanded(child: Text('Titip Rumah: ${w.houseLabel}')), TextButton(onPressed: () => onReviewEmptyHouse(w, false), child: const Text('Tolak')), FilledButton(onPressed: () => onReviewEmptyHouse(w, true), child: const Text('Setujui'))]),
               ],

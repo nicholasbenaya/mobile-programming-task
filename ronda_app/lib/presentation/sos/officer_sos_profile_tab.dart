@@ -98,7 +98,12 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
           child: _section == _OfficerSosSection.profile
               ? MemberProfilePanel(active: widget.activeMembership, allowUnitEdit: false)
               : ListView(
-                  padding: const EdgeInsets.all(CivicTokens.spaceLg),
+                  padding: EdgeInsets.fromLTRB(
+                    CivicTokens.spaceLg,
+                    CivicTokens.spaceLg,
+                    CivicTokens.spaceLg,
+                    MediaQuery.viewPaddingOf(context).bottom + CivicTokens.spaceSection,
+                  ),
                   children: [
                     Text('Antrean Darurat Aktif (${activeSos.length})', style: textTheme.titleMedium),
                     const SizedBox(height: CivicTokens.spaceSm),
@@ -129,7 +134,7 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
                                     Expanded(
                                       child: Text(
                                         '${sos.category.labelId} · ${sos.reporterName ?? 'Warga'}',
-                                        style: textTheme.titleMedium,
+                                        style: textTheme.titleMedium?.copyWith(color: tokens.inkPrimary),
                                       ),
                                     ),
                                     StatusBadge.custom(
@@ -142,7 +147,10 @@ class _OfficerSosProfileTabState extends ConsumerState<OfficerSosProfileTab> {
                                 ),
                                 if (sos.addressNote.isNotEmpty) ...[
                                   const SizedBox(height: CivicTokens.spaceXs),
-                                  Text(sos.addressNote, style: textTheme.bodySmall),
+                                  Text(
+                                    sos.addressNote,
+                                    style: textTheme.bodySmall?.copyWith(color: tokens.statusEmergencyText),
+                                  ),
                                 ],
                                 const SizedBox(height: CivicTokens.spaceSm),
                                 FilledButton.icon(

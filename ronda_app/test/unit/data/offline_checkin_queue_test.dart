@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
@@ -20,22 +21,51 @@ class _FakeLocationAdapter implements LocationAdapter {
   LocationPermission permission = LocationPermission.whileInUse;
   LocationPermission requestedPermission = LocationPermission.whileInUse;
   Position? positionToReturn;
+  Position? lastKnownPositionToReturn;
+  Object? checkPermissionError;
+  Object? getCurrentPositionError;
+  Object? getLastKnownPositionError;
+  int requestPermissionCalls = 0;
+  int getCurrentPositionCalls = 0;
+  int getLastKnownPositionCalls = 0;
 
   @override
   Future<bool> isLocationServiceEnabled() async => serviceEnabled;
 
   @override
-  Future<LocationPermission> checkPermission() async => permission;
+  Future<LocationPermission> checkPermission() async {
+    final err = checkPermissionError;
+    if (err != null) {
+      throw err;
+    }
+    return permission;
+  }
 
   @override
   Future<LocationPermission> requestPermission() async {
+    requestPermissionCalls++;
     permission = requestedPermission;
     return permission;
   }
 
   @override
   Future<Position> getCurrentPosition(LocationSettings settings) async {
+    getCurrentPositionCalls++;
+    final err = getCurrentPositionError;
+    if (err != null) {
+      throw err;
+    }
     return positionToReturn!;
+  }
+
+  @override
+  Future<Position?> getLastKnownPosition() async {
+    getLastKnownPositionCalls++;
+    final err = getLastKnownPositionError;
+    if (err != null) {
+      throw err;
+    }
+    return lastKnownPositionToReturn;
   }
 
   @override
@@ -646,6 +676,312 @@ void main() {
             'LOCATION_PERMISSION_DENIED_FOREVER',
           ),
         ),
+      );
+    });
+
+    Position buildPosition({
+      required double latitude,
+      required double longitude,
+      required DateTime timestamp,
+      double accuracy = 10.0,
+      bool isMocked = false,
+    }) {
+      return Position(
+        longitude: longitude,
+        latitude: latitude,
+        timestamp: timestamp,
+        accuracy: accuracy,
+        altitude: 0,
+        altitudeAccuracy: 0,
+        heading: 0,
+        headingAccuracy: 0,
+        speed: 0,
+        speedAccuracy: 0,
+        isMocked: isMocked,
+      );
+    }
+
+    test('caches lastKnownReading across getCurrentReading, watchReadings, and recordReading', () async {
+      var now = DateTime.utc(2026, 6, 1, 15, 0, 0);
+      final adapter = _FakeLocationAdapter()
+        ..positionToReturn = buildPosition(
+          latitude: -7.2575,
+          longitude: 112.7521,
+          timestamp: now,
+          accuracy: 9.0,
+        );
+      final service = LocationService(adapter: adapter, clock: () => now);
+
+      expect(service.lastKnownReading, isNull);
+
+      final current = await service.getCurrentReading();
+      expect(service.lastKnownReading?.latitude, current.latitude);
+
+      now = now.add(const Duration(seconds: 5));
+      adapter.positionToReturn = buildPosition(
+        latitude: -7.2580,
+        longitude: 112.7530,
+        timestamp: now,
+        accuracy: 7.5,
+      );
+      final streamed = await service.watchReadings().first;
+      expect(service.lastKnownReading?.latitude, streamed.latitude);
+
+      // Older reading and null do not overwrite a fresher cached reading.
+      service.recordReading(null);
+      service.recordReading(
+        LocationReading(
+          latitude: -7.2500,
+          longitude: 112.7500,
+          accuracyMeters: 5.0,
+          isMocked: false,
+          capturedAtUtc: now.subtract(const Duration(seconds: 20)),
+          monotonicMs: 100,
+        ),
+      );
+      expect(service.lastKnownReading?.latitude, -7.2580);
+
+      // Fresher reading updates the session cache.
+      final newer = LocationReading(
+        latitude: -7.2591,
+        longitude: 112.7542,
+        accuracyMeters: 6.0,
+        isMocked: false,
+        capturedAtUtc: now.add(const Duration(seconds: 3)),
+        monotonicMs: 200,
+      );
+      service.recordReading(newer);
+      expect(service.lastKnownReading?.latitude, -7.2591);
+    });
+
+    test('getLastKnownReading checks permission without prompting, preserves OS timestamp, and handles MissingPluginException', () async {
+      final osTimestamp = DateTime.utc(2026, 6, 1, 14, 58, 30);
+      final adapter = _FakeLocationAdapter()
+        ..permission = LocationPermission.denied
+        ..lastKnownPositionToReturn = buildPosition(
+          latitude: -7.2610,
+          longitude: 112.7610,
+          timestamp: osTimestamp,
+          accuracy: 18.0,
+        );
+      final service = LocationService(
+        adapter: adapter,
+        clock: () => DateTime.utc(2026, 6, 1, 15, 0, 0),
+      );
+
+      // Denied permission returns cached value (null) without requesting permission or querying OS.
+      expect(await service.getLastKnownReading(), isNull);
+      expect(adapter.requestPermissionCalls, 0);
+      expect(adapter.getLastKnownPositionCalls, 0);
+
+      // Permitted state reads OS lastKnownPosition, preserves timestamp.toUtc(), and caches via ??=.
+      adapter.permission = LocationPermission.whileInUse;
+      final osReading = await service.getLastKnownReading();
+      expect(osReading, isNotNull);
+      expect(osReading!.latitude, -7.2610);
+      expect(osReading.capturedAtUtc, osTimestamp);
+      expect(service.lastKnownReading?.latitude, -7.2610);
+      expect(adapter.requestPermissionCalls, 0);
+
+      // MissingPluginException in headless widget tests is swallowed safely.
+      adapter.getLastKnownPositionError = MissingPluginException('no plugin');
+      final safeFallback = await service.getLastKnownReading();
+      expect(safeFallback?.latitude, -7.2610);
+    });
+
+    test('warmUpIfPermitted never prompts for permission and falls back to OS lastKnownPosition on timeout', () async {
+      final now = DateTime.utc(2026, 6, 1, 15, 0, 0);
+      final adapter = _FakeLocationAdapter()
+        ..permission = LocationPermission.denied
+        ..positionToReturn = buildPosition(
+          latitude: -7.2575,
+          longitude: 112.7521,
+          timestamp: now,
+        );
+      final service = LocationService(adapter: adapter, clock: () => now);
+
+      expect(await service.warmUpIfPermitted(), isNull);
+      expect(adapter.requestPermissionCalls, 0);
+      expect(adapter.getCurrentPositionCalls, 0);
+
+      // Granted permission warms up active GPS fix silently.
+      adapter.permission = LocationPermission.whileInUse;
+      final warmed = await service.warmUpIfPermitted();
+      expect(warmed?.latitude, -7.2575);
+      expect(service.lastKnownReading?.latitude, -7.2575);
+      expect(adapter.requestPermissionCalls, 0);
+
+      // Timeout indoors falls back cleanly to OS last known position without throwing.
+      final freshService = LocationService(
+        adapter: _FakeLocationAdapter()
+          ..permission = LocationPermission.always
+          ..getCurrentPositionError = TimeoutException('indoors')
+          ..lastKnownPositionToReturn = buildPosition(
+            latitude: -7.2625,
+            longitude: 112.7625,
+            timestamp: now.subtract(const Duration(minutes: 2)),
+            accuracy: 25.0,
+          ),
+        clock: () => now,
+      );
+      final osWarmed = await freshService.warmUpIfPermitted();
+      expect(osWarmed?.latitude, -7.2625);
+      expect(freshService.lastKnownReading?.latitude, -7.2625);
+    });
+
+    test('resolveReliableSosCoordinates covers all 5 SosLocationSource paths in strict order', () async {
+      final now = DateTime.utc(2026, 6, 1, 15, 0, 0);
+      const fallbackLat = -7.2000;
+      const fallbackLng = 112.7000;
+
+      // 1. liveFresh: picks fresher reading between candidateReading and _lastKnownReading within 15s and <= 50m.
+      final liveAdapter = _FakeLocationAdapter();
+      final liveService = LocationService(adapter: liveAdapter, clock: () => now);
+      liveService.recordReading(
+        LocationReading(
+          latitude: -7.2510,
+          longitude: 112.7510,
+          accuracyMeters: 12.0,
+          isMocked: false,
+          capturedAtUtc: now.subtract(const Duration(seconds: 10)),
+          monotonicMs: 100,
+        ),
+      );
+      final fresherCandidate = LocationReading(
+        latitude: -7.2520,
+        longitude: 112.7520,
+        accuracyMeters: 8.0,
+        isMocked: false,
+        capturedAtUtc: now.subtract(const Duration(seconds: 4)),
+        monotonicMs: 200,
+      );
+      final liveResolved = await liveService.resolveReliableSosCoordinates(
+        candidateReading: fresherCandidate,
+        fallbackLatitude: fallbackLat,
+        fallbackLongitude: fallbackLng,
+      );
+      expect(liveResolved.source, SosLocationSource.liveFresh);
+      expect(liveResolved.usedFallbackWithoutGps, isFalse);
+      expect(liveResolved.latitude, -7.2520);
+      expect(liveResolved.longitude, 112.7520);
+      expect(liveResolved.reading, same(fresherCandidate));
+      expect(liveAdapter.getCurrentPositionCalls, 0);
+      expect(liveService.lastKnownReading?.latitude, -7.2520);
+
+      // 2. activeGpsFix: stale (> 15s) or poor-accuracy (> 50m) candidate triggers active GPS lookup.
+      final activeAdapter = _FakeLocationAdapter()
+        ..positionToReturn = buildPosition(
+          latitude: -7.2535,
+          longitude: 112.7535,
+          timestamp: now,
+          accuracy: 9.0,
+        );
+      final activeService = LocationService(adapter: activeAdapter, clock: () => now);
+      final coarseCandidate = LocationReading(
+        latitude: -7.2500,
+        longitude: 112.7500,
+        accuracyMeters: 85.0,
+        isMocked: false,
+        capturedAtUtc: now.subtract(const Duration(seconds: 2)),
+        monotonicMs: 300,
+      );
+      final activeResolved = await activeService.resolveReliableSosCoordinates(
+        candidateReading: coarseCandidate,
+        fallbackLatitude: fallbackLat,
+        fallbackLongitude: fallbackLng,
+      );
+      expect(activeResolved.source, SosLocationSource.activeGpsFix);
+      expect(activeResolved.usedFallbackWithoutGps, isFalse);
+      expect(activeResolved.latitude, -7.2535);
+      expect(activeAdapter.getCurrentPositionCalls, 1);
+
+      // 3. sessionLastKnown: active GPS fails indoors -> falls back to stale session reading instead of site center.
+      final sessionAdapter = _FakeLocationAdapter()
+        ..getCurrentPositionError = TimeoutException('indoor timeout');
+      final sessionService = LocationService(adapter: sessionAdapter, clock: () => now);
+      final staleSessionReading = LocationReading(
+        latitude: -7.2545,
+        longitude: 112.7545,
+        accuracyMeters: 20.0,
+        isMocked: false,
+        capturedAtUtc: now.subtract(const Duration(minutes: 3)),
+        monotonicMs: 400,
+      );
+      final sessionResolved = await sessionService.resolveReliableSosCoordinates(
+        candidateReading: staleSessionReading,
+        fallbackLatitude: fallbackLat,
+        fallbackLongitude: fallbackLng,
+      );
+      expect(sessionResolved.source, SosLocationSource.sessionLastKnown);
+      expect(sessionResolved.usedFallbackWithoutGps, isFalse);
+      expect(sessionResolved.latitude, -7.2545);
+      expect(sessionResolved.reading, same(staleSessionReading));
+
+      // 4. osLastKnown: no session cache + active GPS fails -> uses OS getLastKnownPosition.
+      final osAdapter = _FakeLocationAdapter()
+        ..getCurrentPositionError = TimeoutException('indoor timeout')
+        ..lastKnownPositionToReturn = buildPosition(
+          latitude: -7.2555,
+          longitude: 112.7555,
+          timestamp: now.subtract(const Duration(minutes: 5)),
+          accuracy: 30.0,
+        );
+      final osService = LocationService(adapter: osAdapter, clock: () => now);
+      final osResolved = await osService.resolveReliableSosCoordinates(
+        fallbackLatitude: fallbackLat,
+        fallbackLongitude: fallbackLng,
+      );
+      expect(osResolved.source, SosLocationSource.osLastKnown);
+      expect(osResolved.usedFallbackWithoutGps, isFalse);
+      expect(osResolved.latitude, -7.2555);
+      expect(osResolved.reading?.capturedAtUtc, now.subtract(const Duration(minutes: 5)));
+
+      // 5. fallbackWithoutGps: GPS disabled/denied and zero lastKnownPosition -> uses fallback site center.
+      final fallbackAdapter = _FakeLocationAdapter()
+        ..serviceEnabled = false
+        ..permission = LocationPermission.denied
+        ..requestedPermission = LocationPermission.denied
+        ..lastKnownPositionToReturn = null;
+      final fallbackService = LocationService(adapter: fallbackAdapter, clock: () => now);
+      final fallbackResolved = await fallbackService.resolveReliableSosCoordinates(
+        fallbackLatitude: fallbackLat,
+        fallbackLongitude: fallbackLng,
+      );
+      expect(fallbackResolved.source, SosLocationSource.fallbackWithoutGps);
+      expect(fallbackResolved.usedFallbackWithoutGps, isTrue);
+      expect(fallbackResolved.latitude, fallbackLat);
+      expect(fallbackResolved.longitude, fallbackLng);
+      expect(fallbackResolved.reading, isNull);
+    });
+
+    test('formatSosAddressNoteWithGpsStatus appends GPS inactive notice only on fallback', () {
+      expect(
+        LocationService.formatSosAddressNoteWithGpsStatus(
+          baseAddressNote: '  Blok A No. 12  ',
+          usedFallbackWithoutGps: false,
+        ),
+        'Blok A No. 12',
+      );
+      expect(
+        LocationService.formatSosAddressNoteWithGpsStatus(
+          baseAddressNote: '   ',
+          usedFallbackWithoutGps: false,
+        ),
+        '',
+      );
+      expect(
+        LocationService.formatSosAddressNoteWithGpsStatus(
+          baseAddressNote: '   ',
+          usedFallbackWithoutGps: true,
+        ),
+        'GPS pelapor tidak aktif (titik perkiraan pusat wilayah)',
+      );
+      expect(
+        LocationService.formatSosAddressNoteWithGpsStatus(
+          baseAddressNote: '  Blok C-04  ',
+          usedFallbackWithoutGps: true,
+        ),
+        'Blok C-04 (GPS pelapor tidak aktif)',
       );
     });
   });

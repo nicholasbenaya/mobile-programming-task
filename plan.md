@@ -398,6 +398,45 @@
 
 ---
 
+## Phase 14: Physical-Device SOS Accurate GPS & Alarm Stream v2 Hotfixes (`P14`)
+
+> **Goal:** Resolve two critical physical-device field QA bugs between Resident and Officer Android phones: (1) SOS alarm fails to ring on physical Officer phones due to immutable v1 channel without `USAGE_ALARM`, missing native in-app siren, and stopped polling on idle `watchSosRows`; (2) SOS triggered from `SharedTimelineHomeScreen` falls back to default city/site center (`-7.25747, 112.75209`) after `liveLocationProvider` auto-disposes when leaving `PatrolMapScreen`.
+>
+> **Merge & Branch Policy:**
+> - `P14-T01` and `P14-T02` have strictly non-overlapping `files` lists and run in parallel against `main`. Once each passes review (`flutter analyze` = 0 issues, `flutter test` = 100% pass, and `dispatch-sos-alert` deployed to `mycdwryuxtapcaxpvxas`), merge to `main`.
+> - `P14-T03` runs after both `P14-T01` and `P14-T02` merge to `main`, wiring reliable SOS GPS across all SOS triggers and `CreateSiteScreen`, then merges to `main`.
+> - `P14-T04` syncs latest `main` into `feat/role-escalation-base-warga-sos` (PR #54) and wires `resolveReliableSosCoordinates` into `BaseWargaEmergencySection`, leaving PR #54 strictly **OPEN** (never merge to `main`).
+
+### `P14-T01` : SOS Channel v2 Edge Deploy, Idle SOS Poll & Reliable `LocationService`
+- **Role:** Back End (`Jim`)
+- **Needs:** None
+- **Files:** `ronda_app/lib/core/config/env.dart`, `ronda_app/supabase/functions/dispatch-sos-alert/index.ts`, `ronda_app/supabase/README.md`, `ronda_app/lib/data/services/location_service.dart`, `ronda_app/lib/data/repositories/supabase_sos_repository.dart`, `ronda_app/test/unit/core_config_test.dart`, `ronda_app/test/unit/data/offline_checkin_queue_test.dart`, `ronda_app/test/unit/data/sos_and_report_repository_test.dart`
+- **Description:** Bump `Env.sosNotificationChannelId` and `dispatch-sos-alert` `SOS_ANDROID_CHANNEL_ID` to `rondadigital_sos_alarm_v2` and redeploy `dispatch-sos-alert` to Supabase project `mycdwryuxtapcaxpvxas`. Update `watchSosRows` in `SupabaseSosRepository` to keep a 10-second idle watchdog poll when `activeOnly == true` and 4-second poll when active SOS rows exist (with clean teardown on `onCancel`). Add `getLastKnownPosition()` to `LocationAdapter`, session `_lastKnownReading` caching, `warmUpIfPermitted()`, `resolveReliableSosCoordinates(...)` (fresh <= 15s -> active 6s fix -> session/OS last known -> site center fallback with status flag), `formatSosAddressNoteWithGpsStatus`, and full unit tests.
+- **Done when:** `dispatch-sos-alert` deployed to `mycdwryuxtapcaxpvxas`, `flutter analyze` = 0 issues, `flutter test` = 100% pass, zero em dashes, and PR opened against `main`.
+
+### `P14-T02` : Android `USAGE_ALARM` Channel v2, Native In-App Siren & SOS Tracker Map
+- **Role:** Front End (`Dwight`) *(runs in parallel with `P14-T01`)*
+- **Needs:** None
+- **Files:** `ronda_app/android/app/src/main/AndroidManifest.xml`, `ronda_app/android/app/src/main/kotlin/id/rondadigital/ronda_app/MainActivity.kt`, `ronda_app/lib/data/services/push_notification_service.dart`, `ronda_app/lib/presentation/sos/sos_realtime_notification_watcher.dart`, `ronda_app/lib/presentation/sos/active_sos_banner.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/lib/presentation/sos/sos_tracker_map_card.dart`, `ronda_app/README.md`, `ronda_app/test/widget/sos_flow_test.dart`
+- **Description:** Update `AndroidManifest.xml` default FCM channel to `rondadigital_sos_alarm_v2` and delete legacy `rondadigital_sos_alarm` on init in `PushNotificationService`. Set `AudioAttributesUsage.alarm` on both Android channel and notification details. Add native `MethodChannel("id.rondadigital.ronda_app/sos_alarm")` (`playSosAlarm` / `stopSosAlarm`) in `MainActivity.kt` using `MediaPlayer()` with `AudioAttributes.USAGE_ALARM` on `R.raw.sos_alarm`, `Vibrator`, and 9-second auto-stop. Trigger native siren on critical SOS alerts (`open`, `escalated`, `massal`/broadcast) and stop it when opening tracker, responding, or closing SOS. Extract `SosTrackerMapCard` with `MapController` auto-move on coordinate updates and distinct SOS + responder markers, plus widget tests.
+- **Done when:** `flutter analyze` = 0 issues, `flutter test` = 100% pass with 0 leaked timers, all UI files `<= 350` lines, zero em dashes, and PR opened against `main`.
+
+### `P14-T03` : Wire Reliable SOS GPS Across All Screens & Auto-Init `CreateSiteScreen` Map
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P14-T01`, `P14-T02`
+- **Files:** `ronda_app/lib/providers/map_checkpoint_providers.dart`, `ronda_app/lib/providers/sos_providers.dart`, `ronda_app/lib/presentation/home/shared_timeline_home_screen.dart`, `ronda_app/lib/presentation/home/unregistered_home_view.dart`, `ronda_app/lib/presentation/sos/officer_sos_profile_tab.dart`, `ronda_app/lib/presentation/sos/resident_home_sos_screen.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/lib/presentation/auth/create_site_screen.dart`, `ronda_app/test/unit/map_checkpoint_providers_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`, `ronda_app/test/widget/auth_onboarding_test.dart`
+- **Description:** Add non-autoDispose `lastKnownLocationProvider` fed by `liveLocationProvider` so tab switches never drop valid GPS fixes. Add centralized `resolveReliableSosCoordinates(WidgetRef, ...)` in `sos_providers.dart` and wire it across `SharedTimelineHomeScreen._triggerResidentSos`, `OfficerSosProfileTab._triggerBackupSos`, `ResidentHomeSosScreen._triggerSos`, and `UnregisteredHomeView._triggerNearbySos`, plus passive GPS warm-up on `SharedTimelineHomeScreen` and `SosDetailTrackerScreen` responder marker fallback. Auto-initialize `CreateSiteScreen` map center from user GPS (preserving manual pin taps) with `_isMapReady` guard. Add unit & widget regression tests proving SOS from `SharedTimelineHomeScreen` without prior `liveLocationProvider` watch invokes `LocationService.getCurrentReading()` and sends true GPS coordinates.
+- **Done when:** `flutter analyze` = 0 issues, `flutter test` = 100% pass with 0 leaked timers, all UI files `<= 350` lines, zero em dashes, and PR opened against `main`.
+
+### `P14-T04` : Sync `main` to `feat/role-escalation-base-warga-sos` & Wire Cross-Role SOS GPS (DO NOT MERGE PR #54)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P14-T03`
+- **Files:** `ronda_app/lib/presentation/home/base_warga_emergency_section.dart`, `ronda_app/lib/presentation/home/shared_timeline_home_screen.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/lib/presentation/sos/sos_tracker_action_panel.dart`, `ronda_app/test/widget/shared_timeline_role_escalation_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`
+- **Description:** Merge latest `origin/main` into `feat/role-escalation-base-warga-sos` (PR #54) cleanly preserving Phase 11 role escalation + all Phase 14 fixes. Update `BaseWargaEmergencySection._triggerSos()` to call `resolveReliableSosCoordinates` and `LocationService.formatSosAddressNoteWithGpsStatus` for Resident, Officer, and Admin SOS triggers. Add regression test in `shared_timeline_role_escalation_test.dart`, verify `flutter analyze` and `flutter test` pass 100%, push to `origin/feat/role-escalation-base-warga-sos`, and leave PR #54 strictly **OPEN** (never merge to `main`).
+- **Done when:** `origin/main` is an ancestor of `origin/feat/role-escalation-base-warga-sos`, `BaseWargaEmergencySection` uses `resolveReliableSosCoordinates`, `flutter analyze` and `flutter test` pass 100%, and PR #54 remains `OPEN`.
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

@@ -67,7 +67,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const SOS_ANDROID_CHANNEL_ID = 'rondadigital_sos_alarm';
+const SOS_ANDROID_CHANNEL_ID = 'rondadigital_sos_alarm_v2';
 
 const CATEGORY_LABELS: Record<string, string> = {
   pencurian: 'Pencurian',

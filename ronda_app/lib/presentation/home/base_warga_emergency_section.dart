@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
@@ -12,7 +13,6 @@ import 'package:ronda_app/presentation/reports/incident_report_form_sheet.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
-import 'package:ronda_app/providers/map_checkpoint_providers.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
 
@@ -51,18 +51,27 @@ class _BaseWargaEmergencySectionState
   }
 
   Future<void> _triggerSos() async {
-    final loc = ref.read(liveLocationProvider).asData?.value;
     setState(() => _isTriggeringSos = true);
     try {
+      final resolved = await resolveReliableSosCoordinates(
+        ref,
+        fallbackLatitude: _site.centerLat,
+        fallbackLongitude: _site.centerLng,
+      );
+      if (!mounted) return;
+      final addressNote = LocationService.formatSosAddressNoteWithGpsStatus(
+        baseAddressNote: widget.activeMembership.membership.unitAddress,
+        usedFallbackWithoutGps: resolved.usedFallbackWithoutGps,
+      );
       final created = await ref
           .read(sosActionControllerProvider.notifier)
           .triggerSos(
             siteId: _site.id,
             category: _sosCategory,
             tier: _sosTier,
-            latitude: loc?.latitude ?? _site.centerLat,
-            longitude: loc?.longitude ?? _site.centerLng,
-            addressNote: widget.activeMembership.membership.unitAddress,
+            latitude: resolved.latitude,
+            longitude: resolved.longitude,
+            addressNote: addressNote,
           );
       if (!mounted) return;
       if (GoRouter.maybeOf(context) != null) {

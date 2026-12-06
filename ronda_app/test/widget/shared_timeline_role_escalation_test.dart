@@ -3,9 +3,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/app_theme.dart';
+import 'package:ronda_app/data/services/location_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
@@ -34,6 +36,9 @@ class _TestSosRepository implements SosRepository {
   int triggerCalls = 0;
   SosTier? lastTier;
   SosCategory? lastCategory;
+  double? lastLatitude;
+  double? lastLongitude;
+  String? lastAddressNote;
 
   @override
   Future<SosEvent> triggerSos({
@@ -48,6 +53,9 @@ class _TestSosRepository implements SosRepository {
     triggerCalls += 1;
     lastTier = tier;
     lastCategory = category;
+    lastLatitude = latitude;
+    lastLongitude = longitude;
+    lastAddressNote = addressNote;
     final created = SosEvent(
       id: 'sos-role-$triggerCalls',
       siteId: siteId,
@@ -559,4 +567,193 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'BaseWargaEmergencySection acquires active GPS coordinates for Resident, Officer, and Admin without prior Peta tab mount',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      const expectedLat = -6.91474;
+      const expectedLng = 107.60981;
+      final gpsPosition = Position(
+        latitude: expectedLat,
+        longitude: expectedLng,
+        timestamp: DateTime.utc(2026, 4, 21, 14, 0),
+        accuracy: 6.5,
+        altitude: 0,
+        altitudeAccuracy: 0,
+        heading: 0,
+        headingAccuracy: 0,
+        speed: 0,
+        speedAccuracy: 0,
+        isMocked: false,
+      );
+
+      final roleCases = <(SiteRole, String)>[
+        (SiteRole.resident, 'res-1'),
+        (SiteRole.officer, 'off-1'),
+        (SiteRole.admin, 'admin-1'),
+      ];
+
+      for (final (role, userId) in roleCases) {
+        final membership = _membership(role, userId);
+        final sosRepo = _TestSosRepository(reporterId: userId);
+        final locationAdapter = _TestRoleSosLocationAdapter(
+          serviceEnabled: true,
+          permission: LocationPermission.denied,
+          requestedPermission: LocationPermission.whileInUse,
+          positionToReturn: gpsPosition,
+        );
+        final router = GoRouter(
+          initialLocation: AppRoutes.homeForRole(role),
+          routes: [
+            GoRoute(
+              path: AppRoutes.homeForRole(role),
+              builder: (_, _) => Scaffold(
+                body: SharedTimelineHomeScreen(
+                  activeMembership: membership,
+                  nowProvider: () => DateTime.utc(2026, 4, 21, 14, 0),
+                ),
+              ),
+            ),
+            GoRoute(
+              path: AppRoutes.sosDetailPattern,
+              builder: (_, state) =>
+                  SosDetailTrackerScreen(sosId: state.pathParameters['sosId']!),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              activeMembershipProvider.overrideWithValue(membership),
+              sosRepositoryProvider.overrideWithValue(sosRepo),
+              locationServiceProvider.overrideWithValue(
+                LocationService(adapter: locationAdapter),
+              ),
+              siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                  .overrideWith((_) => Stream.value([_sampleCheckpoint()])),
+              emptyHouseWatchesProvider('site-1')
+                  .overrideWith((_) => Stream.value(const <EmptyHouseWatch>[])),
+              incidentReportsProvider(const ReportQueryKey(siteId: 'site-1'))
+                  .overrideWith((_) => Stream.value(const <IncidentReport>[])),
+              sitePatrolSummaryProvider('site-1').overrideWith(
+                (_) async => const <String, CheckpointPatrolSummary>{},
+              ),
+              if (role == SiteRole.officer)
+                officerShiftGateProvider('site-1').overrideWithValue(
+                  OfficerShiftGateState(
+                    activeShift: _activeOfficerShift(userId),
+                  ),
+                ),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: MaterialApp.router(
+              theme: AppTheme.light(),
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final homeScrollable = find
+            .descendant(
+              of: find.byType(SharedTimelineHomeScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.text('SOS DARURAT'),
+          240,
+          scrollable: homeScrollable,
+        );
+        await tester.ensureVisible(find.text('SOS DARURAT'));
+        await tester.pumpAndSettle();
+
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.text('SOS DARURAT')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 3100));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(locationAdapter.requestPermissionCalls, 1, reason: role.name);
+        expect(
+          locationAdapter.getCurrentPositionCalls,
+          greaterThanOrEqualTo(1),
+          reason: role.name,
+        );
+        expect(sosRepo.triggerCalls, 1, reason: role.name);
+        expect(
+          sosRepo.lastLatitude,
+          closeTo(expectedLat, 1e-6),
+          reason: role.name,
+        );
+        expect(
+          sosRepo.lastLongitude,
+          closeTo(expectedLng, 1e-6),
+          reason: role.name,
+        );
+        expect(
+          sosRepo.lastLatitude,
+          isNot(closeTo(_testSite().centerLat, 1e-3)),
+          reason: role.name,
+        );
+        expect(sosRepo.lastAddressNote, 'Blok B2 No. 7', reason: role.name);
+        expect(find.byType(SosDetailTrackerScreen), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: role.name);
+      }
+    },
+  );
+}
+
+class _TestRoleSosLocationAdapter implements LocationAdapter {
+  _TestRoleSosLocationAdapter({
+    required this.serviceEnabled,
+    required this.permission,
+    required this.requestedPermission,
+    this.positionToReturn,
+  });
+
+  bool serviceEnabled;
+  LocationPermission permission;
+  LocationPermission requestedPermission;
+  Position? positionToReturn;
+  int requestPermissionCalls = 0;
+  int getCurrentPositionCalls = 0;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async => serviceEnabled;
+
+  @override
+  Future<LocationPermission> checkPermission() async => permission;
+
+  @override
+  Future<LocationPermission> requestPermission() async {
+    requestPermissionCalls += 1;
+    permission = requestedPermission;
+    return permission;
+  }
+
+  @override
+  Future<Position> getCurrentPosition(LocationSettings settings) async {
+    getCurrentPositionCalls += 1;
+    if (!serviceEnabled || positionToReturn == null) {
+      throw const LocationServiceDisabledException();
+    }
+    return positionToReturn!;
+  }
+
+  @override
+  Future<Position?> getLastKnownPosition() async => null;
+
+  @override
+  Stream<Position> getPositionStream(LocationSettings settings) =>
+      const Stream<Position>.empty();
 }

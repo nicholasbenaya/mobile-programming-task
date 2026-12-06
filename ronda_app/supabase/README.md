@@ -159,6 +159,8 @@ When running inside JSM HQ, add `SUPABASE_URL` and `SUPABASE_ANON_KEY` under **S
 
 Both SOS Edge Functions (`functions/dispatch-sos-alert/` and `functions/escalate-stale-sos/`) support V3 2-Tier SOS (`regu` to active officers + admins, `massal` and `broadcast_sos_to_residents` adding resident FCM push within the configured 200 m radius) plus full SOS lifecycle status-transition push notifications (`open` excluding self-reporter, `is_escalation`, `acknowledged`, `on_scene`, `resolved`, and `cancelled_false_alarm` excluding the acting caller).
 
+`dispatch-sos-alert` sends Android FCM payloads on notification channel v2 (`rondadigital_sos_alarm_v2`), replacing the legacy v1 channel (`rondadigital_sos_alarm`) so Android OEM devices apply fresh `PRIORITY_MAX` and custom `sos_alarm` audio settings on existing installs.
+
 Set server-only Firebase credentials in Supabase Secrets (never place these in Flutter client code):
 
 ```bash
@@ -166,12 +168,12 @@ supabase secrets set FIREBASE_PROJECT_ID=<YOUR_FIREBASE_PROJECT_ID>
 supabase secrets set FIREBASE_SERVICE_ACCOUNT_JSON='<SERVICE_ACCOUNT_JSON>'
 ```
 
-Redeploy both Edge Functions from `ronda_app/` after applying `0010_fcm_device_token_claim_rpc.sql`:
+Redeploy both Edge Functions from `ronda_app/` after applying `0010_fcm_device_token_claim_rpc.sql` or updating channel v2 settings:
 
 ```bash
 cd ronda_app
-supabase functions deploy dispatch-sos-alert --project-ref <YOUR_PROJECT_REF> --no-verify-jwt
-supabase functions deploy escalate-stale-sos --project-ref <YOUR_PROJECT_REF> --no-verify-jwt
+npx supabase functions deploy dispatch-sos-alert --project-ref <YOUR_PROJECT_REF> --no-verify-jwt
+npx supabase functions deploy escalate-stale-sos --project-ref <YOUR_PROJECT_REF> --no-verify-jwt
 ```
 
 Ensure `escalate-stale-sos` remains scheduled every 1 minute via Supabase Cron so unacknowledged SOS events escalate past each site's `sos_escalation_minutes` SLA.

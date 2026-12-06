@@ -9,7 +9,12 @@ abstract final class Env {
   );
 
   /// Android high-importance notification channel ID used by SOS FCM alarms.
-  static const String sosNotificationChannelId = 'rondadigital_sos_alarm';
+  static const String sosNotificationChannelId =
+      'rondadigital_sos_alarm_v2';
+
+  /// Legacy v1 Android SOS notification channel ID retained for cleanup on upgrade.
+  static const String legacySosNotificationChannelId =
+      'rondadigital_sos_alarm';
 
   static bool get isSupabaseConfigured => isValidSupabaseConfig(
         url: supabaseUrl,

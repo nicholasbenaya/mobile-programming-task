@@ -7,11 +7,12 @@ import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/presentation/reports/empty_house_list_view.dart';
 import 'package:ronda_app/presentation/reports/incident_report_form_sheet.dart';
 import 'package:ronda_app/presentation/reports/incident_report_list_view.dart';
+import 'package:ronda_app/presentation/sos/sos_history_list_view.dart';
 import 'package:ronda_app/providers/report_providers.dart';
 
-enum _ReportsSection { incidents, emptyHouse }
+enum _ReportsSection { incidents, sosHistory, emptyHouse }
 
-/// Unified V3 Laporan Lingkungan (with anonymous mode) and Titip Rumah Kosong hub.
+/// Unified Laporan Lingkungan, Riwayat SOS, and Titip Rumah Kosong hub.
 class ReportsHubScreen extends ConsumerStatefulWidget {
   const ReportsHubScreen({
     super.key,
@@ -72,19 +73,41 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
               padding: const EdgeInsets.all(CivicTokens.spaceXs),
               child: SegmentedButton<_ReportsSection>(
                 showSelectedIcon: false,
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                  ),
+                  textStyle: WidgetStatePropertyAll(
+                    Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
                 segments: [
                   const ButtonSegment<_ReportsSection>(
                     value: _ReportsSection.incidents,
-                    icon: Icon(Icons.assignment_outlined, size: 18),
-                    label: Text('Laporan Lingkungan'),
+                    label: Text(
+                      'Laporan',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const ButtonSegment<_ReportsSection>(
+                    value: _ReportsSection.sosHistory,
+                    label: Text(
+                      'Riwayat SOS',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   ButtonSegment<_ReportsSection>(
                     value: _ReportsSection.emptyHouse,
-                    icon: const Icon(Icons.home_work_outlined, size: 18),
                     label: Text(
                       staffWatchCount > 0
                           ? 'Titip Rumah ($staffWatchCount)'
                           : 'Titip Rumah',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -96,16 +119,18 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
           ),
         ),
         Expanded(
-          child: _section == _ReportsSection.incidents
-              ? IncidentReportListView(
-                  site: site,
-                  role: role,
-                  photoPicker: widget.reportPhotoPicker,
-                )
-              : EmptyHouseListView(
-                  activeMembership: widget.activeMembership,
-                  onOpenOfficerCheckin: widget.onOpenOfficerEmptyHouseCheckin,
-                ),
+          child: switch (_section) {
+            _ReportsSection.incidents => IncidentReportListView(
+              site: site,
+              role: role,
+              photoPicker: widget.reportPhotoPicker,
+            ),
+            _ReportsSection.sosHistory => SosHistoryListView(siteId: site.id),
+            _ReportsSection.emptyHouse => EmptyHouseListView(
+              activeMembership: widget.activeMembership,
+              onOpenOfficerCheckin: widget.onOpenOfficerEmptyHouseCheckin,
+            ),
+          },
         ),
       ],
     );

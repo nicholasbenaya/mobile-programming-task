@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,15 +11,28 @@ import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/checkin_repository.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_detail_screen.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_table_wide.dart';
 import 'package:ronda_app/presentation/map/checkpoint_detail_sheet.dart';
+import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
+import 'package:ronda_app/presentation/sos/sos_history_list_view.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/sos_providers.dart';
+
+final Uint8List _kAuditPng = Uint8List.fromList(<int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
 
 class _FakeAuditCheckinRepository implements CheckinRepository {
   _FakeAuditCheckinRepository({
@@ -421,4 +436,86 @@ void main() {
     expect(auditOpened, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'AdminAuditListScreen switches between Log Patroli Pos and Log SOS with evidence preview',
+    (tester) async {
+      final repo = _FakeAuditCheckinRepository(
+        initialCheckins: [_flaggedCheckin()],
+        initialLogs: const {},
+      );
+      final resolvedSos = SosEvent(
+        id: 'sos-audit-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: SosCategory.kebakaran,
+        tier: SosTier.massal,
+        broadcastRadiusMeters: 200,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 0),
+        latitude: -6.2005,
+        longitude: 106.8171,
+        addressNote: 'Blok C4 No. 12',
+        note: 'Asap tebal di pos listrik.',
+        status: SosStatus.resolved,
+        triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+        acknowledgedAt: DateTime.utc(2026, 4, 21, 15, 2),
+        resolvedAt: DateTime.utc(2026, 4, 21, 15, 11),
+        resolutionNote: 'Listrik dimatikan dan kondisi aman.',
+        resolutionPhotoPath: 'site-1/sos/off-1/resolved_audit.jpg',
+        responderId: 'off-1',
+        responderName: 'Petugas Jaga A',
+        reporterName: 'Warga Blok C4',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            checkinRepositoryProvider.overrideWithValue(repo),
+            siteMembersProvider('site-1').overrideWith((_) => Stream.value(_sampleMembers())),
+            siteCheckpointsProvider((siteId: 'site-1', activeOnly: false))
+                .overrideWith((_) => Stream.value([_sampleCheckpoint()])),
+            sosHistoryProvider('site-1').overrideWith((_) => Stream.value([resolvedSos])),
+            sosEvidenceSignedUrlProvider('site-1/sos/off-1/resolved_audit.jpg')
+                .overrideWith((_) async => 'https://signed.example.test/resolved_audit.jpg'),
+            evidenceImageProviderOverride.overrideWithValue((_) => MemoryImage(_kAuditPng)),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const Scaffold(
+              body: AdminAuditListScreen(
+                siteId: 'site-1',
+                evidenceImageBuilder: _testPhotoBuilder,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Starts on Log Patroli Pos.
+      expect(find.text('Log Patroli Pos'), findsOneWidget);
+      expect(find.text('Log SOS'), findsOneWidget);
+      expect(find.textContaining('Gerbang Selatan'), findsOneWidget);
+
+      // Switch to Log SOS and verify SosHistoryListView content.
+      await tester.tap(find.text('Log SOS'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SosHistoryListView), findsOneWidget);
+      expect(find.text('Kebakaran'), findsOneWidget);
+      expect(find.text('Darurat Massal'), findsOneWidget);
+      expect(find.text('Listrik dimatikan dan kondisi aman.'), findsOneWidget);
+      expect(find.byType(EvidencePhotoPreview), findsOneWidget);
+
+      // Filter by Selesai inside Log SOS, then switch back to Log Patroli Pos.
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Selesai'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kebakaran'), findsOneWidget);
+
+      await tester.tap(find.text('Log Patroli Pos'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Gerbang Selatan'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

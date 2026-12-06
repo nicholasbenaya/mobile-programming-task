@@ -15,21 +15,35 @@ import 'package:ronda_app/data/services/push_notification_service.dart';
 import 'package:ronda_app/domain/models/checkpoint.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/profile.dart';
+import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
+import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
+import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
 import 'package:ronda_app/presentation/shared/role_shell.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
 import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
 import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
 import 'package:ronda_app/presentation/sos/resident_home_sos_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
+import 'package:ronda_app/presentation/sos/sos_history_list_view.dart';
 import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
+import 'package:ronda_app/providers/report_providers.dart';
 import 'package:ronda_app/providers/sos_providers.dart';
+
+final Uint8List _kTestPng = Uint8List.fromList(<int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
 
 class _FakeSosRepository implements SosRepository {
   _FakeSosRepository({List<SosEvent>? initialEvents})
@@ -42,6 +56,9 @@ class _FakeSosRepository implements SosRepository {
   int ackCalls = 0;
   int onSceneCalls = 0;
   int resolveCalls = 0;
+  String? lastResolvedPhotoPath;
+  Uint8List? lastResolvedPhotoBytes;
+  int signedUrlCalls = 0;
   int cancelCalls = 0;
 
   @override
@@ -205,6 +222,8 @@ class _FakeSosRepository implements SosRepository {
     Uint8List? resolutionPhotoBytes,
   }) async {
     resolveCalls += 1;
+    lastResolvedPhotoPath = localPhotoPath;
+    lastResolvedPhotoBytes = resolutionPhotoBytes;
     final hasPhoto =
         (resolutionPhotoBytes != null && resolutionPhotoBytes.isNotEmpty) ||
         (localPhotoPath != null && localPhotoPath.trim().isNotEmpty);
@@ -243,7 +262,10 @@ class _FakeSosRepository implements SosRepository {
   Future<String> createEvidenceSignedUrl(
     String storagePath, {
     int expiresInSeconds = 3600,
-  }) async => 'https://signed.example.test/$storagePath';
+  }) async {
+    signedUrlCalls += 1;
+    return 'https://signed.example.test/$storagePath';
+  }
 
   @override
   Future<SosEvent> cancelFalseAlarm({
@@ -1056,6 +1078,276 @@ void main() {
         );
         expect(tester.takeException(), isNull, reason: mode.$1);
       }
+    },
+  );
+
+  testWidgets(
+    'ReportsHubScreen 3-tab switch fits 360 dp, filters SosHistoryListView, and opens tracker with pop back',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final adminMembership = _membership(SiteRole.admin, 'admin-1');
+      final activeSos = SosEvent(
+        id: 'sos-active-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: SosCategory.pencurian,
+        tier: SosTier.regu,
+        broadcastRadiusMeters: 200,
+        latitude: -6.2001,
+        longitude: 106.8169,
+        addressNote: 'Blok A2 No. 5',
+        note: 'Gerbang dibuka paksa.',
+        status: SosStatus.open,
+        triggeredAt: DateTime.utc(2026, 4, 21, 14, 0),
+        reporterName: 'Warga Blok A2',
+      );
+      final resolvedSos = SosEvent(
+        id: 'sos-resolved-1',
+        siteId: 'site-1',
+        reporterId: 'res-2',
+        category: SosCategory.kebakaran,
+        tier: SosTier.massal,
+        broadcastRadiusMeters: 200,
+        broadcastToResidentsAt: DateTime.utc(2026, 4, 21, 15, 0),
+        latitude: -6.2005,
+        longitude: 106.8171,
+        addressNote: 'Blok C4 No. 12',
+        note: 'Api di gardu listrik.',
+        status: SosStatus.resolved,
+        triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+        acknowledgedAt: DateTime.utc(2026, 4, 21, 15, 1),
+        onSceneAt: DateTime.utc(2026, 4, 21, 15, 3),
+        resolvedAt: DateTime.utc(2026, 4, 21, 15, 10),
+        resolutionNote: 'Api dipadamkan dengan APAR.',
+        resolutionPhotoPath: 'site-1/sos/off-1/resolved_sos-resolved-1.jpg',
+        responderId: 'off-1',
+        responderName: 'Petugas Jaga A',
+        reporterName: 'Warga Blok C4',
+      );
+      final falseAlarmSos = SosEvent(
+        id: 'sos-cancel-1',
+        siteId: 'site-1',
+        reporterId: 'res-3',
+        category: SosCategory.medis,
+        tier: SosTier.regu,
+        broadcastRadiusMeters: 200,
+        latitude: -6.2009,
+        longitude: 106.8174,
+        addressNote: 'Blok D1',
+        note: '',
+        status: SosStatus.cancelledFalseAlarm,
+        triggeredAt: DateTime.utc(2026, 4, 21, 13, 0),
+        cancelReason: 'Tombol tidak sengaja tertekan anak.',
+        reporterName: 'Warga Blok D1',
+      );
+      final sosRepo = _FakeSosRepository(
+        initialEvents: [activeSos, resolvedSos, falseAlarmSos],
+      );
+      final watch = EmptyHouseWatch(
+        id: 'w-1',
+        siteId: 'site-1',
+        residentId: 'res-1',
+        houseLabel: 'Blok C4 No. 12',
+        latitude: -6.2005,
+        longitude: 106.8171,
+        startDate: DateTime.utc(2026, 4, 20),
+        endDate: DateTime.utc(2026, 4, 28),
+        emergencyContact: '08123456789',
+        notes: 'Lampu teras nyala otomatis.',
+        status: EmptyHouseStatus.active,
+        createdAt: DateTime.utc(2026, 4, 19),
+        residentName: 'Warga Blok C4',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeMembershipProvider.overrideWithValue(adminMembership),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            incidentReportsProvider(
+              const ReportQueryKey(siteId: 'site-1'),
+            ).overrideWith(
+              (_) => Stream.value(const <IncidentReport>[]),
+            ),
+            emptyHouseWatchesProvider('site-1').overrideWith(
+              (_) => Stream.value(<EmptyHouseWatch>[watch]),
+            ),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            evidenceImageProviderOverride.overrideWithValue(
+              (_) => MemoryImage(_kTestPng),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ReportsHubScreen(activeMembership: adminMembership),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify all 3 compact segments fit 360 dp without overflow.
+      expect(find.text('Laporan'), findsOneWidget);
+      expect(find.text('Riwayat SOS'), findsOneWidget);
+      expect(find.text('Titip Rumah (1)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Switch to Riwayat SOS tab.
+      await tester.tap(find.text('Riwayat SOS'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SosHistoryListView), findsOneWidget);
+      expect(find.text('Pencurian'), findsOneWidget);
+
+      // Filter by Selesai and verify resolved chronology + evidence photo.
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Selesai'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kebakaran'), findsOneWidget);
+      expect(find.text('Pencurian'), findsNothing);
+      expect(find.text('Darurat Massal'), findsOneWidget);
+      expect(find.text('Api dipadamkan dengan APAR.'), findsOneWidget);
+      expect(find.text('1 mnt 0 dtk'), findsOneWidget);
+      expect(find.byType(EvidencePhotoPreview), findsOneWidget);
+
+      // Filter by Alarm Palsu (scroll horizontal chip strip into view on 360 dp).
+      final alarmPalsuChip = find.widgetWithText(ChoiceChip, 'Alarm Palsu');
+      await tester.ensureVisible(alarmPalsuChip);
+      await tester.pumpAndSettle();
+      await tester.tap(alarmPalsuChip);
+      await tester.pumpAndSettle();
+      expect(find.text('Darurat Medis'), findsOneWidget);
+      expect(
+        find.text('Tombol tidak sengaja tertekan anak.'),
+        findsOneWidget,
+      );
+
+      // Filter by Aktif and tap card header to open SosDetailTrackerScreen.
+      final aktifChip = find.widgetWithText(ChoiceChip, 'Aktif');
+      await tester.ensureVisible(aktifChip);
+      await tester.pumpAndSettle();
+      await tester.tap(aktifChip);
+      await tester.pumpAndSettle();
+      expect(find.text('Pencurian'), findsOneWidget);
+      await tester.tap(find.text('Pencurian'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SosDetailTrackerScreen), findsOneWidget);
+      expect(find.text('Pelacak Darurat SOS'), findsOneWidget);
+
+      // Pop back cleanly to Riwayat SOS.
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+      expect(find.byType(SosHistoryListView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Officer resolves SOS with photo in SosResolveDialog and zooms resolved evidence photo',
+    (tester) async {
+      final officerMembership = _membership(SiteRole.officer, 'off-1');
+      final onSceneSos = SosEvent(
+        id: 'sos-photo-1',
+        siteId: 'site-1',
+        reporterId: 'res-1',
+        category: SosCategory.kebakaran,
+        tier: SosTier.regu,
+        broadcastRadiusMeters: 200,
+        latitude: -6.2005,
+        longitude: 106.8171,
+        addressNote: 'Blok C4 No. 12',
+        note: 'Api di gardu listrik.',
+        status: SosStatus.onScene,
+        triggeredAt: DateTime.utc(2026, 4, 21, 15, 0),
+        acknowledgedAt: DateTime.utc(2026, 4, 21, 15, 1),
+        onSceneAt: DateTime.utc(2026, 4, 21, 15, 3),
+        responderId: 'off-1',
+        responderName: 'Petugas Jaga A',
+        reporterName: 'Warga Blok C4',
+      );
+      final sosRepo = _FakeSosRepository(initialEvents: [onSceneSos]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeMembershipProvider.overrideWithValue(officerMembership),
+            sosRepositoryProvider.overrideWithValue(sosRepo),
+            mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            evidenceImageProviderOverride.overrideWithValue(
+              (_) => MemoryImage(_kTestPng),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: SosDetailTrackerScreen(
+              sosId: 'sos-photo-1',
+              photoPicker: (_) async => (
+                path: '/tmp/sos_bukti.jpg',
+                bytes: _kTestPng,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final trackerScrollable = find
+          .descendant(
+            of: find.byType(SosDetailTrackerScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Selesaikan SOS'),
+        150,
+        scrollable: trackerScrollable,
+      );
+      await tester.tap(find.text('Selesaikan SOS'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextField),
+        'Api kecil padam dan gardu diamankan.',
+      );
+      await tester.tap(find.text('Ambil Foto'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ganti Foto'), findsOneWidget);
+      expect(find.text('Hapus Foto'), findsOneWidget);
+
+      // Remove and re-attach to verify photo controls.
+      await tester.tap(find.text('Hapus Foto'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ambil Foto'), findsOneWidget);
+
+      await tester.tap(find.text('Ambil Foto'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tandai Selesai'));
+      await tester.pumpAndSettle();
+
+      expect(sosRepo.resolveCalls, 1);
+      expect(sosRepo.lastResolvedPhotoPath, '/tmp/sos_bukti.jpg');
+      expect(sosRepo.lastResolvedPhotoBytes, isNotNull);
+
+      await tester.scrollUntilVisible(
+        find.text('Foto Bukti Penyelesaian SOS'),
+        150,
+        scrollable: trackerScrollable,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Foto Bukti Penyelesaian SOS'), findsOneWidget);
+      expect(find.byType(EvidencePhotoPreview), findsOneWidget);
+      expect(sosRepo.signedUrlCalls, greaterThanOrEqualTo(1));
+
+      // Tap preview thumbnail to open full-screen zoomable viewer.
+      await tester.tap(find.byType(EvidencePhotoPreview));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await tester.tap(find.byTooltip('Tutup Pratinjau'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     },
   );
 }

@@ -10,10 +10,12 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/site.dart';
 import 'package:ronda_app/domain/models/sos_event.dart';
 import 'package:ronda_app/domain/services/haversine_calculator.dart';
+import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
+import 'package:ronda_app/presentation/sos/sos_resolve_dialog.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/map_checkpoint_providers.dart';
@@ -21,10 +23,16 @@ import 'package:ronda_app/providers/sos_providers.dart';
 
 /// V3 Crimson Ambient Live SOS Tracker with SLA timer, 200 m map ring, broadcast & resolution.
 class SosDetailTrackerScreen extends ConsumerStatefulWidget {
-  const SosDetailTrackerScreen({super.key, required this.sosId, this.nowProvider});
+  const SosDetailTrackerScreen({
+    super.key,
+    required this.sosId,
+    this.nowProvider,
+    this.photoPicker,
+  });
 
   final String sosId;
   final DateTime Function()? nowProvider;
+  final SosPhotoPicker? photoPicker;
 
   @override
   ConsumerState<SosDetailTrackerScreen> createState() => _SosDetailTrackerScreenState();
@@ -48,12 +56,28 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
   }
 
   Future<String?> _promptNote({required String title, required String label, required String confirmLabel}) =>
-      showDialog<String>(context: context, builder: (_) => _SosNotePromptDialog(title: title, label: label, confirmLabel: confirmLabel));
+      showDialog<String>(context: context, builder: (_) => SosNotePromptDialog(title: title, label: label, confirmLabel: confirmLabel));
 
   Future<void> _resolveSosWithNote(Site site, SosEvent sos) async {
-    final note = await _promptNote(title: 'Selesaikan Penanganan SOS', label: 'Ringkasan penanganan di lapangan', confirmLabel: 'Tandai Selesai');
-    if (note != null) {
-      await _runAction(() => ref.read(sosActionControllerProvider.notifier).resolveSos(siteId: site.id, sosId: sos.id, resolutionNote: note), 'Insiden darurat ditandai selesai.');
+    final result = await showDialog<SosResolveResult>(context: context, builder: (_) => SosResolveDialog(photoPicker: widget.photoPicker));
+    if (result == null) return;
+    await _runAction(
+      () => ref.read(sosActionControllerProvider.notifier).resolveSos(
+        siteId: site.id,
+        sosId: sos.id,
+        resolutionNote: result.resolutionNote,
+        localPhotoPath: result.localPhotoPath,
+        resolutionPhotoBytes: result.resolutionPhotoBytes,
+      ),
+      'Insiden darurat ditandai selesai.',
+    );
+  }
+
+  void _navigateBack(BuildContext context, String homeRoute) {
+    if (GoRouter.maybeOf(context) != null) {
+      context.canPop() ? context.pop() : context.go(homeRoute);
+    } else {
+      Navigator.of(context).maybePop();
     }
   }
 
@@ -91,7 +115,7 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
 
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(tooltip: 'Kembali ke Beranda', onPressed: () => context.go(homeRoute), icon: const Icon(Icons.arrow_back)),
+        leading: IconButton(tooltip: 'Kembali ke Beranda', onPressed: () => _navigateBack(context, homeRoute), icon: const Icon(Icons.arrow_back)),
         title: const Text('Pelacak Darurat SOS'),
         actions: [
           if (currentSos != null)
@@ -239,6 +263,29 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
               ForensicEntry(label: 'Alasan Pembatalan', value: sos.cancelReason!),
           ],
         ),
+        if ((sos.resolutionPhotoPath?.trim().isNotEmpty ?? false)) ...[
+          const SizedBox(height: CivicTokens.spaceMd),
+          Material(
+            color: tokens.surface,
+            borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+            child: Padding(
+              padding: const EdgeInsets.all(CivicTokens.spaceMd),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Foto Bukti Penyelesaian SOS', style: textTheme.titleSmall),
+                  const SizedBox(height: CivicTokens.spaceSm),
+                  EvidencePhotoPreview(
+                    signedUrlAsync: ref.watch(sosEvidenceSignedUrlProvider(sos.resolutionPhotoPath!.trim())),
+                    title: 'Foto Bukti Penyelesaian SOS',
+                    caption: sos.resolutionNote,
+                    onRetry: () => ref.invalidate(sosEvidenceSignedUrlProvider(sos.resolutionPhotoPath!.trim())),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
         if (sos.isActive) ...[
           const SizedBox(height: CivicTokens.spaceLg),
           if (role.isStaff) ...[
@@ -293,46 +340,6 @@ class _SosDetailTrackerScreenState extends ConsumerState<SosDetailTrackerScreen>
             ),
           ],
         ],
-      ],
-    );
-  }
-}
-
-class _SosNotePromptDialog extends StatefulWidget {
-  const _SosNotePromptDialog({required this.title, required this.label, required this.confirmLabel});
-  final String title;
-  final String label;
-  final String confirmLabel;
-  @override
-  State<_SosNotePromptDialog> createState() => _SosNotePromptDialogState();
-}
-
-class _SosNotePromptDialogState extends State<_SosNotePromptDialog> {
-  final _ctrl = TextEditingController();
-  String? _errorText;
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(controller: _ctrl, maxLines: 3, autofocus: true, decoration: InputDecoration(labelText: widget.label, errorText: _errorText)),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Batal')),
-        FilledButton(
-          onPressed: () {
-            if (_ctrl.text.trim().length < 5) {
-              setState(() => _errorText = 'Catatan minimal 5 karakter.');
-              return;
-            }
-            Navigator.of(context).pop(_ctrl.text.trim());
-          },
-          child: Text(widget.confirmLabel),
-        ),
       ],
     );
   }

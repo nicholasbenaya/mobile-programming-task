@@ -6,8 +6,11 @@ import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_detail_screen.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_table_wide.dart';
 import 'package:ronda_app/presentation/shared/state_views.dart';
+import 'package:ronda_app/presentation/sos/sos_history_list_view.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
+
+enum _AdminAuditSection { patrolLogs, sosLogs }
 
 /// V3.4 Sortable Level-2 Admin Audit Table (`< 840 dp` cards, `>= 840 dp` 2-pane split inspector).
 class AdminAuditListScreen extends ConsumerStatefulWidget {
@@ -33,6 +36,7 @@ class AdminAuditListScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminAuditListScreenState extends ConsumerState<AdminAuditListScreen> {
+  _AdminAuditSection _section = _AdminAuditSection.patrolLogs;
   late AuditFilterPreset _preset;
   AuditSortColumn _sortColumn = AuditSortColumn.flag;
   bool _sortAscending = true;
@@ -130,96 +134,125 @@ class _AdminAuditListScreenState extends ConsumerState<AdminAuditListScreen> {
                       Text('Tabel Audit Patroli', style: textTheme.titleLarge),
                       const SizedBox(height: CivicTokens.spaceSm),
                     ],
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final preset in AuditFilterPreset.values) ...[
-                            ChoiceChip(
-                              label: Text(preset.labelId),
-                              selected: _preset == preset,
-                              onSelected: (_) => setState(() => _preset = preset),
-                            ),
-                            const SizedBox(width: CivicTokens.spaceSm),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: CivicTokens.spaceSm),
-                    Wrap(
-                      spacing: CivicTokens.spaceSm,
-                      runSpacing: CivicTokens.spaceSm,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        ActionChip(
-                          avatar: const Icon(Icons.calendar_today_outlined, size: 16),
-                          label: Text(_selectedDate == null ? 'Semua Tanggal' : _formatDateLabel(_selectedDate!)),
-                          onPressed: _pickDate,
+                    SegmentedButton<_AdminAuditSection>(
+                      showSelectedIcon: false,
+                      style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                         ),
-                        if (_selectedDate != null)
-                          IconButton(
-                            tooltip: 'Hapus filter tanggal',
-                            onPressed: () => setState(() => _selectedDate = null),
-                            icon: const Icon(Icons.clear, size: 18),
-                          ),
-                        if (staffMembers.isNotEmpty)
-                          SizedBox(
-                            width: 185,
-                            child: DropdownButtonFormField<String?>(
-                              initialValue: _selectedOfficerId,
-                              isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Petugas',
-                                isDense: true,
-                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              ),
-                              items: [
-                                const DropdownMenuItem<String?>(value: null, child: Text('Semua Petugas')),
-                                for (final m in staffMembers)
-                                  DropdownMenuItem<String?>(value: m.profile.id, child: Text(m.profile.fullName, overflow: TextOverflow.ellipsis)),
-                              ],
-                              onChanged: (value) => setState(() => _selectedOfficerId = value),
-                            ),
-                          ),
-                        if (_checkpointId != null)
-                          InputChip(
-                            label: Text(_checkpointLabel ?? 'Pos Terpilih'),
-                            onDeleted: () => setState(() {
-                              _checkpointId = null;
-                              _checkpointLabel = null;
-                            }),
-                          ),
+                        textStyle: WidgetStatePropertyAll(textTheme.labelMedium),
+                      ),
+                      segments: const [
+                        ButtonSegment<_AdminAuditSection>(
+                          value: _AdminAuditSection.patrolLogs,
+                          label: Text('Log Patroli Pos', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ),
+                        ButtonSegment<_AdminAuditSection>(
+                          value: _AdminAuditSection.sosLogs,
+                          label: Text('Log SOS', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ),
                       ],
+                      selected: <_AdminAuditSection>{_section},
+                      onSelectionChanged: (selection) => setState(() => _section = selection.first),
                     ),
-                    if (!isWide) ...[
+                    if (_section == _AdminAuditSection.patrolLogs) ...[
                       const SizedBox(height: CivicTokens.spaceSm),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            for (final col in AuditSortColumn.values) ...[
-                              FilterChip(
-                                label: Text(col.labelId),
-                                selected: _sortColumn == col,
-                                showCheckmark: false,
-                                avatar: Icon(
-                                  _sortColumn == col
-                                      ? (_sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded)
-                                      : Icons.sort_rounded,
-                                  size: 15,
-                                ),
-                                onSelected: (_) => _toggleSort(col),
+                            for (final preset in AuditFilterPreset.values) ...[
+                              ChoiceChip(
+                                label: Text(preset.labelId),
+                                selected: _preset == preset,
+                                onSelected: (_) => setState(() => _preset = preset),
                               ),
-                              const SizedBox(width: CivicTokens.spaceXs),
+                              const SizedBox(width: CivicTokens.spaceSm),
                             ],
                           ],
                         ),
                       ),
+                      const SizedBox(height: CivicTokens.spaceSm),
+                      Wrap(
+                        spacing: CivicTokens.spaceSm,
+                        runSpacing: CivicTokens.spaceSm,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ActionChip(
+                            avatar: const Icon(Icons.calendar_today_outlined, size: 16),
+                            label: Text(_selectedDate == null ? 'Semua Tanggal' : _formatDateLabel(_selectedDate!)),
+                            onPressed: _pickDate,
+                          ),
+                          if (_selectedDate != null)
+                            IconButton(
+                              tooltip: 'Hapus filter tanggal',
+                              onPressed: () => setState(() => _selectedDate = null),
+                              icon: const Icon(Icons.clear, size: 18),
+                            ),
+                          if (staffMembers.isNotEmpty)
+                            SizedBox(
+                              width: 185,
+                              child: DropdownButtonFormField<String?>(
+                                initialValue: _selectedOfficerId,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Petugas',
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                ),
+                                items: [
+                                  const DropdownMenuItem<String?>(value: null, child: Text('Semua Petugas')),
+                                  for (final m in staffMembers)
+                                    DropdownMenuItem<String?>(value: m.profile.id, child: Text(m.profile.fullName, overflow: TextOverflow.ellipsis)),
+                                ],
+                                onChanged: (value) => setState(() => _selectedOfficerId = value),
+                              ),
+                            ),
+                          if (_checkpointId != null)
+                            InputChip(
+                              label: Text(_checkpointLabel ?? 'Pos Terpilih'),
+                              onDeleted: () => setState(() {
+                                _checkpointId = null;
+                                _checkpointLabel = null;
+                              }),
+                            ),
+                        ],
+                      ),
+                      if (!isWide) ...[
+                        const SizedBox(height: CivicTokens.spaceSm),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final col in AuditSortColumn.values) ...[
+                                FilterChip(
+                                  label: Text(col.labelId),
+                                  selected: _sortColumn == col,
+                                  showCheckmark: false,
+                                  avatar: Icon(
+                                    _sortColumn == col
+                                        ? (_sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded)
+                                        : Icons.sort_rounded,
+                                    size: 15,
+                                  ),
+                                  onSelected: (_) => _toggleSort(col),
+                                ),
+                                const SizedBox(width: CivicTokens.spaceXs),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ],
                 ),
               ),
             ),
+            if (_section == _AdminAuditSection.sosLogs)
+              Expanded(child: SosHistoryListView(siteId: widget.siteId))
+            else
             Expanded(
               child: queueAsync.when(
                 loading: () => const LoadingStateView(message: 'Memuat tabel audit patroli...'),

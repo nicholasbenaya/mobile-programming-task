@@ -124,6 +124,17 @@ final sosHistoryProvider = StreamProvider.family<List<SosEvent>, String>(
   (ref, siteId) => ref.watch(sosRepositoryProvider).watchSosHistory(siteId),
 );
 
+/// Resolves and caches a temporary signed URL for a private SOS evidence photo.
+final sosEvidenceSignedUrlProvider = FutureProvider.family<String, String>((
+  ref,
+  storagePath,
+) async {
+  ref.keepAlive();
+  return ref
+      .watch(sosRepositoryProvider)
+      .createEvidenceSignedUrl(storagePath);
+});
+
 typedef SosLookupKey = ({String siteId, String sosId});
 
 /// Resolves a single live [SosEvent] by ID from active SOS events or recent site history.
@@ -258,6 +269,7 @@ class SosActionController extends Notifier<AsyncValue<void>> {
     required String sosId,
     required String resolutionNote,
     String? localPhotoPath,
+    Uint8List? resolutionPhotoBytes,
   }) => _run(
     siteId,
     () => ref
@@ -266,6 +278,7 @@ class SosActionController extends Notifier<AsyncValue<void>> {
           sosId: sosId,
           resolutionNote: resolutionNote,
           localPhotoPath: localPhotoPath,
+          resolutionPhotoBytes: resolutionPhotoBytes,
         ),
   );
 

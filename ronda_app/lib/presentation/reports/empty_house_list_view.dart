@@ -46,25 +46,17 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
       await action();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(okMsg)));
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppFailure.fromException(error).message)),
-        );
-      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AppFailure.fromException(error).message)));
     }
   }
 
   Future<void> _openCreateForm() async {
     final created = await showModalBottomSheet<EmptyHouseWatch>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+      context: context, isScrollControlled: true, useSafeArea: true,
       builder: (_) => EmptyHouseFormSheet(activeMembership: widget.activeMembership),
     );
     if (created != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pengajuan titip rumah kosong dikirim dan menunggu persetujuan pengurus.')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pengajuan titip rumah kosong dikirim dan menunggu persetujuan pengurus.')));
     }
   }
 
@@ -119,38 +111,38 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
             Padding(
               padding: const EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceSm, CivicTokens.spaceLg, CivicTokens.spaceSm),
               child: _role.isStaff
-                  ? SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          ChoiceChip(
-                            label: const Text('Semua'),
-                            selected: _staffFilter == _StaffWatchFilter.all,
-                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.all),
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: Text('Pantauan Rumah Kosong', style: textTheme.titleMedium)),
+                            OutlinedButton.icon(
+                              onPressed: _openCreateForm,
+                              icon: const Icon(Icons.add_home_work_outlined, size: 18),
+                              label: const Text('Ajukan Titip Rumah'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: CivicTokens.spaceSm),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              ChoiceChip(label: const Text('Semua'), selected: _staffFilter == _StaffWatchFilter.all, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.all)),
+                              const SizedBox(width: CivicTokens.spaceSm),
+                              ChoiceChip(label: Text(pendingCount > 0 ? 'Perlu Persetujuan ($pendingCount)' : 'Perlu Persetujuan'), selected: _staffFilter == _StaffWatchFilter.pending, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.pending)),
+                              const SizedBox(width: CivicTokens.spaceSm),
+                              ChoiceChip(label: Text(activeCount > 0 ? 'Pantauan Aktif ($activeCount)' : 'Pantauan Aktif'), selected: _staffFilter == _StaffWatchFilter.active, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.active)),
+                            ],
                           ),
-                          const SizedBox(width: CivicTokens.spaceSm),
-                          ChoiceChip(
-                            label: Text(pendingCount > 0 ? 'Perlu Persetujuan ($pendingCount)' : 'Perlu Persetujuan'),
-                            selected: _staffFilter == _StaffWatchFilter.pending,
-                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.pending),
-                          ),
-                          const SizedBox(width: CivicTokens.spaceSm),
-                          ChoiceChip(
-                            label: Text(activeCount > 0 ? 'Pantauan Aktif ($activeCount)' : 'Pantauan Aktif'),
-                            selected: _staffFilter == _StaffWatchFilter.active,
-                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.active),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     )
                   : Row(
                       children: [
                         Expanded(child: Text('Titip Rumah Anda', style: textTheme.titleMedium)),
-                        FilledButton.icon(
-                          onPressed: _openCreateForm,
-                          icon: const Icon(Icons.home_work_outlined, size: 18),
-                          label: const Text('Ajukan Titip Rumah'),
-                        ),
+                        FilledButton.icon(onPressed: _openCreateForm, icon: const Icon(Icons.home_work_outlined, size: 18), label: const Text('Ajukan Titip Rumah')),
                       ],
                     ),
             ),

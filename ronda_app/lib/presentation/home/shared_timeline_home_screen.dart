@@ -16,6 +16,7 @@ import 'package:ronda_app/presentation/checkin/admin_audit_detail_screen.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_list_screen.dart';
 import 'package:ronda_app/presentation/checkin/offline_queue_sheet.dart';
 import 'package:ronda_app/presentation/checkin/qr_scan_screen.dart';
+import 'package:ronda_app/presentation/home/base_warga_emergency_section.dart';
 import 'package:ronda_app/presentation/home/timeline_role_sections.dart';
 import 'package:ronda_app/presentation/map/patrol_map_screen.dart';
 import 'package:ronda_app/presentation/reports/empty_house_form_sheet.dart';
@@ -23,7 +24,6 @@ import 'package:ronda_app/presentation/reports/incident_report_form_sheet.dart';
 import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
 import 'package:ronda_app/presentation/schedule/schedule_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
-import 'package:ronda_app/presentation/sos/sos_hold_button.dart';
 import 'package:ronda_app/providers/audit_providers.dart';
 import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
@@ -43,11 +43,18 @@ final _homeShiftCheckinsProvider = StreamProvider.family<List<PatrolCheckin>, St
 
 /// Unified V3.1 Shared Role Timeline Home adapting progressively for Resident, Officer, and Admin.
 class SharedTimelineHomeScreen extends ConsumerStatefulWidget {
-  const SharedTimelineHomeScreen({super.key, required this.activeMembership, this.onSelectShellTab, this.nowProvider});
+  const SharedTimelineHomeScreen({
+    super.key,
+    required this.activeMembership,
+    this.onSelectShellTab,
+    this.nowProvider,
+    this.reportPhotoPicker,
+  });
 
   final SiteMembershipWithSite activeMembership;
   final ValueChanged<int>? onSelectShellTab;
   final DateTime Function()? nowProvider;
+  final ReportPhotoPicker? reportPhotoPicker;
 
   @override
   ConsumerState<SharedTimelineHomeScreen> createState() => _SharedTimelineHomeScreenState();
@@ -56,8 +63,6 @@ class SharedTimelineHomeScreen extends ConsumerStatefulWidget {
 class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScreen> {
   _HomeSubView _subView = _HomeSubView.timeline;
   _ResidentMapScheduleTab _residentTab = _ResidentMapScheduleTab.map;
-  SosCategory _sosCategory = SosCategory.darurat;
-  bool _isTriggeringSos = false;
 
   Site get _site => widget.activeMembership.site;
   SiteRole get _role => widget.activeMembership.membership.role;
@@ -76,21 +81,6 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
     );
     if (!mounted || outcome == null) return;
     _showSnack(outcome.isQueuedOffline ? 'Check-in tersimpan di antrean tanpa sinyal. Akan dikirim otomatis saat terhubung.' : 'Check-in pos berhasil dikirim dan tercatat.');
-  }
-
-  Future<void> _triggerResidentSos() async {
-    final loc = ref.read(liveLocationProvider).asData?.value;
-    setState(() => _isTriggeringSos = true);
-    try {
-      final created = await ref.read(sosActionControllerProvider.notifier).triggerSos(
-        siteId: _site.id, category: _sosCategory, latitude: loc?.latitude ?? _site.centerLat, longitude: loc?.longitude ?? _site.centerLng, addressNote: widget.activeMembership.membership.unitAddress,
-      );
-      if (mounted) context.go(AppRoutes.sosDetail(created.id));
-    } catch (error) {
-      _showSnack(AppFailure.fromException(error).message);
-    } finally {
-      if (mounted) setState(() => _isTriggeringSos = false);
-    }
   }
 
   Future<void> _reviewEmptyHouse(EmptyHouseWatch watch, bool approve) async {
@@ -137,6 +127,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
     final heroMood = activeSos.isNotEmpty
         ? V3HeroMood.activeSosCrimson
         : (currentWindow.isPeakNight ? V3HeroMood.peakNightIndigoAmber : V3HeroMood.daytimeSky);
+    final ownEmptyHouse = _findOwnEmptyHouse(watches);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(CivicTokens.spaceLg, CivicTokens.spaceMd, CivicTokens.spaceLg, CivicTokens.spaceSection),
@@ -150,7 +141,7 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
           const SizedBox(height: CivicTokens.spaceLg),
           _buildRoleHero(mood: heroMood, currentRound: currentRound, rounds: rounds, checkpoints: checkpoints, activeSos: activeSos, flaggedCount: flaggedCheckins.length),
           const SizedBox(height: CivicTokens.spaceLg),
-          if (_role == SiteRole.admin)
+          if (_role == SiteRole.admin) ...[
             AdminAuditTimelineSection(
               flaggedCheckins: flaggedCheckins,
               rounds: rounds,
@@ -159,8 +150,14 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
               onOpenCheckinDetail: (item) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => AdminAuditDetailScreen(siteId: _site.id, checkin: item))),
               onOpenWilayahTab: () => widget.onSelectShellTab?.call(3),
               onReviewEmptyHouse: _reviewEmptyHouse,
-            )
-          else if (_role == SiteRole.officer)
+            ),
+            const SizedBox(height: CivicTokens.spaceXl),
+            BaseWargaEmergencySection(
+              activeMembership: widget.activeMembership,
+              ownEmptyHouse: ownEmptyHouse,
+              reportPhotoPicker: widget.reportPhotoPicker,
+            ),
+          ] else if (_role == SiteRole.officer) ...[
             OfficerChecklistTimelineSection(
               currentRound: currentRound,
               checkpoints: checkpoints,
@@ -171,32 +168,26 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
               onScanCheckpoint: (cp) => _launchScan(checkpoints, cp),
               onOpenReports: () => setState(() => _subView = _HomeSubView.reports),
               onOpenSchedule: () => widget.onSelectShellTab?.call(2),
-            )
-          else ...[
-            Material(
-              color: tokens.surface,
-              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
-              child: Padding(
-                padding: const EdgeInsets.all(CivicTokens.spaceLg),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('Bantuan Darurat Wilayah', textAlign: TextAlign.center, style: textTheme.titleLarge),
-                    const SizedBox(height: CivicTokens.spaceXs),
-                    Text('Tahan tombol merah selama 3 detik untuk membunyikan alarm di perangkat regu jaga.', textAlign: TextAlign.center, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
-                    const SizedBox(height: CivicTokens.spaceMd),
-                    SosHoldButton(onActivated: _triggerResidentSos, isSubmitting: _isTriggeringSos, selectedCategory: _sosCategory, onCategoryChanged: (c) => setState(() => _sosCategory = c)),
-                  ],
-                ),
-              ),
+            ),
+            const SizedBox(height: CivicTokens.spaceXl),
+            BaseWargaEmergencySection(
+              activeMembership: widget.activeMembership,
+              ownEmptyHouse: ownEmptyHouse,
+              reportPhotoPicker: widget.reportPhotoPicker,
+            ),
+          ] else ...[
+            BaseWargaEmergencySection(
+              activeMembership: widget.activeMembership,
+              ownEmptyHouse: ownEmptyHouse,
+              reportPhotoPicker: widget.reportPhotoPicker,
             ),
             const SizedBox(height: CivicTokens.spaceLg),
             ResidentAggregateTimelineSection(
               rounds: rounds,
-              ownEmptyHouse: _findOwnEmptyHouse(watches),
+              ownEmptyHouse: ownEmptyHouse,
               reports: reports,
               onOpenEmptyHouseForm: () => _openSheet(EmptyHouseFormSheet(activeMembership: widget.activeMembership)),
-              onOpenCreateReport: () => _openSheet(IncidentReportFormSheet(site: _site)),
+              onOpenCreateReport: () => _openSheet(IncidentReportFormSheet(site: _site, photoPicker: widget.reportPhotoPicker)),
             ),
           ],
         ],
@@ -225,9 +216,8 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
       V3QuickPillAction(label: 'Laporan', icon: Icons.assignment_outlined, onTap: () => setState(() => _subView = _HomeSubView.reports)),
     ],
     SiteRole.resident => <V3QuickPillAction>[
-      V3QuickPillAction(label: '+ Buat Laporan', icon: Icons.add_circle_outline, onTap: () => _openSheet(IncidentReportFormSheet(site: _site))),
       V3QuickPillAction(label: 'Peta & Jadwal', icon: Icons.map_outlined, onTap: () => setState(() => _subView = _HomeSubView.residentMapSchedule)),
-      V3QuickPillAction(label: 'Laporan', icon: Icons.assignment_outlined, onTap: () => setState(() => _subView = _HomeSubView.reports)),
+      V3QuickPillAction(label: 'Laporan & SOS', icon: Icons.assignment_outlined, onTap: () => setState(() => _subView = _HomeSubView.reports)),
     ],
   };
 
@@ -311,7 +301,10 @@ class _SharedTimelineHomeScreenState extends ConsumerState<SharedTimelineHomeScr
     final body = switch (_subView) {
       _HomeSubView.adminAudit => AdminAuditListScreen(siteId: _site.id),
       _HomeSubView.adminCompliance => ComplianceDashboardScreen(siteId: _site.id, siteName: _site.name, onOpenAuditQueue: () => setState(() => _subView = _HomeSubView.adminAudit)),
-      _HomeSubView.reports => ReportsHubScreen(activeMembership: widget.activeMembership),
+      _HomeSubView.reports => ReportsHubScreen(
+        activeMembership: widget.activeMembership,
+        reportPhotoPicker: widget.reportPhotoPicker,
+      ),
       _HomeSubView.residentMapSchedule => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

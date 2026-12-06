@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -85,7 +87,14 @@ class ActiveSosBanner extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
               ),
-              onPressed: () => context.go(AppRoutes.sosDetail(primarySos.id)),
+              onPressed: () {
+                unawaited(
+                  ref
+                      .read(pushNotificationServiceProvider)
+                      .stopNativeSosSiren(),
+                );
+                context.go(AppRoutes.sosDetail(primarySos.id));
+              },
               child: const Text(
                 'Buka Pelacak',
                 maxLines: 1,

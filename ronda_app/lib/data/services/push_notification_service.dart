@@ -64,7 +64,7 @@ typedef LocalSosNotificationSpy = void Function(
 );
 
 /// Configures `flutter_local_notifications` (always) and optional `firebase_messaging`
-/// on the Android SOS alarm channel (`rondadigital_sos_alarm`) with headless test safety.
+/// on the Android SOS alarm channel ([Env.sosNotificationChannelId]) with headless test safety.
 class PushNotificationService {
   PushNotificationService({
     FlutterLocalNotificationsPlugin? localNotifications,
@@ -72,6 +72,7 @@ class PushNotificationService {
     this.firebaseInitializer,
     this.fcmTokenFetcher,
     this.fcmTokenRefreshStream,
+    this.alarmChannelInvoker,
   }) : _localNotifications =
            localNotifications ?? FlutterLocalNotificationsPlugin();
 
@@ -80,12 +81,16 @@ class PushNotificationService {
   static const String sosChannelDescription =
       'Peringatan darurat SOS prioritas tinggi untuk petugas dan admin wilayah.';
   static const int maxDedupeEntries = 256;
+  static const MethodChannel sosAlarmMethodChannel = MethodChannel(
+    'id.rondadigital.ronda_app/sos_alarm',
+  );
 
   final FlutterLocalNotificationsPlugin _localNotifications;
   final LocalSosNotificationSpy? onShowLocalNotification;
   final Future<bool> Function()? firebaseInitializer;
   final Future<String?> Function()? fcmTokenFetcher;
   final Stream<String>? fcmTokenRefreshStream;
+  final Future<void> Function(String method)? alarmChannelInvoker;
   final LinkedHashSet<String> _deliveredDedupeKeys = LinkedHashSet<String>();
 
   ValueChanged<String>? _onOpenSosRoute;
@@ -128,6 +133,7 @@ class PushNotificationService {
       importance: Importance.max,
       playSound: true,
       sound: const RawResourceAndroidNotificationSound(sosSoundResourceName),
+      audioAttributesUsage: AudioAttributesUsage.alarm,
       enableVibration: true,
       vibrationPattern: Int64List.fromList(
         const <int>[0, 500, 200, 500, 200, 500],
@@ -148,6 +154,7 @@ class PushNotificationService {
       fullScreenIntent: false,
       playSound: true,
       sound: const RawResourceAndroidNotificationSound(sosSoundResourceName),
+      audioAttributesUsage: AudioAttributesUsage.alarm,
       enableVibration: true,
       vibrationPattern: Int64List.fromList(
         const <int>[0, 500, 200, 500, 200, 500],
@@ -161,7 +168,35 @@ class PushNotificationService {
     _onOpenSosRoute = callback;
   }
 
+  Future<void> playNativeSosSiren() =>
+      _invokeNativeSirenMethod('playSosAlarm');
+
+  Future<void> stopNativeSosSiren() =>
+      _invokeNativeSirenMethod('stopSosAlarm');
+
+  Future<void> _invokeNativeSirenMethod(String method) async {
+    try {
+      if (alarmChannelInvoker != null) {
+        await alarmChannelInvoker!(method);
+        return;
+      }
+      if (kIsWeb ||
+          Platform.environment.containsKey('FLUTTER_TEST') ||
+          !Platform.isAndroid) {
+        return;
+      }
+      await sosAlarmMethodChannel.invokeMethod<void>(method);
+    } on MissingPluginException {
+      // Safe no-op when native siren channel is unavailable.
+    } on PlatformException {
+      // Safe no-op on audio focus or vibrator platform errors.
+    } catch (_) {
+      // Keep SOS notification pipeline intact if native siren fails.
+    }
+  }
+
   void handleNotificationTapPayload(String? payload) {
+    unawaited(stopNativeSosSiren());
     final route = resolveSosRouteFromPayload(payload);
     if (route != null) {
       _onOpenSosRoute?.call(route);
@@ -267,6 +302,7 @@ class PushNotificationService {
 
         await _openedAppSub?.cancel();
         _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
+          unawaited(stopNativeSosSiren());
           final route = resolveSosRouteFromData(message.data);
           if (route != null) {
             _onOpenSosRoute?.call(route);
@@ -375,6 +411,15 @@ class PushNotificationService {
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
           >();
+      if (Env.sosNotificationChannelId != 'rondadigital_sos_alarm') {
+        try {
+          await androidPlugin?.deleteNotificationChannel(
+            channelId: 'rondadigital_sos_alarm',
+          );
+        } catch (_) {
+          // Safe no-op if legacy v1 channel is absent.
+        }
+      }
       await androidPlugin?.createNotificationChannel(buildSosAndroidChannel());
 
       try {
@@ -474,6 +519,7 @@ class PushNotificationService {
     required String dedupeKey,
     required String title,
     required String body,
+    bool playSiren = false,
   }) async {
     final trimmedSosId = sosId.trim();
     final trimmedDedupeKey = dedupeKey.trim();
@@ -485,6 +531,7 @@ class PushNotificationService {
       dedupeKey: trimmedDedupeKey,
       title: title,
       body: body,
+      playSiren: playSiren,
     );
   }
 
@@ -508,11 +555,18 @@ class PushNotificationService {
           )
         : 'fcm:${message.messageId ?? '$title|$body'}';
 
+    final shouldPlaySiren = statusValue == 'open' || isEscalation;
+    final shouldStopSiren =
+        !shouldPlaySiren &&
+        (statusValue == 'resolved' || statusValue == 'cancelled_false_alarm');
+
     await _dispatchLocalNotification(
       sosId: sosId ?? '',
       dedupeKey: dedupeKey,
       title: title,
       body: body,
+      playSiren: shouldPlaySiren,
+      stopSiren: shouldStopSiren,
     );
   }
 
@@ -521,6 +575,8 @@ class PushNotificationService {
     required String dedupeKey,
     required String title,
     required String body,
+    bool playSiren = false,
+    bool stopSiren = false,
   }) async {
     if (!_recordDedupeKey(dedupeKey)) {
       return false;
@@ -539,6 +595,12 @@ class PushNotificationService {
       payload: payload,
       androidDetails: androidDetails,
     ));
+
+    if (playSiren) {
+      unawaited(playNativeSosSiren());
+    } else if (stopSiren) {
+      unawaited(stopNativeSosSiren());
+    }
 
     try {
       await _localNotifications.show(

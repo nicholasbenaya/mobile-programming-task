@@ -312,6 +312,22 @@
 
 ---
 
+## Phase 11: Bagian B - Role Escalation Base Warga & SOS for All Roles (DO NOT MERGE)
+
+> **Goal:** Treat `Warga` as the universal baseline role for `Petugas` and `Admin` so every active member has 2-Tier 3-second hold SOS (`Darurat Regu` vs `Darurat Massal 200 m`), `+ Buat Laporan`, and `Titip Rumah` on top of their operational escalation panels, with clean self-reported SOS UX in `SosDetailTrackerScreen`.
+>
+> **Mandatory Branch & Merge Policy:**
+> - **Exact Branch Name:** `feat/role-escalation-base-warga-sos` branched from latest `main` **ONLY AFTER** all Bagian A PRs (`PBA-T01`, `PBA-T02`, `PBA-T03`) are merged to `main` and migration `0008` is applied to Supabase project `mycdwryuxtapcaxpvxas`.
+> - **DO NOT MERGE TO `main`:** Open a PR against `main`, ensure `flutter analyze` (0 issues) and `flutter test` pass 100%, and leave the PR **OPEN** for manual user verification.
+
+### `P11-T01` : Base Warga Capabilities & 2-Tier SOS for Officer & Admin (`feat/role-escalation-base-warga-sos` - NO MERGE)
+- **Role:** Front End (`Dwight`)
+- **Needs:** `P10-T03` *(after Bagian A merges to `main` and `0008` is applied on `mycdwryuxtapcaxpvxas`)*
+- **Files:** `ronda_app/lib/presentation/home/shared_timeline_home_screen.dart`, `ronda_app/lib/presentation/home/base_warga_emergency_section.dart`, `ronda_app/lib/presentation/home/timeline_role_sections.dart`, `ronda_app/lib/presentation/reports/empty_house_list_view.dart`, `ronda_app/lib/presentation/sos/sos_detail_tracker_screen.dart`, `ronda_app/test/widget/shared_timeline_role_escalation_test.dart`, `ronda_app/test/widget/sos_flow_test.dart`
+- **Description:** Extract `BaseWargaEmergencySection` (2-Tier 3-second hold `SosHoldButton` wired to `triggerSos(..., tier: _sosTier)` + `+ Buat Laporan` & `Titip Rumah` actions) and mount it ergonomically below the contextual operational panels on `SharedTimelineHomeScreen` for `Admin` and `Petugas` (and alongside `ResidentAggregateTimelineSection` for `Warga`), expose `Ajukan Titip Rumah` for staff in `EmptyHouseListView`, separate self-reported staff SOS caller controls (`Batalkan Panggilan Darurat` + broadcast notice) from fellow staff responder controls on `SosDetailTrackerScreen`, verify compatibility with existing RLS (`is_active_site_member` on `sos_events`, `incident_reports`, `empty_house_watches`), and add dedicated widget tests covering `resident`, `officer`, and `admin` on branch `feat/role-escalation-base-warga-sos` (PR kept OPEN, never merged).
+
+---
+
 ## External Human Action Items (Expected via JSM HQ `ask_user`)
 
 The PM/Lead or Back End agent should call `ask_user` (never hardcode secrets!) at these exact milestones:

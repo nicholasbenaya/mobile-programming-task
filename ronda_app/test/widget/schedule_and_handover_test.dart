@@ -1154,4 +1154,167 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  group('OfficerShiftGate evaluator, 30s ticker & RoleShell resume refresh', () {
+    test('evaluateOfficerShiftGate enforces [-30m, +30m] active, [-30m, +60m] completed, nextUpcoming, and officer isolation', () {
+      final shiftA = PatrolSchedule(
+        id: 'sch-a',
+        siteId: 'site-1',
+        officerId: 'off-1',
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(2026, 4, 21),
+        startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+        endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+        status: ScheduleStatus.scheduled,
+        createdAt: DateTime.utc(2026, 4, 20),
+      );
+      final peerShift = PatrolSchedule(
+        id: 'sch-peer',
+        siteId: 'site-1',
+        officerId: 'off-2',
+        shiftName: 'Shift Malam',
+        shiftDate: DateTime.utc(2026, 4, 21),
+        startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+        endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+        status: ScheduleStatus.scheduled,
+        createdAt: DateTime.utc(2026, 4, 20),
+      );
+
+      // 31 minutes before start -> off-duty with nextUpcomingShift populated.
+      final beforeWindow = evaluateOfficerShiftGate(
+        schedules: [shiftA, peerShift],
+        officerId: 'off-1',
+        nowUtc: DateTime.utc(2026, 4, 21, 14, 29),
+      );
+      expect(beforeWindow.canCheckIn, isFalse);
+      expect(beforeWindow.activeShift, isNull);
+      expect(beforeWindow.recentlyCompletedShift, isNull);
+      expect(beforeWindow.nextUpcomingShift?.id, 'sch-a');
+
+      // Exactly 30 minutes before start -> activeShift open.
+      final atOpen = evaluateOfficerShiftGate(
+        schedules: [shiftA, peerShift],
+        officerId: 'off-1',
+        nowUtc: DateTime.utc(2026, 4, 21, 14, 30),
+      );
+      expect(atOpen.canCheckIn, isTrue);
+      expect(atOpen.activeShift?.id, 'sch-a');
+
+      // Exactly 30 minutes after end -> still active; 31 minutes after end -> closed.
+      expect(
+        evaluateOfficerShiftGate(
+          schedules: [shiftA],
+          officerId: 'off-1',
+          nowUtc: DateTime.utc(2026, 4, 21, 23, 30),
+        ).canCheckIn,
+        isTrue,
+      );
+      expect(
+        evaluateOfficerShiftGate(
+          schedules: [shiftA],
+          officerId: 'off-1',
+          nowUtc: DateTime.utc(2026, 4, 21, 23, 31),
+        ).canCheckIn,
+        isFalse,
+      );
+
+      // Completed shift closes check-in immediately and populates recentlyCompletedShift up to endsAt + 60m.
+      final completedA = shiftA.copyWith(
+        status: ScheduleStatus.completed,
+        updatedAt: DateTime.utc(2026, 4, 21, 18, 0),
+      );
+      final completedGate = evaluateOfficerShiftGate(
+        schedules: [completedA, peerShift],
+        officerId: 'off-1',
+        nowUtc: DateTime.utc(2026, 4, 21, 23, 59),
+      );
+      expect(completedGate.canCheckIn, isFalse);
+      expect(completedGate.activeShift, isNull);
+      expect(completedGate.recentlyCompletedShift?.id, 'sch-a');
+
+      // Past endsAt + 60m -> recentlyCompletedShift clears.
+      final afterCompletedGrace = evaluateOfficerShiftGate(
+        schedules: [completedA],
+        officerId: 'off-1',
+        nowUtc: DateTime.utc(2026, 4, 22, 0, 1),
+      );
+      expect(afterCompletedGrace.recentlyCompletedShift, isNull);
+
+      // Peer officer schedule never unlocks off-1.
+      final peerOnly = evaluateOfficerShiftGate(
+        schedules: [peerShift],
+        officerId: 'off-1',
+        nowUtc: DateTime.utc(2026, 4, 21, 18, 0),
+      );
+      expect(peerOnly.canCheckIn, isFalse);
+    });
+
+    testWidgets(
+      'officerShiftGateProvider auto-updates on 30s ticker and RoleShell resume with zero leaked timers',
+      (tester) async {
+        final officerMembership = _membership(SiteRole.officer, 'off-1');
+        var clockNowUtc = DateTime.utc(2026, 4, 21, 14, 29, 45);
+        final upcomingShift = PatrolSchedule(
+          id: 'sch-tick',
+          siteId: 'site-1',
+          officerId: 'off-1',
+          shiftName: 'Shift Malam',
+          shiftDate: DateTime.utc(2026, 4, 21),
+          startsAt: DateTime.utc(2026, 4, 21, 15, 0),
+          endsAt: DateTime.utc(2026, 4, 21, 23, 0),
+          status: ScheduleStatus.scheduled,
+          createdAt: DateTime.utc(2026, 4, 20),
+        );
+        final repo = _FakeScheduleRepository(schedules: [upcomingShift]);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              activeMembershipProvider.overrideWithValue(officerMembership),
+              scheduleRepositoryProvider.overrideWithValue(repo),
+              scheduleClockProvider.overrideWithValue(() => clockNowUtc),
+              siteCheckpointsProvider((siteId: 'site-1', activeOnly: true))
+                  .overrideWith((ref) => Stream.value(const <Checkpoint>[])),
+              sitePatrolSummaryProvider('site-1').overrideWith(
+                (ref) async => const <String, CheckpointPatrolSummary>{},
+              ),
+              mapNetworkTilesEnabledProvider.overrideWithValue(false),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: RoleShell(
+                role: SiteRole.officer,
+                nowProvider: () => clockNowUtc,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 15 seconds before shift check-in window opens -> off-duty card visible.
+        expect(find.text('Di Luar Jam Tugas Shift'), findsOneWidget);
+        expect(find.text('Pindai Pos Terdekat'), findsNothing);
+
+        // Advance clock by 30 seconds and trigger 30s periodic ticker -> unlocks automatically.
+        clockNowUtc = DateTime.utc(2026, 4, 21, 14, 30, 15);
+        await tester.pump(const Duration(seconds: 30));
+        await tester.pumpAndSettle();
+        expect(find.text('Pindai Pos Terdekat'), findsOneWidget);
+        expect(find.text('Di Luar Jam Tugas Shift'), findsNothing);
+
+        // Admin marks shift completed; RoleShell app resume refreshes gate immediately.
+        await repo.updateScheduleStatus(
+          scheduleId: 'sch-tick',
+          status: ScheduleStatus.completed,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Shift Jaga Telah Diselesaikan'), findsOneWidget);
+        expect(find.text('Pindai Pos Terdekat'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 }

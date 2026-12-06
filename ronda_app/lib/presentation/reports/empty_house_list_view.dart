@@ -6,6 +6,7 @@ import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/report.dart';
 import 'package:ronda_app/domain/models/site.dart';
+import 'package:ronda_app/presentation/home/officer_shift_status_card.dart';
 import 'package:ronda_app/presentation/reports/empty_house_checkin_screen.dart';
 import 'package:ronda_app/presentation/reports/empty_house_form_sheet.dart';
 import 'package:ronda_app/presentation/shared/forensic_strip.dart';
@@ -56,19 +57,22 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
 
   Future<void> _openCreateForm() async {
     final created = await showModalBottomSheet<EmptyHouseWatch>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+      context: context, isScrollControlled: true, useSafeArea: true,
       builder: (_) => EmptyHouseFormSheet(activeMembership: widget.activeMembership),
     );
     if (created != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pengajuan titip rumah kosong dikirim dan menunggu persetujuan pengurus.')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pengajuan titip rumah kosong dikirim dan menunggu persetujuan pengurus.')));
     }
   }
 
   Future<void> _openOfficerCheckin(EmptyHouseWatch watch) async {
+    if (_role == SiteRole.officer) {
+      final gate = ref.read(officerShiftGateProvider(_siteId));
+      if (gate.activeShift == null) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(officerShiftBlockedMessage(gate))));
+        return;
+      }
+    }
     if (widget.onOpenOfficerCheckin != null) {
       await widget.onOpenOfficerCheckin!(watch);
       return;
@@ -89,6 +93,9 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
     final tokens = context.civicTokens;
     final textTheme = Theme.of(context).textTheme;
     final watchesAsync = ref.watch(emptyHouseWatchesProvider(_siteId));
+    final shiftGate = _role == SiteRole.officer ? ref.watch(officerShiftGateProvider(_siteId)) : const OfficerShiftGateState();
+    final canOfficerCheckIn = _role != SiteRole.officer || shiftGate.canCheckIn;
+    final shiftLockNotice = _role == SiteRole.officer && !canOfficerCheckIn ? officerShiftBlockedMessage(shiftGate) : null;
     final notifier = ref.read(reportActionControllerProvider.notifier);
 
     return watchesAsync.when(
@@ -123,23 +130,11 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
-                          ChoiceChip(
-                            label: const Text('Semua'),
-                            selected: _staffFilter == _StaffWatchFilter.all,
-                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.all),
-                          ),
+                          ChoiceChip(label: const Text('Semua'), selected: _staffFilter == _StaffWatchFilter.all, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.all)),
                           const SizedBox(width: CivicTokens.spaceSm),
-                          ChoiceChip(
-                            label: Text(pendingCount > 0 ? 'Perlu Persetujuan ($pendingCount)' : 'Perlu Persetujuan'),
-                            selected: _staffFilter == _StaffWatchFilter.pending,
-                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.pending),
-                          ),
+                          ChoiceChip(label: Text(pendingCount > 0 ? 'Perlu Persetujuan ($pendingCount)' : 'Perlu Persetujuan'), selected: _staffFilter == _StaffWatchFilter.pending, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.pending)),
                           const SizedBox(width: CivicTokens.spaceSm),
-                          ChoiceChip(
-                            label: Text(activeCount > 0 ? 'Pantauan Aktif ($activeCount)' : 'Pantauan Aktif'),
-                            selected: _staffFilter == _StaffWatchFilter.active,
-                            onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.active),
-                          ),
+                          ChoiceChip(label: Text(activeCount > 0 ? 'Pantauan Aktif ($activeCount)' : 'Pantauan Aktif'), selected: _staffFilter == _StaffWatchFilter.active, onSelected: (_) => setState(() => _staffFilter = _StaffWatchFilter.active)),
                         ],
                       ),
                     )
@@ -184,7 +179,8 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
                             () => notifier.reviewEmptyHouseWatch(siteId: _siteId, watchId: item.id, approve: false, note: 'Pengajuan ditolak pengurus.'),
                             'Pengajuan titip rumah kosong ditolak.',
                           ),
-                          onOfficerCheckin: () => _openOfficerCheckin(item),
+                          onOfficerCheckin: canOfficerCheckIn ? () => _openOfficerCheckin(item) : null,
+                          officerShiftLockNotice: shiftLockNotice,
                           onMarkReturned: () => _runWatchAction(
                             () => notifier.markResidentReturned(siteId: _siteId, watchId: item.id),
                             'Status rumah kosong ditandai sudah kembali ke rumah.',
@@ -206,15 +202,9 @@ class _EmptyHouseListViewState extends ConsumerState<EmptyHouseListView> {
 
 class _EmptyHouseCard extends ConsumerWidget {
   const _EmptyHouseCard({
-    required this.item,
-    required this.role,
-    required this.currentUserId,
-    required this.tokens,
-    required this.onApprove,
-    required this.onReject,
-    required this.onOfficerCheckin,
-    required this.onMarkReturned,
-    required this.onCancel,
+    required this.item, required this.role, required this.currentUserId, required this.tokens,
+    required this.onApprove, required this.onReject, required this.onOfficerCheckin,
+    required this.onMarkReturned, required this.onCancel, this.officerShiftLockNotice,
   });
 
   final EmptyHouseWatch item;
@@ -223,9 +213,10 @@ class _EmptyHouseCard extends ConsumerWidget {
   final CivicTokens tokens;
   final VoidCallback onApprove;
   final VoidCallback onReject;
-  final VoidCallback onOfficerCheckin;
+  final VoidCallback? onOfficerCheckin;
   final VoidCallback onMarkReturned;
   final VoidCallback onCancel;
+  final String? officerShiftLockNotice;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -316,7 +307,16 @@ class _EmptyHouseCard extends ConsumerWidget {
             ],
             if (role.isStaff && item.status == EmptyHouseStatus.active) ...[
               const SizedBox(height: CivicTokens.spaceMd),
-              FilledButton.icon(onPressed: onOfficerCheckin, icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Ambil Foto Pemeriksaan Rumah')),
+              if (onOfficerCheckin != null)
+                FilledButton.icon(onPressed: onOfficerCheckin, icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Ambil Foto Pemeriksaan Rumah'))
+              else if (officerShiftLockNotice != null)
+                DecoratedBox(
+                  decoration: BoxDecoration(color: tokens.surfaceSubtle, borderRadius: BorderRadius.circular(CivicTokens.radiusControl)),
+                  child: Padding(
+                    padding: const EdgeInsets.all(CivicTokens.spaceSm),
+                    child: Text(officerShiftLockNotice!, style: textTheme.bodySmall?.copyWith(color: tokens.inkSecondary)),
+                  ),
+                ),
             ],
             if (isOwn && item.status == EmptyHouseStatus.active) ...[
               const SizedBox(height: CivicTokens.spaceMd),

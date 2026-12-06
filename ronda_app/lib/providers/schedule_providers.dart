@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ronda_app/core/config/env.dart';
@@ -10,6 +12,7 @@ import 'package:ronda_app/domain/models/enums.dart';
 import 'package:ronda_app/domain/models/schedule.dart';
 import 'package:ronda_app/domain/repositories/schedule_repository.dart';
 import 'package:ronda_app/presentation/shared/status_badge.dart';
+import 'package:ronda_app/providers/auth_site_providers.dart';
 import 'package:ronda_app/providers/checkin_providers.dart';
 
 /// Safe fallback repository when Supabase env is absent (headless widget tests).
@@ -518,3 +521,168 @@ evaluateHandoverWindowForOfficer({
   }
   return (activeShift: null, minutesRemaining: null, isInHandoverComposeWindow: false);
 }
+
+/// Snapshot of an Officer's active, recently completed, and upcoming shift gate state.
+@immutable
+class OfficerShiftGateState {
+  const OfficerShiftGateState({
+    this.activeShift,
+    this.recentlyCompletedShift,
+    this.nextUpcomingShift,
+  });
+
+  final PatrolSchedule? activeShift;
+  final PatrolSchedule? recentlyCompletedShift;
+  final PatrolSchedule? nextUpcomingShift;
+
+  bool get canCheckIn => activeShift != null;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OfficerShiftGateState &&
+          other.activeShift == activeShift &&
+          other.recentlyCompletedShift == recentlyCompletedShift &&
+          other.nextUpcomingShift == nextUpcomingShift;
+
+  @override
+  int get hashCode =>
+      Object.hash(activeShift, recentlyCompletedShift, nextUpcomingShift);
+}
+
+/// Pure shift-gate evaluator aligned with server-side `submit_patrol_checkin` rules.
+OfficerShiftGateState evaluateOfficerShiftGate({
+  required List<PatrolSchedule> schedules,
+  required String officerId,
+  required DateTime nowUtc,
+}) {
+  final normalizedId = officerId.trim();
+  if (normalizedId.isEmpty) {
+    return const OfficerShiftGateState();
+  }
+  final now = nowUtc.toUtc();
+  final own = schedules
+      .where((s) => s.officerId == normalizedId)
+      .toList(growable: true)
+    ..sort((a, b) {
+      final byStart = a.startsAt.toUtc().compareTo(b.startsAt.toUtc());
+      if (byStart != 0) return byStart;
+      return a.endsAt.toUtc().compareTo(b.endsAt.toUtc());
+    });
+
+  PatrolSchedule? activeShift;
+  for (final s in own) {
+    if (s.status != ScheduleStatus.scheduled) continue;
+    final openAt = s.startsAt.toUtc().subtract(const Duration(minutes: 30));
+    final closeAt = s.endsAt.toUtc().add(const Duration(minutes: 30));
+    if (!now.isBefore(openAt) && !now.isAfter(closeAt)) {
+      activeShift = s;
+      break;
+    }
+  }
+
+  PatrolSchedule? recentlyCompletedShift;
+  if (activeShift == null) {
+    for (final s in own) {
+      if (s.status != ScheduleStatus.completed) continue;
+      final openAt = s.startsAt.toUtc().subtract(const Duration(minutes: 30));
+      final closeAt = s.endsAt.toUtc().add(const Duration(minutes: 60));
+      if (!now.isBefore(openAt) && !now.isAfter(closeAt)) {
+        final candidateTs = (s.updatedAt ?? s.endsAt).toUtc();
+        final currentTs =
+            (recentlyCompletedShift?.updatedAt ?? recentlyCompletedShift?.endsAt)
+                ?.toUtc();
+        if (currentTs == null || candidateTs.isAfter(currentTs)) {
+          recentlyCompletedShift = s;
+        }
+      }
+    }
+  }
+
+  PatrolSchedule? nextUpcomingShift;
+  for (final s in own) {
+    if (s.status != ScheduleStatus.scheduled) continue;
+    final openAt = s.startsAt.toUtc().subtract(const Duration(minutes: 30));
+    if (openAt.isAfter(now)) {
+      nextUpcomingShift = s;
+      break;
+    }
+  }
+
+  return OfficerShiftGateState(
+    activeShift: activeShift,
+    recentlyCompletedShift: recentlyCompletedShift,
+    nextUpcomingShift: nextUpcomingShift,
+  );
+}
+
+typedef UtcClock = DateTime Function();
+
+/// Injectable UTC clock for deterministic shift gate evaluation in tests.
+final scheduleClockProvider = Provider<UtcClock>(
+  (ref) => () => DateTime.now().toUtc(),
+);
+
+/// Auto-disposing 30-second ticker cancelled synchronously when listeners detach or scope disposes.
+final officerShiftGateTickerProvider = StreamProvider.autoDispose<int>((ref) {
+  final controller = StreamController<int>();
+  var tick = 0;
+  Timer? timer;
+
+  void startTimer() {
+    timer?.cancel();
+    timer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!controller.isClosed) {
+        tick += 1;
+        controller.add(tick);
+      }
+    });
+  }
+
+  controller.add(tick);
+  startTimer();
+
+  ref.onCancel(() {
+    timer?.cancel();
+    timer = null;
+  });
+  ref.onResume(() {
+    if (!controller.isClosed) {
+      startTimer();
+    }
+  });
+  ref.onDispose(() {
+    timer?.cancel();
+    timer = null;
+    unawaited(controller.close());
+  });
+  return controller.stream;
+});
+
+/// Strictly evaluates whether the signed-in Officer has an active shift for [siteId].
+final officerShiftGateProvider =
+    Provider.autoDispose.family<OfficerShiftGateState, String>((ref, siteId) {
+      ref.watch(officerShiftGateTickerProvider);
+      final nowUtc = ref.watch(scheduleClockProvider)().toUtc();
+      final activeMembership = ref.watch(activeMembershipProvider);
+      final sessionUser = ref.watch(authSessionProvider).asData?.value;
+      final officerId =
+          (activeMembership != null && activeMembership.site.id == siteId)
+          ? activeMembership.membership.userId
+          : (sessionUser?.id ?? activeMembership?.membership.userId ?? '');
+
+      final monthKey = ScheduleMonthKey(
+        siteId: siteId,
+        year: nowUtc.year,
+        month: nowUtc.month,
+      );
+      final schedules =
+          ref.watch(siteMonthSchedulesProvider(monthKey)).asData?.value ??
+          const <PatrolSchedule>[];
+
+      return evaluateOfficerShiftGate(
+        schedules: schedules,
+        officerId: officerId,
+        nowUtc: nowUtc,
+      );
+    });

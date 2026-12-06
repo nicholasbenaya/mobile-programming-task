@@ -97,11 +97,12 @@ String collectiveCheckpointStatusLabel(
   CheckpointVisualStatus status, {
   required SiteRole role,
   required bool verifiedInCurrentRound,
+  bool verifiedByCurrentUser = false,
 }) {
   if (status == CheckpointVisualStatus.verified &&
       verifiedInCurrentRound &&
       role == SiteRole.officer) {
-    return 'Selesai oleh rekan';
+    return verifiedByCurrentUser ? 'Selesai' : 'Selesai oleh rekan';
   }
   if (status == CheckpointVisualStatus.activeWindow) {
     return 'Aktif';

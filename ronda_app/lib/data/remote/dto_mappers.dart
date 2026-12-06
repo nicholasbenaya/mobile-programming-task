@@ -155,6 +155,7 @@ abstract final class DtoMappers {
       endsAt: _reqDateTime(map, 'ends_at'),
       status: ScheduleStatus.fromValue(_reqString(map, 'status')),
       createdAt: _reqDateTime(map, 'created_at'),
+      updatedAt: _optDateTime(map, 'updated_at'),
       officerName:
           _optString(map, 'officer_name') ?? _optString(officerProfile, 'full_name'),
     );

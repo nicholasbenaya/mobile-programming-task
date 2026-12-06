@@ -83,6 +83,77 @@ class _InMemoryReportQueue implements OfflineQueueStore {
       const Stream<int>.empty();
 }
 
+class _RecordingRealtimeChannel extends Fake implements RealtimeChannel {
+  _RecordingRealtimeChannel(this.name);
+
+  final String name;
+  bool subscribed = false;
+  bool removed = false;
+  void Function(PostgresChangePayload payload)? postgresChangeCallback;
+
+  @override
+  RealtimeChannel onPostgresChanges({
+    required PostgresChangeEvent event,
+    String? schema,
+    String? table,
+    PostgresChangeFilter? filter,
+    List<PostgresChangeFilter>? filters,
+    List<String>? select,
+    required void Function(PostgresChangePayload payload) callback,
+  }) {
+    postgresChangeCallback = callback;
+    return this;
+  }
+
+  @override
+  RealtimeChannel subscribe([
+    void Function(RealtimeSubscribeStatus status, Object? error)? callback,
+    Duration? timeout,
+  ]) {
+    subscribed = true;
+    return this;
+  }
+
+  void emitChange() {
+    postgresChangeCallback?.call(
+      PostgresChangePayload(
+        schema: 'public',
+        table: 'sos_events',
+        commitTimestamp: DateTime.utc(2026, 6, 10, 20, 0),
+        eventType: PostgresChangeEvent.update,
+        newRecord: const <String, dynamic>{},
+        oldRecord: const <String, dynamic>{},
+        errors: null,
+      ),
+    );
+  }
+}
+
+class _RecordingSupabaseClient extends Fake implements SupabaseClient {
+  final List<_RecordingRealtimeChannel> createdChannels =
+      <_RecordingRealtimeChannel>[];
+  final List<String> removedChannelNames = <String>[];
+
+  @override
+  RealtimeChannel channel(
+    String name, {
+    RealtimeChannelConfig opts = const RealtimeChannelConfig(),
+  }) {
+    final channel = _RecordingRealtimeChannel(name);
+    createdChannels.add(channel);
+    return channel;
+  }
+
+  @override
+  Future<String> removeChannel(RealtimeChannel channel) async {
+    if (channel is _RecordingRealtimeChannel) {
+      channel.removed = true;
+      removedChannelNames.add(channel.name);
+    }
+    return 'ok';
+  }
+}
+
 class _FakeSosRemoteDataSource implements SosRemoteDataSource {
   String? userId = 'resident-1';
   Object? nextError;
@@ -801,6 +872,105 @@ void main() {
         (sosId: 'sos-1', isEscalation: true),
       );
     });
+
+    testWidgets(
+      'watchSosRows uses unique Realtime channel names and runs 5s fallback polling only while active SOS rows exist',
+      (tester) async {
+        final client = _RecordingSupabaseClient();
+        var fetchCount = 0;
+        var currentRows = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-live-1',
+            'site_id': 'site-1',
+            'status': 'open',
+          },
+        ];
+
+        final dataSource = SupabaseSosRepository.createRemoteDataSourceForTest(
+          client: client,
+          sosRowsFetcher: ({
+            required String siteId,
+            required bool activeOnly,
+            required int limit,
+          }) async {
+            fetchCount++;
+            return currentRows;
+          },
+        );
+
+        final firstEvents = <List<Map<String, dynamic>>>[];
+        final secondEvents = <List<Map<String, dynamic>>>[];
+
+        final sub1 = dataSource
+            .watchSosRows(siteId: 'site-1', activeOnly: true)
+            .listen(firstEvents.add);
+        final sub2 = dataSource
+            .watchSosRows(siteId: 'site-1', activeOnly: true)
+            .listen(secondEvents.add);
+
+        await tester.pump();
+
+        expect(client.createdChannels, hasLength(2));
+        final firstChannel = client.createdChannels[0];
+        final secondChannel = client.createdChannels[1];
+        expect(firstChannel.name, startsWith('sos_events:site-1:active:'));
+        expect(secondChannel.name, startsWith('sos_events:site-1:active:'));
+        expect(firstChannel.name, isNot(secondChannel.name));
+        expect(firstChannel.subscribed, isTrue);
+        expect(secondChannel.subscribed, isTrue);
+        expect(fetchCount, 2);
+
+        // Cancelling sub1 removes only its own channel and keeps sub2 subscribed.
+        await sub1.cancel();
+        await tester.pump();
+        expect(client.removedChannelNames, [firstChannel.name]);
+        expect(secondChannel.removed, isFalse);
+
+        // While an active row exists, sub2 polls every 5 seconds.
+        final countBeforePoll = fetchCount;
+        await tester.pump(const Duration(seconds: 5));
+        expect(fetchCount, countBeforePoll + 1);
+
+        // Transition to resolved stops the 5-second fallback timer cleanly.
+        currentRows = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-live-1',
+            'site_id': 'site-1',
+            'status': 'resolved',
+          },
+        ];
+        await tester.pump(const Duration(seconds: 5));
+        final countAfterResolved = fetchCount;
+        expect(secondEvents.last.single['status'], 'resolved');
+
+        await tester.pump(const Duration(seconds: 15));
+        expect(fetchCount, countAfterResolved);
+
+        // A Realtime change that brings back an active SOS restarts 5s polling.
+        currentRows = <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'sos-live-2',
+            'site_id': 'site-1',
+            'status': 'on_scene',
+          },
+        ];
+        secondChannel.emitChange();
+        await tester.pump();
+        final countAfterReopen = fetchCount;
+        expect(countAfterReopen, countAfterResolved + 1);
+
+        await tester.pump(const Duration(seconds: 5));
+        expect(fetchCount, countAfterReopen + 1);
+
+        // Cancelling while active cancels both timer and channel with zero leaks.
+        await sub2.cancel();
+        await tester.pump(const Duration(seconds: 10));
+        expect(client.removedChannelNames, [
+          firstChannel.name,
+          secondChannel.name,
+        ]);
+      },
+    );
   });
 
   group('SupabaseReportRepository', () {

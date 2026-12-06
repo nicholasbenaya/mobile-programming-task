@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
 import 'package:ronda_app/data/remote/dto_mappers.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
@@ -69,10 +69,27 @@ abstract interface class SosRemoteDataSource {
   });
 }
 
+typedef _SosRowsFetcher = Future<List<Map<String, dynamic>>> Function({
+  required String siteId,
+  required bool activeOnly,
+  required int limit,
+});
+
 class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
-  const _SupabaseSosRemoteDataSource(this._client);
+  const _SupabaseSosRemoteDataSource(
+    this._client, {
+    this.sosRowsFetcher,
+  });
+
+  static int _channelCounter = 0;
+  static const Set<String> _activeSosStatuses = <String>{
+    'open',
+    'acknowledged',
+    'on_scene',
+  };
 
   final SupabaseClient _client;
+  final _SosRowsFetcher? sosRowsFetcher;
 
   @override
   String? get currentUserId => _client.auth.currentUser?.id;
@@ -142,25 +159,65 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
   }) {
     late final StreamController<List<Map<String, dynamic>>> controller;
     RealtimeChannel? channel;
+    Timer? activePollTimer;
+    var isCancelled = false;
+
+    void stopActivePollTimer() {
+      activePollTimer?.cancel();
+      activePollTimer = null;
+    }
 
     Future<void> emitLatest() async {
+      if (isCancelled || controller.isClosed) {
+        stopActivePollTimer();
+        return;
+      }
       try {
-        var query = _client.from('sos_events').select().eq('site_id', siteId);
-        if (activeOnly) {
-          query = query.inFilter('status', const [
-            'open',
-            'acknowledged',
-            'on_scene',
-          ]);
+        final List<Map<String, dynamic>> typedRows;
+        final overrideFetcher = sosRowsFetcher;
+        if (overrideFetcher != null) {
+          typedRows = List<Map<String, dynamic>>.from(
+            await overrideFetcher(
+              siteId: siteId,
+              activeOnly: activeOnly,
+              limit: limit,
+            ),
+          );
+        } else {
+          var query = _client.from('sos_events').select().eq('site_id', siteId);
+          if (activeOnly) {
+            query = query.inFilter('status', const [
+              'open',
+              'acknowledged',
+              'on_scene',
+            ]);
+          }
+          final rows = await query
+              .order('triggered_at', ascending: false)
+              .limit(limit);
+          typedRows = List<Map<String, dynamic>>.from(rows);
         }
-        final rows = await query
-            .order('triggered_at', ascending: false)
-            .limit(limit);
-        if (!controller.isClosed) {
-          controller.add(List<Map<String, dynamic>>.from(rows));
+
+        if (isCancelled || controller.isClosed) {
+          stopActivePollTimer();
+          return;
         }
+
+        final hasActiveRow = typedRows.any(
+          (row) => _activeSosStatuses.contains(row['status']),
+        );
+        if (hasActiveRow) {
+          activePollTimer ??= Timer.periodic(
+            const Duration(seconds: 5),
+            (_) => emitLatest(),
+          );
+        } else {
+          stopActivePollTimer();
+        }
+
+        controller.add(typedRows);
       } catch (error, stackTrace) {
-        if (!controller.isClosed) {
+        if (!isCancelled && !controller.isClosed) {
           controller.addError(mapSupabaseError(error, stackTrace), stackTrace);
         }
       }
@@ -171,7 +228,7 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
         emitLatest();
         final suffix = activeOnly ? 'active' : 'history';
         channel = _client
-            .channel('sos_events:$siteId:$suffix')
+            .channel('sos_events:$siteId:$suffix:${++_channelCounter}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',
@@ -186,7 +243,10 @@ class _SupabaseSosRemoteDataSource implements SosRemoteDataSource {
             .subscribe();
       },
       onCancel: () async {
+        isCancelled = true;
+        stopActivePollTimer();
         final active = channel;
+        channel = null;
         if (active != null) {
           await _client.removeChannel(active);
         }
@@ -297,6 +357,22 @@ class SupabaseSosRepository implements SosRepository {
         _clock = clock ?? _defaultUtcClock;
 
   static const Duration sosCooldown = Duration(seconds: 30);
+
+  @visibleForTesting
+  static SosRemoteDataSource createRemoteDataSourceForTest({
+    required SupabaseClient client,
+    Future<List<Map<String, dynamic>>> Function({
+      required String siteId,
+      required bool activeOnly,
+      required int limit,
+    })?
+    sosRowsFetcher,
+  }) {
+    return _SupabaseSosRemoteDataSource(
+      client,
+      sosRowsFetcher: sosRowsFetcher,
+    );
+  }
 
   final SosRemoteDataSource _remote;
   final LocalPhotoReader _photoReader;

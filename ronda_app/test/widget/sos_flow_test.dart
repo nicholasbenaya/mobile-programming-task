@@ -28,12 +28,12 @@ import 'package:ronda_app/domain/repositories/auth_site_repository.dart';
 import 'package:ronda_app/domain/repositories/sos_repository.dart';
 import 'package:ronda_app/presentation/home/shared_timeline_home_screen.dart';
 import 'package:ronda_app/presentation/map/patrol_map_canvas.dart';
+import 'package:ronda_app/presentation/profile/unified_profile_tab.dart';
 import 'package:ronda_app/presentation/reports/reports_hub_screen.dart';
 import 'package:ronda_app/presentation/shared/evidence_photo_viewer.dart';
 import 'package:ronda_app/presentation/shared/role_shell.dart';
 import 'package:ronda_app/presentation/shared/v3_ambient_hero_card.dart';
 import 'package:ronda_app/presentation/sos/active_sos_banner.dart';
-import 'package:ronda_app/presentation/sos/officer_sos_profile_tab.dart';
 import 'package:ronda_app/presentation/sos/resident_home_sos_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_detail_tracker_screen.dart';
 import 'package:ronda_app/presentation/sos/sos_history_list_view.dart';
@@ -385,6 +385,15 @@ class _StubAuthSiteRepo implements AuthSiteRepository {
 
   @override
   Future<List<SiteMembershipWithSite>> listMySites() async => sites;
+
+  @override
+  Future<UserProfile> setMyDefaultSite(String? siteId) async => UserProfile(
+    id: user.id,
+    fullName: 'Pengguna Uji',
+    phoneWhatsapp: '',
+    defaultSiteId: siteId,
+    createdAt: DateTime.utc(2026, 4, 1),
+  );
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -973,20 +982,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Darurat SOS'), findsOneWidget);
-      await tester.tap(find.text('Darurat SOS'));
+      expect(find.text('Panggilan Darurat SOS'), findsOneWidget);
+      expect(find.text('Picu SOS'), findsOneWidget);
+      await tester.tap(find.text('Picu SOS'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(OfficerSosProfileTab), findsOneWidget);
-      expect(find.text('Antrean Darurat Aktif (0)'), findsOneWidget);
-      expect(find.byType(SosHoldButton), findsOneWidget);
-      expect(find.text('Profil & Tema'), findsOneWidget);
+      expect(find.text('1. Darurat Petugas Jaga'), findsOneWidget);
+      expect(find.text('2. Darurat Massal Radius 200 m'), findsOneWidget);
+      Navigator.of(tester.element(find.text('1. Darurat Petugas Jaga'))).pop();
+      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Beranda'));
+      await tester.tap(find.byKey(const ValueKey<String>('dock-tab-profil')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Wilayah'));
-      await tester.pumpAndSettle();
-      expect(find.byType(OfficerSosProfileTab), findsOneWidget);
+      expect(find.byType(UnifiedProfileTab), findsOneWidget);
+      expect(find.text('Profil Pribadi'), findsOneWidget);
+      expect(find.text('Riwayat Darurat SOS'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // 2. With active SOS: Crimson hero shows SOS Aktif + Tanggapi Darurat SOS and keeps checklist visible.
@@ -1943,7 +1953,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Switch to Jadwal tab so siteMonthSchedulesProvider has an active listener.
-      await tester.tap(find.text('Jadwal'));
+      await tester.tap(find.byKey(const ValueKey<String>('dock-tab-jadwal')));
       await tester.pumpAndSettle();
 
       final activeBeforeResume = sosRepo.watchActiveCalls;

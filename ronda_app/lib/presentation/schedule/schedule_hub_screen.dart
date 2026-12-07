@@ -7,20 +7,37 @@ import 'package:ronda_app/presentation/schedule/handover_book_view.dart';
 import 'package:ronda_app/presentation/schedule/schedule_calendar_view.dart';
 import 'package:ronda_app/providers/schedule_providers.dart';
 
-enum _ScheduleHubSection { calendar, handover }
+enum ScheduleHubSection { calendar, handover }
 
-/// Role-scoped V3 Schedule & Buku Mutasi Regu hub mounted inside `RoleShell`.
+/// Tracks the active [ScheduleHubScreen] sub-section so Home shortcuts can open Buku Mutasi directly.
+class ScheduleHubSectionNotifier extends Notifier<ScheduleHubSection> {
+  @override
+  ScheduleHubSection build() => ScheduleHubSection.calendar;
+
+  void select(ScheduleHubSection section) => state = section;
+}
+
+final scheduleHubSectionProvider =
+    NotifierProvider<ScheduleHubSectionNotifier, ScheduleHubSection>(
+      ScheduleHubSectionNotifier.new,
+    );
+
+/// Role-scoped V3 Schedule & Buku Mutasi Regu hub mounted inside `RoleShell` or standalone.
 class ScheduleHubScreen extends ConsumerStatefulWidget {
   const ScheduleHubScreen({
     super.key,
     required this.activeMembership,
     this.initialDate,
+    this.initialSection,
+    this.showAppBar = false,
     this.handoverPhotoPicker,
     this.nowProvider,
   });
 
   final SiteMembershipWithSite activeMembership;
   final DateTime? initialDate;
+  final ScheduleHubSection? initialSection;
+  final bool showAppBar;
   final HandoverPhotoPicker? handoverPhotoPicker;
   final DateTime Function()? nowProvider;
 
@@ -29,7 +46,22 @@ class ScheduleHubScreen extends ConsumerStatefulWidget {
 }
 
 class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
-  _ScheduleHubSection _section = _ScheduleHubSection.calendar;
+  ScheduleHubSection? _localSection;
+
+  @override
+  void initState() {
+    super.initState();
+    _localSection = widget.initialSection;
+  }
+
+  @override
+  void didUpdateWidget(covariant ScheduleHubScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialSection != widget.initialSection &&
+        widget.initialSection != null) {
+      _localSection = widget.initialSection;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +70,7 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
     final userId = widget.activeMembership.membership.userId;
 
     if (role == SiteRole.resident) {
-      return ScheduleCalendarView(
+      final calendar = ScheduleCalendarView(
         siteId: site.id,
         site: site,
         role: role,
@@ -46,15 +78,23 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
         initialDate: widget.initialDate,
         nowProvider: widget.nowProvider,
       );
+      if (!widget.showAppBar) return calendar;
+      return Scaffold(
+        appBar: AppBar(title: const Text('Jadwal Ronda')),
+        body: SafeArea(child: calendar),
+      );
     }
 
+    final section = widget.initialSection != null
+        ? (_localSection ?? widget.initialSection!)
+        : ref.watch(scheduleHubSectionProvider);
     final tokens = context.civicTokens;
     final handovers = ref.watch(siteHandoversProvider(site.id)).asData?.value;
     final unreadCount = handovers == null
         ? 0
         : handovers.where((h) => !h.isAcknowledged).length;
 
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -64,38 +104,54 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
             CivicTokens.spaceLg,
             CivicTokens.spaceXs,
           ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: tokens.surfaceElevated,
-              borderRadius: BorderRadius.circular(CivicTokens.radiusCard),
+          child: Material(
+            color: tokens.surfaceElevated,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(CivicTokens.radiusBento),
+              side: BorderSide(color: tokens.borderHairline),
             ),
             child: Padding(
               padding: const EdgeInsets.all(CivicTokens.spaceXs),
-              child: SegmentedButton<_ScheduleHubSection>(
+              child: SegmentedButton<ScheduleHubSection>(
                 showSelectedIcon: false,
+                style: ButtonStyle(
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        CivicTokens.radiusControl,
+                      ),
+                    ),
+                  ),
+                ),
                 segments: [
-                  const ButtonSegment<_ScheduleHubSection>(
-                    value: _ScheduleHubSection.calendar,
+                  const ButtonSegment<ScheduleHubSection>(
+                    value: ScheduleHubSection.calendar,
                     icon: Icon(Icons.calendar_month_outlined, size: 18),
                     label: Text('Jadwal Regu'),
                   ),
-                  ButtonSegment<_ScheduleHubSection>(
-                    value: _ScheduleHubSection.handover,
+                  ButtonSegment<ScheduleHubSection>(
+                    value: ScheduleHubSection.handover,
                     icon: const Icon(Icons.menu_book_outlined, size: 18),
                     label: Text(
                       unreadCount > 0 ? 'Buku Mutasi ($unreadCount)' : 'Buku Mutasi',
                     ),
                   ),
                 ],
-                selected: <_ScheduleHubSection>{_section},
-                onSelectionChanged: (selection) =>
-                    setState(() => _section = selection.first),
+                selected: <ScheduleHubSection>{section},
+                onSelectionChanged: (selection) {
+                  final next = selection.first;
+                  if (widget.initialSection != null) {
+                    setState(() => _localSection = next);
+                  } else {
+                    ref.read(scheduleHubSectionProvider.notifier).select(next);
+                  }
+                },
               ),
             ),
           ),
         ),
         Expanded(
-          child: _section == _ScheduleHubSection.calendar
+          child: section == ScheduleHubSection.calendar
               ? ScheduleCalendarView(
                   siteId: site.id,
                   site: site,
@@ -112,6 +168,12 @@ class _ScheduleHubScreenState extends ConsumerState<ScheduleHubScreen> {
                 ),
         ),
       ],
+    );
+
+    if (!widget.showAppBar) return content;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Jadwal & Buku Mutasi')),
+      body: SafeArea(child: content),
     );
   }
 }

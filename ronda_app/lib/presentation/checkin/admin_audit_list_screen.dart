@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/core/router/app_router.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 import 'package:ronda_app/domain/models/checkin.dart';
 import 'package:ronda_app/presentation/checkin/admin_audit_detail_screen.dart';
@@ -95,15 +97,19 @@ class _AdminAuditListScreenState extends ConsumerState<AdminAuditListScreen> {
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
 
   Future<void> _openDetail(PatrolCheckin checkin) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => AdminAuditDetailScreen(
-          siteId: widget.siteId,
-          checkin: checkin,
-          evidenceImageBuilder: widget.evidenceImageBuilder,
+    if (widget.evidenceImageBuilder == null && GoRouter.maybeOf(context) != null) {
+      await context.push<void>(AppRoutes.adminAuditDetail(checkin.id), extra: checkin);
+    } else {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => AdminAuditDetailScreen(
+            siteId: widget.siteId,
+            checkin: checkin,
+            evidenceImageBuilder: widget.evidenceImageBuilder,
+          ),
         ),
-      ),
-    );
+      );
+    }
     if (mounted) ref.invalidate(auditQueueProvider(_queryParams));
   }
 
@@ -315,6 +321,6 @@ class _AdminAuditListScreenState extends ConsumerState<AdminAuditListScreen> {
     );
 
     if (!widget.showAppBar) return body;
-    return Scaffold(appBar: AppBar(title: const Text('Tabel Audit Patroli')), body: SafeArea(child: body));
+    return Scaffold(appBar: AppBar(title: const Text('Audit Patroli Pos')), body: SafeArea(child: body));
   }
 }

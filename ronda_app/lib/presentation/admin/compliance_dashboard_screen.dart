@@ -20,6 +20,7 @@ class ComplianceDashboardScreen extends ConsumerStatefulWidget {
     this.onOpenAuditQueue,
     this.initialYear,
     this.initialMonth,
+    this.showAppBar = false,
   });
 
   final String siteId;
@@ -27,6 +28,7 @@ class ComplianceDashboardScreen extends ConsumerStatefulWidget {
   final VoidCallback? onOpenAuditQueue;
   final int? initialYear;
   final int? initialMonth;
+  final bool showAppBar;
 
   @override
   ConsumerState<ComplianceDashboardScreen> createState() =>
@@ -83,67 +85,38 @@ class _ComplianceDashboardScreenState
     final summaryAsync = ref.watch(monthlyComplianceProvider(_periodKey));
     final periodLabel = formatIndonesianMonthYear(DateTime(_year, _month, 1));
 
-    return Column(
+    final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ColoredBox(
           color: tokens.surface,
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: CivicTokens.spaceMd,
-              vertical: CivicTokens.spaceSm,
-            ),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: 'Bulan sebelumnya',
-                  onPressed: () => _shiftMonth(-1),
-                  icon: const Icon(Icons.chevron_left),
-                ),
-                Expanded(
-                  child: Text(
-                    periodLabel,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.titleMedium,
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Bulan berikutnya',
-                  onPressed: () => _shiftMonth(1),
-                  icon: const Icon(Icons.chevron_right),
-                ),
-                const SizedBox(width: CivicTokens.spaceXs),
-                FilledButton.icon(
-                  onPressed: _openExportSheet,
-                  icon: const Icon(Icons.ios_share_outlined, size: 18),
-                  label: const Text('Ekspor'),
-                ),
-              ],
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: CivicTokens.spaceMd, vertical: CivicTokens.spaceSm),
+            child: Row(children: [
+              IconButton(tooltip: 'Bulan sebelumnya', onPressed: () => _shiftMonth(-1), icon: const Icon(Icons.chevron_left)),
+              Expanded(child: Text(periodLabel, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: textTheme.titleMedium)),
+              IconButton(tooltip: 'Bulan berikutnya', onPressed: () => _shiftMonth(1), icon: const Icon(Icons.chevron_right)),
+              const SizedBox(width: CivicTokens.spaceXs),
+              FilledButton.icon(onPressed: _openExportSheet, icon: const Icon(Icons.ios_share_outlined, size: 18), label: const Text('Ekspor')),
+            ]),
           ),
         ),
         Expanded(
           child: summaryAsync.when(
-            loading: () => const LoadingStateView(
-              message: 'Memuat ringkasan kepatuhan patroli...',
-            ),
+            loading: () => const LoadingStateView(message: 'Memuat ringkasan kepatuhan patroli...'),
             error: (error, _) => ErrorStateView.fromFailure(
               AppFailure.fromException(error),
               title: 'Gagal memuat ringkasan kepatuhan',
-              onRetry: () =>
-                  ref.invalidate(monthlyComplianceProvider(_periodKey)),
+              onRetry: () => ref.invalidate(monthlyComplianceProvider(_periodKey)),
             ),
             data: (summary) {
               if (isComplianceSummaryEmpty(summary)) {
                 return EmptyStateView(
                   title: 'Belum ada aktivitas patroli pada $periodLabel',
-                  description:
-                      'Belum ada shift terjadwal, pemeriksaan, laporan, atau kejadian SOS yang tercatat pada bulan ini.',
+                  description: 'Belum ada shift terjadwal, pemeriksaan, laporan, atau kejadian SOS yang tercatat pada bulan ini.',
                   icon: Icons.analytics_outlined,
                   actionLabel: 'Muat Ulang',
-                  onAction: () =>
-                      ref.invalidate(monthlyComplianceProvider(_periodKey)),
+                  onAction: () => ref.invalidate(monthlyComplianceProvider(_periodKey)),
                 );
               }
               return _buildMetricsBody(context, summary);
@@ -151,6 +124,12 @@ class _ComplianceDashboardScreenState
           ),
         ),
       ],
+    );
+
+    if (!widget.showAppBar) return body;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Kepatuhan & Ekspor')),
+      body: SafeArea(child: body),
     );
   }
 

@@ -4,10 +4,10 @@ import 'package:ronda_app/core/theme/civic_tokens.dart';
 
 /// Atmospheric operational moods for [V3AmbientHeroCard] (DESIGN.md Section 11.1).
 enum V3HeroMood {
-  /// Daytime / normal 2-hour round (Sky-Cerulean gradient).
+  /// Daytime / normal 2-hour round (Deep Pine-Slate gradient).
   daytimeSky,
 
-  /// Peak night 00:00 - 04:59 1-hour round (Midnight Indigo + warm Amber CTA).
+  /// Peak night 00:00 - 04:59 1-hour round (Night Graphite + Muted Brass CTA).
   peakNightIndigoAmber,
 
   /// Active emergency SOS (Crimson gradient).
@@ -87,7 +87,7 @@ class V3AmbientHeroCard extends StatelessWidget {
         gradientEnd: AppColors.ambientNightEnd,
         titleColor: Colors.white,
         subtitleColor: AppColors.ambientNightSubtitle,
-        eyebrowBg: Color(0x33F59E0B),
+        eyebrowBg: Color(0x33D4A857),
         eyebrowFg: AppColors.ambientNightBadgeFg,
         trailingBg: AppColors.darkStatusFlaggedTint,
         trailingFg: AppColors.ambientNightBadgeFg,
@@ -210,7 +210,11 @@ class V3AmbientHeroCard extends StatelessWidget {
                         CivicTokens.minTapTarget,
                         CivicTokens.minTapTarget,
                       ),
-                      shape: const StadiumBorder(),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(
+                          CivicTokens.radiusControl,
+                        ),
+                      ),
                       padding: const EdgeInsets.symmetric(
                         horizontal: CivicTokens.spaceLg,
                         vertical: 13,
@@ -264,7 +268,7 @@ class _HeroPill extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(CivicTokens.radiusFull),
+        borderRadius: BorderRadius.circular(CivicTokens.radiusChip),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),

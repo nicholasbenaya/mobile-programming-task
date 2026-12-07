@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ronda_app/core/config/env.dart';
 import 'package:ronda_app/core/errors/app_failure.dart';
+import 'package:ronda_app/data/local/offline_database.dart';
+import 'package:ronda_app/data/local/user_site_preferences_dao.dart';
 import 'package:ronda_app/data/remote/supabase_client_provider.dart';
 import 'package:ronda_app/data/repositories/supabase_auth_site_repository.dart';
 import 'package:ronda_app/domain/models/enums.dart';
@@ -67,6 +70,10 @@ class UnconfiguredAuthSiteRepository implements AuthSiteRepository {
     required String fullName,
     required String phoneWhatsapp,
   }) => Future.error(_notConfiguredFailure);
+
+  @override
+  Future<UserProfile> setMyDefaultSite(String? siteId) =>
+      Future.error(_notConfiguredFailure);
 
   @override
   Future<List<SiteMembershipWithSite>> listMySites() async =>
@@ -140,6 +147,20 @@ final authSiteRepositoryProvider = Provider<AuthSiteRepository>((ref) {
   } on ConfigurationFailure {
     return const UnconfiguredAuthSiteRepository();
   }
+});
+
+/// Shared local SQLite database for offline queues and per-user site preferences.
+final offlineDatabaseProvider = Provider<OfflineDatabase>((ref) {
+  final db = OfflineDatabase();
+  ref.onDispose(() {
+    unawaited(db.close());
+  });
+  return db;
+});
+
+/// SQLite-backed per-user default and last-active site preferences DAO.
+final userSitePreferencesDaoProvider = Provider<UserSitePreferencesDao>((ref) {
+  return UserSitePreferencesDao(ref.watch(offlineDatabaseProvider));
 });
 
 /// Controls whether FlutterMap fetches live OSM tiles (disabled automatically in `flutter test`).
@@ -217,7 +238,9 @@ class MySitesNotifier extends AsyncNotifier<List<SiteMembershipWithSite>> {
       defaultGeofenceMeters: defaultGeofenceMeters,
     );
     await refresh();
-    ref.read(selectedSiteIdProvider.notifier).selectSite(site.id);
+    await ref
+        .read(userSitePreferencesProvider.notifier)
+        .selectActiveSite(site.id);
     return site;
   }
 
@@ -231,7 +254,9 @@ class MySitesNotifier extends AsyncNotifier<List<SiteMembershipWithSite>> {
     );
     await refresh();
     if (membership.isActive) {
-      ref.read(selectedSiteIdProvider.notifier).selectSite(membership.siteId);
+      await ref
+          .read(userSitePreferencesProvider.notifier)
+          .selectActiveSite(membership.siteId);
     }
     return membership;
   }
@@ -297,11 +322,278 @@ final mySitesProvider =
       MySitesNotifier.new,
     );
 
-/// Pure resolver selecting the active membership (preferring [selectedSiteId]).
+enum StartupSiteTarget {
+  /// 0 active sites -> land directly in Base Warga (`/resident`).
+  baseWarga,
+
+  /// 1 active site, or >= 2 active sites resolved via `defaultSiteId` / `lastActiveSiteId`.
+  enterSite,
+
+  /// >= 2 active sites without an active `defaultSiteId` or `lastActiveSiteId`.
+  chooseSiteOnboarding,
+}
+
+/// Deterministic startup site resolution output used by providers and `GoRouter`.
+class StartupSiteResolution {
+  const StartupSiteResolution({
+    required this.target,
+    required this.selectedSiteId,
+    required this.activeMembership,
+    required this.destinationRoute,
+  });
+
+  final StartupSiteTarget target;
+  final String? selectedSiteId;
+  final SiteMembershipWithSite? activeMembership;
+  final String destinationRoute;
+}
+
+String _homeRouteForRole(SiteRole role) => switch (role) {
+  SiteRole.admin => '/admin',
+  SiteRole.officer => '/officer',
+  SiteRole.resident => '/resident',
+};
+
+/// Pure startup site resolver implementing Phase 15 Pilar 1 precedence rules.
+StartupSiteResolution resolveStartupSite({
+  required List<SiteMembershipWithSite> memberships,
+  required String? defaultSiteId,
+  required String? lastActiveSiteId,
+}) {
+  final activeSites = memberships
+      .where((item) => item.membership.isActive)
+      .toList(growable: false);
+
+  if (activeSites.isEmpty) {
+    return const StartupSiteResolution(
+      target: StartupSiteTarget.baseWarga,
+      selectedSiteId: null,
+      activeMembership: null,
+      destinationRoute: '/resident',
+    );
+  }
+
+  if (activeSites.length == 1) {
+    final only = activeSites.first;
+    return StartupSiteResolution(
+      target: StartupSiteTarget.enterSite,
+      selectedSiteId: only.site.id,
+      activeMembership: only,
+      destinationRoute: _homeRouteForRole(only.membership.role),
+    );
+  }
+
+  final normalizedDefault = defaultSiteId?.trim();
+  if (normalizedDefault != null && normalizedDefault.isNotEmpty) {
+    for (final item in activeSites) {
+      if (item.site.id == normalizedDefault) {
+        return StartupSiteResolution(
+          target: StartupSiteTarget.enterSite,
+          selectedSiteId: item.site.id,
+          activeMembership: item,
+          destinationRoute: _homeRouteForRole(item.membership.role),
+        );
+      }
+    }
+  }
+
+  final normalizedLastActive = lastActiveSiteId?.trim();
+  if (normalizedLastActive != null && normalizedLastActive.isNotEmpty) {
+    for (final item in activeSites) {
+      if (item.site.id == normalizedLastActive) {
+        return StartupSiteResolution(
+          target: StartupSiteTarget.enterSite,
+          selectedSiteId: item.site.id,
+          activeMembership: item,
+          destinationRoute: _homeRouteForRole(item.membership.role),
+        );
+      }
+    }
+  }
+
+  return const StartupSiteResolution(
+    target: StartupSiteTarget.chooseSiteOnboarding,
+    selectedSiteId: null,
+    activeMembership: null,
+    destinationRoute: '/onboarding',
+  );
+}
+
+/// Manages 0 ms SQLite-cached site preferences synced with remote `profiles.default_site_id`.
+class UserSitePreferencesController
+    extends AsyncNotifier<UserSitePreferences?> {
+  bool _hasOptimisticDefault = false;
+  String? _optimisticDefaultSiteId;
+
+  @override
+  Future<UserSitePreferences?> build() async {
+    _hasOptimisticDefault = false;
+    _optimisticDefaultSiteId = null;
+
+    final user = ref.watch(authSessionProvider).asData?.value;
+    if (user == null) {
+      return null;
+    }
+
+    final dao = ref.watch(userSitePreferencesDaoProvider);
+    ref.listen<AsyncValue<UserProfile?>>(myProfileProvider, (_, next) {
+      if (next.isLoading || next.hasError || !next.hasValue) return;
+      final profile = next.value;
+      if (profile != null && profile.id == user.id) {
+        unawaited(_syncRemoteDefault(user.id, profile.defaultSiteId));
+      }
+    });
+
+    final cached = await dao.getPreferences(user.id);
+    final profileAsync = ref.read(myProfileProvider);
+    final loadedProfile =
+        !profileAsync.isLoading && !profileAsync.hasError && profileAsync.hasValue
+            ? profileAsync.value
+            : null;
+    if (loadedProfile != null &&
+        loadedProfile.id == user.id &&
+        !_hasOptimisticDefault &&
+        loadedProfile.defaultSiteId != cached?.defaultSiteId) {
+      return dao.syncRemoteDefaultSite(
+        userId: user.id,
+        remoteDefaultSiteId: loadedProfile.defaultSiteId,
+      );
+    }
+    return cached;
+  }
+
+  Future<void> _syncRemoteDefault(
+    String userId,
+    String? remoteDefaultSiteId,
+  ) async {
+    if (_hasOptimisticDefault) {
+      if (remoteDefaultSiteId == _optimisticDefaultSiteId) {
+        _hasOptimisticDefault = false;
+      } else {
+        return;
+      }
+    }
+    final current = state.asData?.value;
+    if (current != null &&
+        current.userId == userId &&
+        current.defaultSiteId == remoteDefaultSiteId) {
+      return;
+    }
+    final dao = ref.read(userSitePreferencesDaoProvider);
+    final synced = await dao.syncRemoteDefaultSite(
+      userId: userId,
+      remoteDefaultSiteId: remoteDefaultSiteId,
+    );
+    if (!ref.mounted) return;
+    if (ref.read(authSessionProvider).asData?.value?.id == userId) {
+      state = AsyncData<UserSitePreferences?>(synced);
+    }
+  }
+
+  /// Selects an active site immediately and persists `last_active_site_id` in SQLite.
+  Future<void> selectActiveSite(String? siteId) async {
+    final normalized = siteId?.trim();
+    final effective =
+        normalized != null && normalized.isNotEmpty ? normalized : null;
+    ref.read(selectedSiteIdProvider.notifier).selectSite(effective);
+
+    final userId = ref.read(authSessionProvider).asData?.value?.id;
+    if (userId == null) return;
+    final dao = ref.read(userSitePreferencesDaoProvider);
+    final updated = await dao.saveLastActiveSite(
+      userId: userId,
+      siteId: effective,
+    );
+    if (!ref.mounted) return;
+    if (ref.read(authSessionProvider).asData?.value?.id == userId) {
+      state = AsyncData<UserSitePreferences?>(updated);
+    }
+  }
+
+  /// Optimistically updates SQLite `default_site_id` and syncs Supabase in the background.
+  Future<void> setDefaultSite(String? siteId) async {
+    final normalized = siteId?.trim();
+    final effective =
+        normalized != null && normalized.isNotEmpty ? normalized : null;
+    final userId = ref.read(authSessionProvider).asData?.value?.id;
+    if (userId == null) return;
+
+    // Keep the user on their current live site when pinning a different startup default.
+    if (ref.read(selectedSiteIdProvider) == null) {
+      final sites = ref.read(mySitesProvider).asData?.value;
+      final currentPrefs = state.asData?.value;
+      final currentDefault =
+          currentPrefs?.defaultSiteId ??
+          ref.read(myProfileProvider).asData?.value?.defaultSiteId;
+      final currentActiveId = resolveActiveMembership(
+        sites,
+        null,
+        defaultSiteId: currentDefault,
+        lastActiveSiteId: currentPrefs?.lastActiveSiteId,
+      )?.site.id;
+      if (currentActiveId != null) {
+        ref.read(selectedSiteIdProvider.notifier).selectSite(currentActiveId);
+      }
+    }
+
+    _hasOptimisticDefault = true;
+    _optimisticDefaultSiteId = effective;
+
+    final dao = ref.read(userSitePreferencesDaoProvider);
+    final optimistic = await dao.saveDefaultSite(
+      userId: userId,
+      siteId: effective,
+    );
+    if (!ref.mounted) return;
+    if (ref.read(authSessionProvider).asData?.value?.id == userId) {
+      state = AsyncData<UserSitePreferences?>(optimistic);
+    }
+
+    try {
+      await ref.read(authSiteRepositoryProvider).setMyDefaultSite(effective);
+      if (!ref.mounted) return;
+      ref.invalidate(myProfileProvider);
+    } catch (_) {
+      // Preserve local SQLite preference when offline or backend is unconfigured.
+      _hasOptimisticDefault = false;
+    }
+  }
+}
+
+final userSitePreferencesProvider =
+    AsyncNotifierProvider<UserSitePreferencesController, UserSitePreferences?>(
+      UserSitePreferencesController.new,
+    );
+
+/// Effective default site ID preferring local SQLite cache and falling back to remote profile.
+final effectiveDefaultSiteIdProvider = Provider<String?>((ref) {
+  final prefsState = ref.watch(userSitePreferencesProvider);
+  if (prefsState.hasValue && prefsState.asData?.value != null) {
+    return prefsState.asData!.value!.defaultSiteId;
+  }
+  return ref.watch(myProfileProvider).asData?.value?.defaultSiteId;
+});
+
+/// Startup site resolution computed from loaded memberships and cached site preferences.
+final startupSiteResolutionProvider = Provider<StartupSiteResolution?>((ref) {
+  final sites = ref.watch(mySitesProvider).asData?.value;
+  if (sites == null) return null;
+  final prefs = ref.watch(userSitePreferencesProvider).asData?.value;
+  final defaultSiteId = ref.watch(effectiveDefaultSiteIdProvider);
+  return resolveStartupSite(
+    memberships: sites,
+    defaultSiteId: defaultSiteId,
+    lastActiveSiteId: prefs?.lastActiveSiteId,
+  );
+});
+
+/// Pure resolver selecting the active membership (preferring explicit [selectedSiteId]).
 SiteMembershipWithSite? resolveActiveMembership(
   List<SiteMembershipWithSite>? sites,
-  String? selectedSiteId,
-) {
+  String? selectedSiteId, {
+  String? defaultSiteId,
+  String? lastActiveSiteId,
+}) {
   if (sites == null || sites.isEmpty) {
     return null;
   }
@@ -318,14 +610,26 @@ SiteMembershipWithSite? resolveActiveMembership(
       }
     }
   }
-  return activeSites.first;
+
+  return resolveStartupSite(
+    memberships: sites,
+    defaultSiteId: defaultSiteId,
+    lastActiveSiteId: lastActiveSiteId,
+  ).activeMembership;
 }
 
 /// Resolves the currently active site membership, preferring the user's explicit selection.
 final activeMembershipProvider = Provider<SiteMembershipWithSite?>((ref) {
   final sites = ref.watch(mySitesProvider).asData?.value;
   final selectedId = ref.watch(selectedSiteIdProvider);
-  return resolveActiveMembership(sites, selectedId);
+  final prefs = ref.watch(userSitePreferencesProvider).asData?.value;
+  final defaultSiteId = ref.watch(effectiveDefaultSiteIdProvider);
+  return resolveActiveMembership(
+    sites,
+    selectedId,
+    defaultSiteId: defaultSiteId,
+    lastActiveSiteId: prefs?.lastActiveSiteId,
+  );
 });
 
 final pendingMembershipsProvider = Provider<List<SiteMembershipWithSite>>((
@@ -435,6 +739,24 @@ class AuthActionController extends Notifier<AsyncValue<void>> {
       await ref.read(authSiteRepositoryProvider).deleteMyAccount();
       ref.read(selectedSiteIdProvider.notifier).selectSite(null);
       ref.invalidate(mySitesProvider);
+      ref.invalidate(myProfileProvider);
+    });
+    state = result;
+    return !result.hasError;
+  }
+
+  Future<bool> updateMyProfile({
+    required String fullName,
+    required String phoneWhatsapp,
+  }) async {
+    state = const AsyncLoading();
+    final result = await AsyncValue.guard(() async {
+      await ref
+          .read(authSiteRepositoryProvider)
+          .updateMyProfile(
+            fullName: fullName.trim(),
+            phoneWhatsapp: phoneWhatsapp.trim(),
+          );
       ref.invalidate(myProfileProvider);
     });
     state = result;

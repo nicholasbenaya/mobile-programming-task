@@ -8,12 +8,18 @@ class OfflineDatabase {
     this._databaseFactory,
   });
 
+  OfflineDatabase.forTest(Database database)
+      : _customDatabasePath = null,
+        _databaseFactory = null,
+        _database = database;
+
   static const String databaseFileName = 'rondadigital_offline.db';
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static const String checkinQueueTable = 'offline_checkin_queue';
   static const String reportQueueTable = 'offline_report_queue';
   static const String handoverQueueTable = 'offline_handover_queue';
+  static const String userSitePreferencesTable = 'user_site_preferences';
 
   static const Map<String, String> _v2CheckinColumns = <String, String>{
     'empty_house_watch_id': 'TEXT',
@@ -158,6 +164,19 @@ class OfflineDatabase {
       CREATE INDEX IF NOT EXISTS idx_offline_handover_site_state
       ON $handoverQueueTable (site_id, sync_state, created_at)
     ''');
+
+    await _createUserSitePreferencesTable(db);
+  }
+
+  static Future<void> _createUserSitePreferencesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $userSitePreferencesTable (
+        user_id TEXT PRIMARY KEY,
+        default_site_id TEXT,
+        last_active_site_id TEXT,
+        updated_at TEXT NOT NULL
+      )
+    ''');
   }
 
   /// Idempotent SQLite migration using `PRAGMA table_info` so older OS SQLite builds
@@ -187,6 +206,10 @@ class OfflineDatabase {
         'SET captured_monotonic_ms = monotonic_ms '
         'WHERE captured_monotonic_ms IS NULL',
       );
+    }
+
+    if (oldVersion < 3) {
+      await _createUserSitePreferencesTable(db);
     }
   }
 

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ronda_app/core/theme/civic_tokens.dart';
 
-/// Borderless 18dp-radius V3 Bento summary tile for 2-column metric and quick-info grids.
+/// 16dp-radius V3 Bento summary tile for 2-column metric and quick-info grids.
 class V3BentoMetricTile extends StatelessWidget {
   const V3BentoMetricTile({
     super.key,
@@ -75,6 +75,7 @@ class V3BentoMetricTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: tokens.surface,
             borderRadius: borderRadius,
+            border: Border.all(color: tokens.borderHairline, width: 1),
           ),
           child: content,
         ),
@@ -86,7 +87,10 @@ class V3BentoMetricTile extends StatelessWidget {
       label: '$label: $value',
       child: Material(
         color: tokens.surface,
-        borderRadius: borderRadius,
+        shape: RoundedRectangleBorder(
+          borderRadius: borderRadius,
+          side: BorderSide(color: tokens.borderHairline, width: 1),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
